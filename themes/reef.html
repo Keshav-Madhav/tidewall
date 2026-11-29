@@ -946,6 +946,9 @@ let wins = [], liveUntil = 0, settled = false;
 // windows that went away (Show Desktop, minimised, another Space): one that comes back where it was regrows its reef
 // in about a second instead of starting over as if it had just opened
 let gone = [], regrowUntil = 0;
+// a window in your hand: its reef keeps right round it (at the settling pace it trailed a quick drag by ~100 pt and
+// caught up most of a second after you stopped); let go, and the last of it settles at the usual pace
+const HUG = 10;
 function setTargets(list) {
   const used = new Set(), now = performance.now();
   gone = gone.filter(g => now - g.t < 600000).slice(-64);
@@ -1338,7 +1341,7 @@ function render() {
   // the reefs grow towards where the windows are now
   if (growTargetChanged() || growReset || performance.now() - growSince < 12000) {   // grown in: after 12 s still the rest is under a half-float step
   gl.bindFramebuffer(gl.FRAMEBUFFER, growF[1 - gi]); gl.viewport(0, 0, gw, gh); gl.useProgram(GROW);
-  bindTex(GROW, [['uPrev', grow[gi]]]); gl.uniform2f(GROW.u.uRes, SW, SH); worldU(GROW); gl.uniform1f(GROW.u.uDt, growReset ? 100 : performance.now() < regrowUntil ? DT * 2.5 : DT); growReset = false;
+  bindTex(GROW, [['uPrev', grow[gi]]]); gl.uniform2f(GROW.u.uRes, SW, SH); worldU(GROW); gl.uniform1f(GROW.u.uDt, growReset ? 100 : (performance.now() < regrowUntil ? DT * 2.5 : DT) * (performance.now() < liveUntil ? HUG : 1)); growReset = false;
   gl.uniform4fv(GROW.u.uR, uR); gl.uniform4fv(GROW.u.uB, uB); gl.uniform1i(GROW.u.uN, nR); gl.uniform4fv(GROW.u.uQ, uQ);
   gl.uniform4fv(GROW.u.uBm, uBm); gl.uniform1i(GROW.u.uNB, bommies.length); full(); gi = 1 - gi; }
   // ripples: 60 steps a second whatever the frame rate (the wave travels and dies away at the same pace at 30 fps)
