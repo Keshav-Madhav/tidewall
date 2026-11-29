@@ -11,7 +11,9 @@
   little push-pull shuttle. Rest your cursor beside any line and a signal stops the next train.
 
   Cheap by design: the board is one picture, redrawn only when something on it changes; while windows move it is
-  redrawn a few times a second and each new picture blends over the last (no per-frame rebuilds). Trains, cars, boats,
+  redrawn a few times a second and each new picture blends over the last (no per-frame rebuilds). The town round the
+  window in your hand rides on a small picture of its own that follows the window every frame (it stepped with the
+  board, a few times a second), and settles back into the board when you let go. Trains, cars, boats,
   steam and the balloon are small pictures the compositor slides around. Buildings and trees are generated toy-model
   renders (see THIRD_PARTY_NOTICES.md).
 -->
@@ -22,6 +24,7 @@
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #93c96b; }
   canvas.board { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+  canvas.carry { position: fixed; left: 0; top: 0; display: block; pointer-events: none; z-index: 1; will-change: transform, opacity; }
   .lamp { position: fixed; left: 0; top: 0; pointer-events: none; z-index: 2; opacity: 0; transition: opacity 380ms cubic-bezier(.45,0,.25,1); }
   .sprite { position: fixed; left: 0; top: 0; pointer-events: none; will-change: transform; z-index: 2; }
   .puff { position: fixed; left: 0; top: 0; width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px; border-radius: 50%; pointer-events: none; z-index: 3; opacity: 0;
@@ -911,7 +914,7 @@ function offPath(pts, i0, i1, off, dx = 0, dy = 0) { const n = pts.length; bx.be
   for (let k = i0; k <= i1; k++) { const a = pts[Math.max(0, k - 2)], b = pts[Math.min(n - 1, k + 2)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / l, ny = (b[0] - a[0]) / l, p = pts[k];
     const x = p[0] + nx * off + dx, y = p[1] + ny * off + dy; k === i0 ? bx.moveTo(x, y) : bx.lineTo(x, y); } }
 function drawRoadNet() {
-  const rings = slots.filter(s => s.town && s.life > .02).map(s => { const k = .5 + .5 * s.life, o = OM * k, p = new Path2D(); p.roundRect(s.x - o, s.y - o, s.w + 2 * o, s.h + 2 * o, Math.max(4, o + 4)); return { p, a: clamp(s.life * 1.4 - .2, 0, 1) }; });
+  const rings = slots.filter(s => s.town && s.life > .02 && s.id !== skipTown).map(s => { const k = .5 + .5 * s.life, o = OM * k, p = new Path2D(); p.roundRect(s.x - o, s.y - o, s.w + 2 * o, s.h + 2 * o, Math.max(4, o + 4)); return { p, a: clamp(s.life * 1.4 - .2, 0, 1) }; });
   const sets = [[oldRoads, 1 - roadFade], [roads, roadFade]].filter(([l, a]) => l.length && a > .01).map(([l, a]) => [l.map(r => ({ r, open: runs(r.pts.map(p => twAt(p[0], p[1]) > OM - .5), false) })), a]);
   const each = (fn, ringFn) => { for (const [list, a] of sets) { bx.globalAlpha = a; for (const o of list) for (const [i, l] of o.open) if (l > 1) fn(o.r, i, i + l - 1); } bx.globalAlpha = 1; if (ringFn) for (const g of rings) { bx.globalAlpha = g.a; ringFn(g.p); } bx.globalAlpha = 1; };
   bx.lineJoin = bx.lineCap = 'round';
@@ -1103,9 +1106,10 @@ function scaled(src, r, dw) {
   const c = SC.ctx; c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.drawImage(IMG[src], r[0], r[1], r[2], r[3], SC.x + 1, SC.y + 1, sw, sh);
   e = { sx: SC.x + 1, sy: SC.y + 1, sw, sh }; SC.x += sw + 2; SC.rowh = Math.max(SC.rowh, sh); SC.map.set(key, e); return e;
 }
-function drawSprites() {
+function drawSprites(only) {
   if (!ATLAS || !IMG.houses.complete || !IMG.trees.complete) return;
-  const vis = scen.filter(o => (VIS.get(o.id) || 0) > 0).sort((a, b) => a.y - b.y);
+  const skip = skipTown != null ? `h${skipTown}:` : null;              // (the carried town's houses ride on its own picture)
+  const vis = scen.filter(o => (VIS.get(o.id) || 0) > 0 && (only ? o.id.startsWith(only) : !(skip && o.id.startsWith(skip)))).sort((a, b) => a.y - b.y);
   bx.imageSmoothingQuality = quick ? 'medium' : 'high';
   bx.fillStyle = 'rgba(35,70,25,.26)';                               // shadows first, falling to the lower right
   for (const o of vis) { const v = VIS.get(o.id), dh = o.dw * o.r[3] / o.r[2]; bx.globalAlpha = v;
@@ -1166,6 +1170,12 @@ function present(blend) {
   BLEND = dragging() ? 240 : 380;                                       // while your hand is on a window: shorter blends, so the land keeps closer to it
   syncFootbridges();
   clearTimeout(lampsT); lampsT = setTimeout(lampsCaughtUp, blend ? BLEND + 60 : 0);
+  const held = blend && dragging() && carryId != null ? slots.find(s => s.id === carryId && s.town && s.k && s.life > .95) : null;
+  skipTown = held ? held.id : null;
+  try { presentBoard(blend); } finally { skipTown = null; }
+  presentCarry(held, blend);
+}
+function presentBoard(blend) {
   if (!blend) { drawBoard(cv.getContext('2d')); return; }
   if (!back) { back = document.createElement('canvas'); back.className = 'board'; document.body.insertBefore(back, cv); }
   if (backFreed || back.width !== cv.width) { back.width = cv.width; back.height = cv.height; backFreed = false; }
@@ -1174,6 +1184,45 @@ function present(blend) {
   cv.style.transition = 'none'; cv.style.opacity = 1;
   void back.offsetWidth; back.style.transition = `opacity ${BLEND}ms cubic-bezier(.45,0,.25,1)`; back.style.opacity = 1;
   [cv, back] = [back, cv];
+}
+
+/* ---------- the town in your hand: its ring road and houses on a picture of their own that follows the window every
+   frame (with the board, the whole town stepped a few times a second while the window glided); each new one
+   cross-fades in exactly as the board does, and when you let go they fade out as the board, with the town back in
+   it, blends in at the same place ---------- */
+let carryId = null, skipTown = null, carryLayers = [];
+const CARRY_M = HOUSE_GAP + 2 * ROW2 + 16;                             // the window's edge out past the far row's rooftops
+function presentCarry(s, blend) {
+  const ms = `${BLEND}ms`;
+  for (const L of carryLayers) { L.el.style.transition = `opacity ${ms} cubic-bezier(.45,0,.25,1)`; L.el.style.opacity = 0; L.dying = true;
+    const el = L.el; setTimeout(() => { el.remove(); carryLayers = carryLayers.filter(x => x.el !== el); }, BLEND + 120); }
+  if (!s) { if (!dragging()) carryId = null; return; }
+  const k = s.k, x0 = k.x - CARRY_M, y0 = k.y - CARRY_M, w = k.w + 2 * CARRY_M, h = k.h + 2 * CARRY_M;
+  const el = document.createElement('canvas'); el.className = 'carry';
+  el.width = Math.ceil(w * K); el.height = Math.ceil(h * K); el.style.width = w + 'px'; el.style.height = h + 'px'; el.style.opacity = 0;
+  const saved = bx; bx = el.getContext('2d');
+  try {
+    bx.setTransform(K, 0, 0, K, -x0 * K, -y0 * K); bx.imageSmoothingEnabled = true; bx.imageSmoothingQuality = 'high';
+    drawTownRing(k); drawSprites(`h${s.id}:`);
+  } finally { bx = saved; }
+  document.body.insertBefore(el, cv.nextSibling);
+  const L = { el, x0, y0, kx: k.x, ky: k.y }; carryLayers.push(L); placeCarry(L, s);
+  void el.offsetWidth; el.style.transition = blend ? `opacity ${ms} cubic-bezier(.45,0,.25,1)` : 'none'; el.style.opacity = 1;
+}
+const placeCarry = (L, s) => { L.el.style.transform = `translate3d(${(L.x0 + s.x - L.kx - OX).toFixed(2)}px,${(L.y0 + s.y - L.ky - OY).toFixed(2)}px,0)`; };
+function stepCarry() {                                                 // every frame: each picture rides with its window
+  if (!carryLayers.length) return;
+  const s = slots.find(x => x.id === carryId);                         // (let go: they stay where the window stopped, fading)
+  if (s) for (const L of carryLayers) placeCarry(L, s);
+}
+// one town's ring road, as drawRoadNet draws it (shadow, kerb, tarmac, the dashed centre line), round the rect r
+function drawTownRing(r) {
+  const p = new Path2D(); p.roundRect(r.x - OM, r.y - OM, r.w + 2 * OM, r.h + 2 * OM, Math.max(4, OM + 4));
+  bx.lineJoin = bx.lineCap = 'round';
+  bx.save(); bx.translate(.8, 1.4); bx.strokeStyle = 'rgba(30,60,20,.18)'; bx.lineWidth = 11; bx.stroke(p); bx.restore();
+  bx.strokeStyle = '#ebe4d6'; bx.lineWidth = 10; bx.stroke(p);
+  bx.strokeStyle = '#7c8390'; bx.lineWidth = 8; bx.stroke(p);
+  bx.setLineDash([4, 5]); bx.lineCap = 'butt'; bx.strokeStyle = 'rgba(255,250,235,.8)'; bx.lineWidth = .8; bx.stroke(p); bx.setLineDash([]); bx.lineCap = 'round';
 }
 function freeBack() { if (back && !backFreed && performance.now() - lastPresent > 1500) { back.width = back.height = 1; backFreed = true; pats.delete(back.getContext('2d'));
   if (ground) { pats.delete(ground.getContext('2d')); ground.width = ground.height = 1; ground = null; groundKey = ''; } } }
@@ -1372,7 +1421,7 @@ function stepCars(dt) {
     // cars fade out where they were and back in on the new one, as the board's picture cross-fades (sliding with it, they
     // shot across the map)
     if (kf < 1 && !dragging() && Math.abs(s.k.x - s.kOld.x) + Math.abs(s.k.y - s.kOld.y) + Math.abs(s.k.w - s.kOld.w) + Math.abs(s.k.h - s.kOld.h) > 90) { fo = Math.abs(1 - 2 * kf); kf = kf < .5 ? 0 : 1; }
-    const g = kf >= 1 ? s.k : { x: s.kOld.x + (s.k.x - s.kOld.x) * kf, y: s.kOld.y + (s.k.y - s.kOld.y) * kf, w: s.kOld.w + (s.k.w - s.kOld.w) * kf, h: s.kOld.h + (s.k.h - s.kOld.h) * kf };         // cars drive the road as it's drawn (the last presented picture)
+    const g = carryLayers.length && s.id === carryId ? { x: s.x, y: s.y, w: s.w, h: s.h } : kf >= 1 ? s.k : { x: s.kOld.x + (s.k.x - s.kOld.x) * kf, y: s.kOld.y + (s.k.y - s.kOld.y) * kf, w: s.kOld.w + (s.k.w - s.kOld.w) * kf, h: s.kOld.h + (s.k.h - s.kOld.h) * kf };         // cars drive the road as it's drawn (the last presented picture)
     const want = s.alive && s.life > .95 && s.town ? clamp(Math.floor((2 * s.w + 2 * s.h) / 380), 1, 5) : 0;
     if (!list) { list = []; cars.set(s.id, list); }
     while (list.length < want) { const i = list.length, el = sprite(12, 8, carPic(CAR_COLORS[(s.id * 3 + i) % CAR_COLORS.length])); el.style.opacity = 0; el._o = 0;
@@ -1591,7 +1640,9 @@ function loop0(now) {
   if (paused) { running = false; return; }
   const dt = lastT ? Math.min((now - lastT) / 1000, .1) : 1 / 30; lastT = now; frameDT = dt;
   fpsEMA = fpsEMA ? fpsEMA * .95 + .05 / dt : 1 / dt; if (dt > .05) { slow++; SL[lastWork] = (SL[lastWork] || 0) + 1; } worst = Math.max(worst, dt); lastWork = 'idle';
+  if (dragging()) for (const c of slots) if (c.town && (c.tx !== c.x || c.ty !== c.y) && c.tw === c.w && c.th === c.h) carryId = c.id;   // the town whose window is moving
   if (stepLayout(dt) || dirty) { if (!pendSince) pendSince = now; lastMoveT = now; dirty = false; needLand = true; }
+  stepCarry();
   if (now - blendT0 < BLEND + 60) window.__twSettle && window.__twSettle(150);   // the cross-fade to a new layout (trains gliding onto their new track) at the full rate
   easeScenery(dt);
   if (swDirty) { needDraw = true; swDirty = false; }
