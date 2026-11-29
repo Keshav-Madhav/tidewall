@@ -7,7 +7,7 @@ Move a window and the world grows, parts and settles around it.</p>
 
 https://github.com/user-attachments/assets/c33c186e-0f5f-4735-90ab-21153e9e83ce
 
-<p align="center"><a href="https://github.com/Keshav-Madhav/tidewall/releases/latest"><b>Download Tidewall</b></a> · free for macOS 14+ and Windows 10 & 11 · <a href="https://tidewall.keshav-madhav.com/">Website</a></p>
+<p align="center"><a href="https://github.com/Keshav-Madhav/tidewall/releases/latest"><b>Download Tidewall</b></a> · free for macOS 14+ and Windows 10 & 11 · <a href="https://tidewall.keshav-madhav.com/">Website</a> · <a href="https://youtu.be/b_LKcSKWK3M">Trailer on YouTube</a></p>
 
 <p align="center"><img src="docs/app.png" width="860" alt="The Tidewall window: a live preview of Model Railway on your own desktop, with the wall gallery below"></p>
 
@@ -15,7 +15,7 @@ Most live wallpapers are a video playing behind everything. Tidewall's walls are
 windows are: they become islands on an inked map, towns on a model railway, flowerbeds in a garden plan, framed
 paintings on a museum wall. Drag a window and the world re-arranges itself around it, smoothly, in real time.
 
-<p align="center"><img src="docs/themes.jpg" width="860" alt="Thirteen walls"></p>
+<p align="center"><img src="docs/themes.jpg" width="860" alt="Fourteen walls"></p>
 
 ## Walls
 
@@ -27,7 +27,7 @@ paintings on a museum wall. Drag a window and the world re-arranges itself aroun
 | **Gallery** | a museum wall: every window hangs in a real frame with a brass label, among public-domain masterpieces | none |
 | **Ink Map** | a pen-and-ink archipelago; a little boat sails to your cursor | very low |
 | **Celestial Atlas** | tonight's real sky over your city, as an antique star chart; windows are black holes | none |
-| **Courtyard** | a sunlit Mediterranean courtyard from above; your windows cast real shadows from your own sun, and the moon and lanterns light it at night | low |
+| **Courtyard** | a sunlit Mediterranean courtyard from above; your windows cast real shadows from your own sun, the moon and lanterns light it at night, and after dark your pointer is a little light of its own | low |
 | **Snowfall** | a painted moonlit valley; snow settles on the tops of your windows | low |
 | **Lava Lamp** | soft-body wax with real buoyancy, heat and coalescence, in nine colourways | low |
 | **Wind Map** | live surface wind over your country (or any other) on hand-inked relief, following day and night | medium |
@@ -105,17 +105,23 @@ A wallpaper runs all day, so Tidewall is built to cost as little as possible:
 
 ## Privacy
 
-Tidewall needs **no permissions** for anything it does by default. Window positions come from the same public list
-the Dock and Mission Control use (`CGWindowListCopyWindowInfo`), and the app reads only their sizes, positions and app
-names, never their contents. It doesn't record your screen, log your keys, or collect anything.
+Tidewall collects nothing: no account, no telemetry. Window positions come from the same public list the Dock and
+Mission Control use (`CGWindowListCopyWindowInfo`), and the app reads only their sizes, positions and app names, never
+their contents. It doesn't record your screen or log your keys.
+
+**Your location** is the one thing it asks for, once, at the first launch, so Courtyard's sun and Celestial Atlas's sky
+are the ones over you. Say no and the city of your time zone stands in. Your position is rounded to about 10 km, kept
+in Tidewall's own settings on your computer and looked at again every six hours; to name your town, the Mac asks
+Apple's geocoder (the one Location Services itself uses). On Windows, Tidewall uses Windows' own location setting
+(Settings ▸ Privacy & security ▸ Location).
 
 If you turn on **Desktop icons**, macOS asks once whether Tidewall may control Finder: it asks Finder only where your
 desktop icons are (`desktop position of every item of desktop`), never their names or contents. Leave it off and
 nothing is asked.
 
-The only network use is **Wind Map**, which fetches public weather data for a grid over the region you chose from
-[Open-Meteo](https://open-meteo.com) (no account, no identifiers). **Celestial Atlas** works out your city from your
-Mac's time zone, locally.
+Tidewall goes online only to check GitHub for updates, for that town name, and for **Wind Map**, which fetches public
+weather data for a grid over the region you chose from [Open-Meteo](https://open-meteo.com) (no account, no
+identifiers).
 
 ## Something wrong?
 

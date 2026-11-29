@@ -1,8 +1,10 @@
 # Security
 
-Tidewall runs with no special permissions: it reads window positions and app names from
-`CGWindowListCopyWindowInfo`, serves its own bundled pages over a private `tidewall://` scheme, and makes no network
-requests except Wind Map's public weather data from Open-Meteo.
+Tidewall reads window positions and app names from `CGWindowListCopyWindowInfo` and serves its own bundled pages over
+a private `tidewall://` scheme. The only permissions it asks for are Location Services (once, optional: rounded to
+about 10 km and kept on the computer, for the real sun and sky) and, if you turn on desktop icons, Finder automation.
+Its only network requests are the update check on GitHub, Wind Map's public weather data from Open-Meteo, and on a Mac
+Apple's geocoder for your town's name.
 
 If you find a security problem (for example a way for a web page to read files outside the app's `themes` folder, or
 to drive the app through its window's message bridge), please **don't open a public issue**. Use GitHub's

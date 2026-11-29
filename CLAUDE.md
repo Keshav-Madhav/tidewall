@@ -182,9 +182,12 @@ goes when the new one is ready). The tray menu mirrors the Mac's menu-bar menu (
   (`--profile`, `tools/mem.sh`). Never trade away resolution or render quality to save cost; find the waste instead.
 - **Everything moves smoothly.** Nothing pops, blinks or teleports when windows change: things ease, grow, slide or
   cross-fade (one 0.3–0.4 s blend beats many small steps).
-- **No permissions.** Window info comes only from `CGWindowListCopyWindowInfo`; location comes from the time zone
-  (`/usr/share/zoneinfo/zone.tab`), never CoreLocation. Don't add anything that needs a permission prompt.
-- **Privacy.** Only Wind Map uses the network (Open-Meteo, public weather). Don't add telemetry or other calls.
+- **Permissions: only two, both explained.** Window info comes only from `CGWindowListCopyWindowInfo`. Location
+  (since 1.5.1, `Locator.swift` / `windows/src/Locator.cs`) is asked once, is optional, is rounded to 0.1° and kept in
+  Tidewall's own settings; without it the time zone's city (`/usr/share/zoneinfo/zone.tab`) stands in. Finder
+  automation only when desktop icons are turned on. Don't add anything else that needs a permission prompt.
+- **Privacy.** Network use is the GitHub update check, Wind Map (Open-Meteo, public weather) and, on the Mac, Apple's
+  geocoder for the town name (CLGeocoder). Problem reports scrub the location. Don't add telemetry or other calls.
 - **Licences.** Every third-party asset must be redistributable under GPL-3.0-compatible terms and credited in
   `THIRD_PARTY_NOTICES.md`.
 
