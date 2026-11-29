@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.5.4]
+
+### Model Railway
+- The town round a window you're dragging now moves with the window, every frame. Before, the whole board (that town
+  included) was redrawn a few times a second while you dragged, so the town trailed the window by up to a finger's
+  width and hopped along after it. The rest of the board still settles in its own time, and when you let go the town
+  slips back into it where it is.
+
 ## [1.5.3]
 
 ### Windows
