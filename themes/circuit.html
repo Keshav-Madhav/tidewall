@@ -636,7 +636,7 @@ function layoutRoute(alive, mods, blocks, live) {
   // then the rest of that level is routed; so a kept signal can never wall off a part's own wiring
   for (const lv of [0, 1, 2, 3, 4]) {
     const L = nets.filter(n => n.order === lv);
-    for (const n of L) { const old = netCache.get(n.key); if (old && old.sig === n.sig && keepOk(n, old.cells)) { claim(n.id, old.cells); n.cells = old.cells; n.ok = true; } }
+    for (const n of L) { const old = netCache.get(n.key); if (old && old.sig === n.sig && old.cells[0] === n.A.cell && old.cells[old.cells.length - 1] === n.B.cell && keepOk(n, old.cells)) { claim(n.id, old.cells); n.cells = old.cells; n.ok = true; } }
     for (const n of L) { if (n.ok) continue; if (live && failCache.get(n.key) === n.sig) continue;   // (failed with these ends last time: not again mid-drag)
       rerouted++; const cells = tryRoute(n, false); if (cells) { claim(n.id, cells); n.cells = cells; n.ok = true; } }
     if (lv === 3 && !live) {                           // a signal whose chip pin is walled in tries the free pins beside it
@@ -645,6 +645,7 @@ function layoutRoute(alive, mods, blocks, live) {
         if (n.ok || !n.pin || tries <= 0) continue;
         const pl = pins.get(n.chip.id)[n.side], i0 = n.pin.i;
         const cands = pl.filter(q => !q.used && q.ok && !q.tid && Math.abs(q.i - i0) <= 6 && q.i >= 3 && q.i <= pl.length - 4).sort((u, v) => Math.abs(u.i - i0) - Math.abs(v.i - i0)).slice(0, 4);
+        const b0 = n.b, B0 = n.B;                          // (none fits: it keeps its own pin)
         for (const q of cands) {
           if (--tries < 0) break;
           const tb = pinTerm(q, n.chip), B = term.get(tb);
@@ -653,6 +654,7 @@ function layoutRoute(alive, mods, blocks, live) {
           if (cells) { claim(n.id, cells); n.cells = cells; n.ok = true; q.used = true; n.sig = `${n.A.cell}|${n.A.esc}|${B.cell}|${B.esc}`; break; }
           for (const c of B.pre) if (occ[c] === n.id) occ[c] = 0; for (let k = 0; k < 4; k++) if (rsv[q.run[k]] === tb) rsv[q.run[k]] = 0; q.tid = 0;
         }
+        if (!n.ok) { n.b = b0; n.B = B0; }
       }
     }
     if (lv === 1 || lv === 2) {                         // a bus that didn't all fit: lift it and lay its lanes the other way round
@@ -676,12 +678,14 @@ function layoutRoute(alive, mods, blocks, live) {
     const was = lifted.map(m => m.cells);
     for (const m of lifted) { release(m.id, m.cells); m.ok = false; }
     const cells = tryRoute(n, false); if (cells) { claim(n.id, cells); n.cells = cells; n.ok = true; }
-    for (const m of lifted.sort((u, v) => u.id - v.id)) { const c2 = tryRoute(m, false); if (c2) { claim(m.id, c2); m.cells = c2; m.ok = true; } rerouted++; }
+    for (const m of lifted.slice().sort((u, v) => u.id - v.id)) { const c2 = tryRoute(m, false); if (c2) { claim(m.id, c2); m.cells = c2; m.ok = true; } rerouted++; }   // (sorts a copy: was[k] stays lifted[k]'s)
     if ((n.ok ? 1 : 0) + lifted.filter(m => m.ok).length <= lifted.length) {          // no better off: put it all back
       if (n.ok) { release(n.id, n.cells); n.ok = false; } for (const m of lifted) if (m.ok) { release(m.id, m.cells); m.ok = false; }
       lifted.forEach((m, k) => { m.cells = was[k]; claim(m.id, m.cells); m.ok = true; });
     }
   }
+  // a route runs from its own start to its own end; anything else would draw a straight line across the board
+  for (const n of nets) if (n.ok && (n.cells[0] !== n.A.cell || n.cells[n.cells.length - 1] !== n.B.cell)) { release(n.id, n.cells); n.ok = false; stats.mism = (stats.mism || 0) + 1; }
   // a bus is all its lanes or none of them
   const buses = new Map(); for (const n of nets) if (n.key.startsWith('bus')) { const k = n.key.split(':')[0]; if (!buses.has(k)) buses.set(k, []); buses.get(k).push(n); }
   for (const lanes of buses.values()) if (lanes.some(n => !n.ok)) for (const n of lanes) if (n.ok) { release(n.id, n.cells); n.ok = false; }
