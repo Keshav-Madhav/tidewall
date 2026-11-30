@@ -781,7 +781,7 @@ const liftPitch = (m, G) => G.lw ? 2 * PI * G.lw.R / (m.wN || 8) : SCREW_P;
 // one to the other) with the cups of the chain between them climbing the straight
 function stepLiftWheel(m, G) {
   const els = m.lwEls;
-  if (!G.lw) { if (els) for (const e of els) e.style.opacity = '0'; return; }
+  if (!G.lw) { if (els) for (const e of els) e.style.opacity = '0'; if (m.cupEl) m.cupEl.style.opacity = '0'; return; }
   const { cx, yb, yt, R, dir, up, foot } = G.lw;
   if (!m.wImg) { const R0 = clamp(Math.min((m.t.y1 - m.t.y0 - 21) / 2, (m.t.x1 - m.t.x0 - 150) / 2), 16, WL_MAX); m.wN = Math.max(6, Math.round(2 * PI * R0 / 24)); m.wR0 = R0; m.wImg = pocketWheel(R0, m.wN, Math.ceil(2 * (R0 + RB + 4))); }
   if (!els) { m.lwEls = [0, 1].map(() => { const e = document.createElement('u'); e.style.backgroundImage = m.wImg.url; e.style.width = e.style.height = e.style.backgroundSize = m.wImg.S + 'px'; ballsEl.insertBefore(e, ballsEl.firstChild); return e; });
