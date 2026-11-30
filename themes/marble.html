@@ -406,7 +406,7 @@ function laneTrack(G, F, Ln, L, li, push) {
       const pos = Math.min(1, p - st.k) * st.nominal, rl = Math.min(st.rowLen, pos);
       const [x0, y0] = endOf(last);
       if (rl > .05) { last = put(segL(x0, y0, x0 + st.t * dir * rl, y0 + Ln.sl * rl, 'ramp'), `r${st.k}`);
-        if (st.k === 0 && li === 0 && st.rowLen > 90 && rl >= st.rowLen - .5) G.labels.push({ x: X(st.s + st.t * st.rowLen * .7), y: st.y + st.d * .7 - 9, deg: Math.atan(Ln.sl) * 180 / PI }); }
+        if (st.k === 0 && li === 0 && st.rowLen > 90 && rl >= st.rowLen - .5) G.labels.push({ x0, y0, hx: st.t * dir, deg: Math.atan(Ln.sl) * 180 / PI }); }
       if (pos <= st.rowLen) return false;
       const whole = p - st.k >= 1, beta = whole ? 1 : (pos - st.rowLen) / (PI * st.r), sgn = st.t * dir > 0 ? 1 : -1;
       const [x1, y1] = endOf(last);
@@ -736,6 +736,14 @@ function drawInk() {
   for (const G of geoms) for (const f of G.funnels) drawFunnel(o, f);
   for (const G of geoms) for (const rb of G.ribbons) drawRibbon(o, rb);
   x.globalAlpha = .86; x.setTransform(1, 0, 0, 1, 0, 0); x.drawImage(off, 0, 0); x.setTransform(K, 0, 0, K, 0, 0); x.globalAlpha = 1;
+  // gates: a small actuator housing on the rail over each one that chooses (the hinged flap is the moving part)
+  x.strokeStyle = INKC; x.lineWidth = 1; x.fillStyle = PAPER;
+  for (const G of geoms) for (const gt of G.gates) if (!gt.last && gt.L.g > .3) {
+    x.globalAlpha = clamp(G.m.life, 0, 1) * clamp((gt.L.g - .3) * 3, 0, 1);
+    const hx = gt.x + gt.dir * 7, top = gt.y - TUBE - 6;
+    x.fillRect(hx - 8, top, 16, 7); x.strokeRect(hx - 8 + .5, top + .5, 15, 6);
+    x.beginPath(); x.moveTo(hx, top + 7); x.lineTo(hx, top + 9.5); x.stroke(); }
+  x.globalAlpha = 1;
   // lifts: the screw inside, the centre line
   for (const G of geoms) if (G.lift) {
     const lx = G.liftX, [y0, y1] = G.liftY; x.globalAlpha = clamp(G.m.life, 0, 1);
@@ -753,7 +761,12 @@ function drawInk() {
     for (const f of G.funnels) if (f.rx > 30) { x.textAlign = f.feedLeft ? 'left' : 'right'; x.textBaseline = 'middle';
       x.fillText(`FUNNEL Ø${Math.round(f.rx * 2)}`, f.feedLeft ? f.cx + f.rx + 8 : f.cx - f.rx - 8, f.y + f.depth * .4); x.textBaseline = 'bottom'; }
   }
-  for (const G of geoms) for (const l of G.labels) { x.globalAlpha = clamp(G.m.life, 0, 1); x.fillText(`${l.deg.toFixed(1)}°`, l.x, l.y); }
+  for (const G of geoms) for (const l of G.labels) {                       // slope callouts: a leader to a dot on the ramp
+    x.globalAlpha = clamp(G.m.life, 0, 1);
+    const sl = Math.tan(l.deg * PI / 180), px = l.x0 + l.hx * 70, py = l.y0 + 70 * sl - TUBE / 2, tx = px + l.hx * 16, ty = py - 11;
+    x.strokeStyle = INK2; x.lineWidth = .7; x.beginPath(); x.moveTo(px, py); x.lineTo(tx, ty); x.lineTo(tx + l.hx * 4, ty); x.stroke();
+    x.fillStyle = INK2; x.beginPath(); x.arc(px, py, 1.4, 0, 7); x.fill();
+    x.textAlign = l.hx > 0 ? 'left' : 'right'; x.textBaseline = 'middle'; x.fillText(`${l.deg.toFixed(1)}°`, tx + l.hx * 6, ty); x.textBaseline = 'bottom'; }
   x.globalAlpha = 1;
   // windows: a thin clearance line round each, with its name; icons: locating corners
   x.strokeStyle = INK3; x.lineWidth = .8;
