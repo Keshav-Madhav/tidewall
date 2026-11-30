@@ -29,6 +29,8 @@
   #balls { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
   #balls i { position: absolute; left: 0; top: 0; width: 14px; height: 14px; background-size: 14px 14px; will-change: transform; }
   #balls u { position: absolute; left: 0; top: 0; width: 58px; height: 58px; background-size: 58px 58px; will-change: transform; }
+  #balls s { position: absolute; left: 0; top: 0; overflow: hidden; will-change: transform; }
+  #balls s em { position: absolute; left: 0; top: 0; width: 100%; background-repeat: repeat-y; will-change: transform; }
   #balls b { position: absolute; left: 0; top: 0; width: 22px; height: 8px; background-size: 22px 8px; transform-origin: 3px 4px; will-change: transform; }
 </style>
 </head>
@@ -79,6 +81,7 @@ const KDRAG = .15, CDRAG = .0012;        // rolling resistance and air, so marbl
 const MU = .22;                          // friction against the tube's wall in a bend: it grows with v²/r
 const VMIN = 16;                         // nothing quite stops on the shallow rails
 const WHEEL_W = 1.5, WHEEL_N = 6, WHEEL_R = 21;   // a pocket wheel's turning speed (rad/s), its pockets, its pitch radius
+const SCREW_P = 12;                        // the screw's pitch: a marble rides between two flights
 const GROW = 480;                        // lanes grow (or fold back) this many px of track a second, at most
 const VLIFT = 62, LIFT_P = 25;           // the screw lift: its speed, and the spacing it takes marbles at (every other slot)
 
@@ -244,7 +247,7 @@ function ease(dt) {
     m.lanes = m.lanes.filter(L => { const gone = L.collapse && L.a > .999; if (gone && L.el) L.el.remove(); if (gone && L.wel) L.wel.remove(); if (gone) planDirty = true; return !gone; });
   }
   const gone = m => m.tlife === 0 && m.fold === 2 && m.d.x1 - m.d.x0 < 1 && m.balls.every(b => b.sc < .02);
-  for (const m of mods) if (gone(m)) { for (const b of m.balls) b.el.remove(); for (const L of m.lanes) { if (L.el) L.el.remove(); if (L.wel) L.wel.remove(); } }
+  for (const m of mods) if (gone(m)) { for (const b of m.balls) b.el.remove(); for (const L of m.lanes) { if (L.el) L.el.remove(); if (L.wel) L.wel.remove(); } if (m.scEl) m.scEl.remove(); }
   mods = mods.filter(m => !gone(m));
   if (tb) {                                                     // (folds up at the old corner, opens at the new)
     if (tb.want !== tb.corner) { tb.tlife = 0; if (tb.life < .02) { tb.corner = tb.want; if (tb.corner !== null) { const A = area(); tb.x = tb.corner % 2 ? A.x0 : A.x1 - TBW; tb.y = tb.corner < 2 ? A.y1 - TBH : A.y0; } } }
@@ -623,7 +626,7 @@ function geom(m) {
 }
 
 /* ======================= marbles: rolling under gravity, queueing, sprites the compositor moves ======================= */
-let ballURL = '', flapURL = '', wheelURL = '';
+let ballURL = '', flapURL = '', wheelURL = '', screwURL = '', screwW = 11;
 function makeBall() {
   const c = document.createElement('canvas'), S = 14, k = Math.max(2, Math.ceil(K)); c.width = c.height = S * k; const x = c.getContext('2d'); x.scale(k, k);
   x.beginPath(); x.arc(7, 7, RB, 0, 7); x.fillStyle = PAPER; x.fill();
@@ -651,6 +654,22 @@ function makeBall() {
   q.stroke(); q.lineWidth = 1.1; q.beginPath(); q.arc(c0, c0, 4.2, 0, 2 * PI); q.stroke();
   q.fillStyle = INKC; q.beginPath(); q.arc(c0, c0, 1.5, 0, 2 * PI); q.fill();
   wheelURL = `url(${w.toDataURL()})`;
+  const sc = document.createElement('canvas'); screwW = Math.ceil(BORE); sc.width = screwW * k; sc.height = SCREW_P * k; const z = sc.getContext('2d'); z.scale(k, k);
+  z.strokeStyle = INK3; z.lineWidth = .8; z.beginPath(); z.moveTo(.8, SCREW_P / 2 + 2.6); z.lineTo(screwW - .8, SCREW_P / 2 - 2.6); z.stroke();   // one flight
+  screwURL = `url(${sc.toDataURL()})`;
+}
+// the screw turning: its flights climb the lift at the marbles' pace (they ride between them); it stops when they do
+function stepScrew(m, G) {
+  if (!G.lift) { if (m.scEl) m.scEl.style.opacity = '0'; return; }
+  if (!m.scEl) { m.scEl = document.createElement('s'); m.scIn = document.createElement('em'); m.scIn.style.backgroundImage = screwURL; m.scEl.appendChild(m.scIn); ballsEl.insertBefore(m.scEl, ballsEl.firstChild); }
+  const up = G.lift.segs[1], fy = up.y0, top = up.y1 + 3, bot = fy - 3, H = Math.max(0, bot - top), P = SCREW_P;
+  const w = screwW + 'px', hh = H.toFixed(1) + 'px', sh = (H + P).toFixed(1) + 'px';
+  if (m.scEl.style.width !== w) { m.scEl.style.width = w; m.scIn.style.backgroundSize = `${screwW}px ${P}px`; }
+  if (m.scEl.style.height !== hh) { m.scEl.style.height = hh; m.scIn.style.height = sh; }
+  const ty = (((fy - (m.scPh || 0) - top - P / 2) % P) + P) % P - P;    // (a flight at fy − phase − kP)
+  m.scEl.style.transform = `translate3d(${(up.x0 - screwW / 2).toFixed(2)}px,${top.toFixed(2)}px,0)`;
+  m.scIn.style.transform = `translate3d(0,${ty.toFixed(2)}px,0)`;
+  m.scEl.style.opacity = H > 2 && m.life > .02 ? String(Math.min(1, m.life)) : '0';
 }
 // the pocket wheels: each turns at its own pace; it grows out of its bend as it opens (and shrinks back into it)
 function stepWheels(m, G) {
@@ -671,17 +690,22 @@ function stepBalls(m, G, dt) {
   // a new module starts running: its marbles in the lift's slots and along the distributor. Later additions come out of
   // the trough's far end one at a time; ones too many leave by the lift's foot
   if (!m.started) { m.started = true;
-    for (let s = G.lift.L - LIFT_P; s > LIFT_P && m.balls.length < m.nb; s -= 2 * LIFT_P) { const b = newBall(); b.trk = 'lift'; b.s = s; b.v = VLIFT; m.balls.push(b); }
+    m.scPh = 0; const s0 = ((G.lift.segs[0].len + SCREW_P / 2) % SCREW_P);
+    for (let s = s0 + SCREW_P * Math.floor((G.lift.L - LIFT_P - s0) / SCREW_P); s > LIFT_P && m.balls.length < m.nb; s -= 4 * SCREW_P) { const b = newBall(); b.trk = 'lift'; b.s = s; b.v = VLIFT; m.balls.push(b); }
     if (R.length) for (let s = G.dist.L - 40; s > 10 && m.balls.length < m.nb; s -= 34) { const b = newBall(); b.trk = 'dist'; b.s = s; b.v = 50; b.L = pick(); m.balls.push(b); } }
   if (m.balls.filter(q => !q.dead).length < m.nb && !m.balls.some(b => b.trk === 'trough' && b.s < SP * 1.2 + RB)) { const b = newBall(); b.trk = 'trough'; b.s = RB + 1; b.v = 30; m.balls.push(b); }
   const steps = dt > 1 / 45 ? 2 : 1, h = dt / steps;
   for (let n = 0; n < steps; n++) {
     for (const w of G.wheels) w.L.wPhase = (w.L.wPhase + w.sgn * WHEEL_W * h) % (2 * PI);
+    // (the screw stops while its top marble can't get off, or would run into the marble just off it)
+    let topS = -1, distS = 1e9; for (const b of m.balls) { if (b.dead) continue; if (b.trk === 'lift') topS = Math.max(topS, b.s); else if (b.trk === 'dist') distS = Math.min(distS, b.s); }
+    const hold = topS >= 0 && ((!R.length && topS >= G.lift.L - .01) || topS + SP + .5 > G.lift.L + distS);
+    if (!hold) m.scPh = ((m.scPh || 0) + VLIFT * h) % SCREW_P;
     for (const b of m.balls) {
       if (b.dead) continue;
       if (b.trk === 'lane' && !G.laneMap.get(b.L)) { b.dead = true; continue; }   // (its lane is gone: it shrinks away)
       const T = trackOf(G, b); if (!T) continue;
-      if (b.trk === 'lift') b.s += VLIFT * h;
+      if (b.trk === 'lift') { if (!hold) b.s += VLIFT * h; }
       else if (!b.wait) {
         const [sg, d] = onTrack(T, b.s), [, py, , ty] = at(sg, d);
         if (sg.fall) b.v = Math.sqrt(sg.fall.vx * sg.fall.vx + 2 * GRAV * Math.max(0, py - sg.fall.y0)) + 6;
@@ -721,11 +745,12 @@ function stepBalls(m, G, dt) {
     const loopT = G.lift.L / VLIFT + G.dist.L / 50 + G.lanes.reduce((a, T) => a + T.L, 0) / Math.max(1, G.lanes.length) / 110 + G.trough.L / 60;
     const liftP = clamp(loopT * VLIFT / Math.max(1, m.nb), LIFT_P, 160);
     const lowest = m.balls.reduce((a, b) => b.trk === 'lift' ? Math.min(a, b.s) : a, 1e9);
-    if (lowest >= liftP) {
+    const sStar = (G.lift.segs[0].len + (m.scPh || 0) + SCREW_P / 2) % SCREW_P;   // (where a marble would sit in the pitch at the foot)
+    if (lowest >= liftP && !hold && sStar < VLIFT * h + 1e-6) {
       let lead = null; for (const b of m.balls) if (b.trk === 'trough' && !b.dead && b.s >= G.trough.L - .5 && (!lead || b.s > lead.s)) lead = b;
       if (lead) {
         if (m.balls.filter(q => !q.dead).length > m.nb) lead.dead = true;   // one too many goes back in the bin (shrinking away)
-        else { lead.trk = 'lift'; lead.s = 0; lead.v = VLIFT; }
+        else { lead.trk = 'lift'; lead.s = sStar; lead.v = VLIFT; }
       }
     }
     // nose to tail: on each track no marble comes closer than SP to the one ahead
@@ -897,8 +922,7 @@ function drawInk() {
   // lifts: the screw inside, the centre line
   for (const G of geoms) if (G.lift) {
     const lx = G.liftX, [y0, y1] = G.liftY; x.globalAlpha = clamp(G.m.life, 0, 1);
-    x.strokeStyle = INK3; x.lineWidth = .8; x.beginPath();                    // the screw's flights, slanting across the bore
-    for (let y = y0 + BEND + 6; y <= y1 - BEND - 3; y += 6) { x.moveTo(lx - BORE / 2 + .8, y + 2.6); x.lineTo(lx + BORE / 2 - .8, y - 2.6); } x.stroke();
+    x.strokeStyle = INK3; x.lineWidth = .8;                                     // (the screw's flights are a sprite that turns)
     x.setLineDash([10, 3, 2, 3]); x.beginPath(); x.moveTo(lx, y0 - 8); x.lineTo(lx, y1 + 6); x.stroke(); x.setLineDash([]);
   }
   x.globalAlpha = 1;
@@ -998,7 +1022,7 @@ function loop0(now) {
     geoms = mods.map(m => Object.assign(geom(m), { m }));
     // ... and the same place on the moved track, so marbles ride along with it
     for (const G of geoms) for (const b of G.m.balls) { const T = trackOf(G, b); if (!T || b.sid === undefined) continue; const i = T.segs.findIndex(q => q.id === b.sid); if (i < 0) { b.s = Math.min(b.s, T.L); continue; } const q = T.segs[i]; b.s = T.cum[i] + clamp(b.sid === 'tr' ? q.len - b.sBack : b.sOff, 0, q.len); } if (window.__popCheck) popCheck(); drawInk(); window.__twSettle && window.__twSettle(150); }
-  for (const G of geoms) { stepBalls(G.m, G, dt); stepWheels(G.m, G); }
+  for (const G of geoms) { stepBalls(G.m, G, dt); stepWheels(G.m, G); stepScrew(G.m, G); }
   if (window.__physCheck) physCheck();
   requestAnimationFrame(loop);
 }
@@ -1043,7 +1067,7 @@ function physCheck() {
 function build() {
   VW = innerWidth; VH = innerHeight; W = Span.uw || VW; H = Span.uh || VH; OX = Span.x || 0; OY = Span.y || 0; K = devicePixelRatio;
   cv.width = Math.round(VW * K); cv.height = Math.round(VH * K);
-  makeBall(); for (const m of mods) { for (const b of m.balls) b.el.style.backgroundImage = ballURL; for (const L of m.lanes) { if (L.el) L.el.style.backgroundImage = flapURL; if (L.wel) L.wel.style.backgroundImage = wheelURL; } }
+  makeBall(); for (const m of mods) { for (const b of m.balls) b.el.style.backgroundImage = ballURL; for (const L of m.lanes) { if (L.el) L.el.style.backgroundImage = flapURL; if (L.wel) L.wel.style.backgroundImage = wheelURL; } if (m.scIn) m.scIn.style.backgroundImage = screwURL; }
   drawPaper(); planDirty = true; inkDirty = true; wake();
 }
 let deskKey = '', lastWinMsg = null;
