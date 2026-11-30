@@ -129,7 +129,7 @@ function freeRects(A, obs) {
   return merged;
 }
 const TBW = 238, TBH = 211;              // the title block with the parts list on it
-let mods = [], modSeq = 0, fillers = [], tb = null;
+let mods = [], modSeq = 0, fillers = [], fillSeq = 0, tb = null;
 function iou(a, b) {
   const ix = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)), iy = Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)), I = ix * iy;
   const U = (a.x1 - a.x0) * (a.y1 - a.y0) + (b.x1 - b.x0) * (b.y1 - b.y0) - I; return U > 0 ? I / U : 0;
@@ -160,7 +160,12 @@ function plan() {
   const rects = freeRects(A, obs).map(r => ({ x0: r.x0 + GAP, y0: r.y0 + GAP, x1: r.x1 - GAP, y1: r.y1 - GAP }));
   const big = r => (r.x1 - r.x0 >= 112 && r.y1 - r.y0 >= 58) || (r.x1 - r.x0 >= 78 && r.y1 - r.y0 >= 170);   // (narrow and tall: a pin cascade)
   const want = rects.filter(big);
-  fillers = rects.filter(r => !big(r) && r.x1 - r.x0 >= 150 && r.y1 - r.y0 >= 40);
+  // (each eases in and out; a strip that changes shape keeps its drawing while the drawing still fits)
+  const cand = rects.filter(r => !big(r)).map(fillerFor).filter(Boolean), keep = new Set();
+  for (const c of cand) { let best = null, bs = .3;
+    for (const f of fillers) if (!keep.has(f) && f.tlife > 0 && f.kind === c.kind && f.sig === c.sig) { const q = iou(c, f); if (q > bs) { bs = q; best = f; } }
+    if (best) { Object.assign(best, { x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 }); keep.add(best); } else { c.life = 0; c.tlife = 1; c.seq = ++fillSeq; fillers.push(c); keep.add(c); } }
+  for (const f of fillers) if (!keep.has(f)) f.tlife = 0;
   // match each wanted rectangle to the module that was there (by overlap), so it eases from where it was
   const pairs = [];
   want.forEach((r, i) => mods.forEach(m => { if (m.tlife > 0) { const s = iou(r, m.t); if (s > .12) pairs.push([s, i, m]); } }));
@@ -275,6 +280,8 @@ function ease(dt) {
   const gone = m => m.tlife === 0 && m.fold === 2 && m.d.x1 - m.d.x0 < 1 && m.balls.every(b => b.sc < .02);
   for (const m of mods) if (gone(m)) { for (const b of m.balls) b.el.remove(); for (const L of m.lanes) { if (L.el) L.el.remove(); if (L.wel) L.wel.remove(); if (L.chEl) for (const e of L.chEl) e.remove(); } if (m.scEl) m.scEl.remove(); }
   mods = mods.filter(m => !gone(m));
+  for (const f of fillers) go(f, 'life', f.tlife, 1, .01, dt * 4);
+  fillers = fillers.filter(f => f.tlife > 0 || f.life > .01);
   if (tb) {                                                     // (folds up at the old corner, opens at the new)
     if (tb.want !== tb.corner) { tb.tlife = 0; if (tb.life < .02) { tb.corner = tb.want; if (tb.corner !== null) { const A = area(); tb.x = tb.corner % 2 ? A.x0 : A.x1 - TBW; tb.y = tb.corner < 2 ? A.y1 - TBH : A.y0; } } }
     else tb.tlife = tb.corner === null ? 0 : 1;
@@ -1115,18 +1122,73 @@ function drawTitle(x) {
   x.strokeStyle = INK3; x.lineWidth = .7; x.beginPath(); x.moveTo(X0, yb + 33); x.lineTo(X0 + w, yb + 33);
   const cols = [0, 78, 140, 190, w]; for (let i = 1; i < cols.length - 1; i++) { x.moveTo(X0 + cols[i], yb + 33); x.lineTo(X0 + cols[i], Y0 + h); } x.stroke();
   const today = new Date(), mon = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][today.getMonth()];
-  const cells = [['DRAWN', `${String(today.getDate()).padStart(2, '0')} ${mon} ${today.getFullYear()}`], ['SCALE', '1 : 1'], ['SHEET', '1 / 1'], ['REV', 'B']];
+  const cells = [['DRAWN', `${String(today.getDate()).padStart(2, '0')} ${mon} ${today.getFullYear()}`], ['SCALE', '1 : 1'], ['SHEET', '1 / 1'], ['REV', 'E']];
   cells.forEach(([k, v], i) => { const cx = X0 + cols[i] + 5; x.fillStyle = INK3; x.font = `6.5px ${MONO}`; x.fillText(k, cx, yb + 40); x.fillStyle = INK; x.font = `8px ${MONO}`; x.fillText(v, cx, yb + 51); });
   x.font = `bold 8px ${MONO}`; x.fillStyle = INK2; x.textAlign = 'right'; x.fillText('TIDEWALL WORKS', X0 + w - 8, yb + 13);
   x.globalAlpha = 1;
   x.restore();
 }
 const NOTES = ['NOTES', '1. ALL RAMPS 3.4° UNLESS NOTED.', '2. MARBLES Ø9.2 GLASS, SHOWN HATCHED.', '3. LIFTS: ARCHIMEDES SCREW, 18 RPM.', '4. GATES OPEN IN TURN, LANE BY LANE.', '5. KEEP 16 CLEAR OF WINDOWS.'];
+const REVS = [['A', 'FIRST ISSUE'], ['B', 'SPIRAL SLIDES, FUNNELS'], ['C', 'JUMPS, WHEELS, LOOPS'], ['D', 'CHIMES, WAVE TRACK, PINS'], ['E', 'KNOCK-ON SHELVES']];
+// what a strip with no room for a machine shows, by its shape: notes, the revisions, a scale bar, or section views
+function fillerFor(r) {
+  const w = r.x1 - r.x0, h = r.y1 - r.y0, f = { x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1 };
+  if (w >= 150 && h >= 40) return Object.assign(f, { kind: 'notes', sig: Math.min(NOTES.length, Math.floor((h - 6) / 11)) });
+  if (h < 40 && w >= 230 && h >= 34) return Object.assign(f, { kind: 'revs', sig: Math.min(REVS.length, Math.floor((h - 4) / 10) - 1) });
+  if (h < 40 && w >= 112 && h >= 18) return Object.assign(f, { kind: 'scale', sig: clamp(Math.floor((w - 70) / 25), 2, 12) });
+  if (w >= 30 && h >= 58 && w < 150) return Object.assign(f, { kind: 'sect', sig: clamp(Math.floor((h - 6) / Math.max(58, Math.min(96, w + 34))), 1, 9) });
+  return null;
+}
 function drawNotes(x) {
-  x.font = `8px ${MONO}`; x.textAlign = 'left'; x.textBaseline = 'top';
-  for (const f of fillers) {
-    const n = Math.min(NOTES.length, Math.floor((f.y1 - f.y0 - 6) / 11)); if (n < 2) continue;
-    for (let i = 0; i < n; i++) { const s = NOTES[i]; let t = s; while (t.length > 4 && x.measureText(t).width > f.x1 - f.x0 - 12) t = t.slice(0, -1); x.fillStyle = i ? INK2 : INK; x.fillText(t, f.x0 + 6, f.y0 + 4 + i * 11); }
+  for (const f of fillers) { if (f.life < .01) continue; x.globalAlpha = Math.min(1, f.life);
+    x.font = `8px ${MONO}`; x.textAlign = 'left'; x.textBaseline = 'top';
+    if (f.kind === 'notes') { for (let i = 0; i < f.sig; i++) { let t = NOTES[i]; while (t.length > 4 && x.measureText(t).width > f.x1 - f.x0 - 12) t = t.slice(0, -1); x.fillStyle = i ? INK2 : INK; x.fillText(t, f.x0 + 6, f.y0 + 4 + i * 11); } }
+    else if (f.kind === 'revs') drawRevs(x, f);
+    else if (f.kind === 'scale') drawScale(x, f);
+    else if (f.kind === 'sect') drawSections(x, f);
+  }
+  x.globalAlpha = 1;
+}
+function fitText(x, t, w) { while (t.length > 2 && x.measureText(t).width > w) t = t.slice(0, -1); return t; }
+// the revisions, as a table: what changed at each, and when
+function drawRevs(x, f) {
+  const X0 = f.x0 + 3, Y0 = f.y0 + 2, w = f.x1 - f.x0 - 6, rh = 10, n = f.sig, cols = [0, 26, w - 66, w];
+  const today = new Date(), mon = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][today.getMonth()], date = `${String(today.getDate()).padStart(2, '0')} ${mon} ${today.getFullYear()}`;
+  x.strokeStyle = INK3; x.lineWidth = .7; x.strokeRect(X0 + .5, Y0 + .5, w - 1, (n + 1) * rh);
+  x.beginPath(); for (let i = 1; i <= n; i++) { x.moveTo(X0, Y0 + .5 + i * rh); x.lineTo(X0 + w, Y0 + .5 + i * rh); } for (const c of cols.slice(1, 3)) { x.moveTo(X0 + c + .5, Y0); x.lineTo(X0 + c + .5, Y0 + (n + 1) * rh); } x.stroke();
+  x.font = `6.5px ${MONO}`; x.textBaseline = 'middle';
+  const rows = [['REV', 'REVISIONS', 'DATE']].concat(REVS.slice(REVS.length - n).map(([r, d]) => [r, d, date]));
+  rows.forEach((r, i) => { const yy = Y0 + i * rh + rh / 2 + 1; x.fillStyle = i ? INK : INK2;
+    x.textAlign = 'center'; x.fillText(r[0], X0 + cols[1] / 2, yy); x.textAlign = 'left'; x.fillText(fitText(x, r[1], cols[2] - cols[1] - 8), X0 + cols[1] + 4, yy); x.fillText(r[2], X0 + cols[2] + 4, yy); });
+}
+// a scale bar: alternate blocks of 25 a side, numbered
+function drawScale(x, f) {
+  const n = f.sig, seg = 25, y = (f.y0 + f.y1) / 2 + 2, X0 = f.x0 + 8 + Math.max(0, (f.x1 - f.x0 - 16 - n * seg - 34) / 2);
+  x.font = `6.5px ${MONO}`; x.fillStyle = INK2; x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillText('MM', X0 + n * seg + 6, y + 2);
+  x.strokeStyle = INK2; x.lineWidth = .8; x.strokeRect(X0 + .5, y + .5, n * seg, 3.5); x.fillStyle = INK3;
+  for (let i = 0; i < n; i += 2) x.fillRect(X0 + i * seg + .5, y + .5, seg, 3.5);
+  x.fillStyle = INK2; x.textAlign = 'center'; x.textBaseline = 'bottom';
+  for (let i = 0; i <= n; i += (n > 6 ? 2 : 1)) { x.beginPath(); x.moveTo(X0 + i * seg + .5, y - 1.5); x.lineTo(X0 + i * seg + .5, y + 4); x.stroke(); x.fillText(String(i * seg), X0 + i * seg + .5, y - 2); }
+}
+// section views down a narrow strip: a tube, a marble, the lift's screw, a gate, each drawn at 2:1 with its caption
+const hatch = (x, cx, cy, r, gap) => { x.save(); x.clip(); x.beginPath(); for (let i = -r * 2; i < r * 2; i += gap) { x.moveTo(cx + i - r, cy + r); x.lineTo(cx + i + r, cy - r); } x.stroke(); x.restore(); };
+function drawSections(x, f) {
+  const n = f.sig, w = f.x1 - f.x0, ch = (f.y1 - f.y0 - 6) / n, names = 'ABCDEFGHJK';
+  for (let i = 0; i < n; i++) {
+    const cx = (f.x0 + f.x1) / 2, top = f.y0 + 3 + i * ch, S = clamp(Math.min((w - 14) / TUBE, (ch - 30) / TUBE), 1.2, 3.2), R = TUBE / 2 * S, cy = top + Math.max(4, (ch - 2 * R - 24) / 2) + R, kind = (f.seq + i) % 4;
+    x.lineWidth = 1; x.strokeStyle = INKC;
+    if (kind === 0 || kind === 2 || kind === 3) {                          // a tube: the wall hatched
+      x.beginPath(); x.arc(cx, cy, R, 0, 2 * PI); x.arc(cx, cy, BORE / 2 * S, 0, 2 * PI, true); x.strokeStyle = INK3; x.lineWidth = .6; hatch(x, cx, cy, R, 2.2);
+      x.strokeStyle = INKC; x.lineWidth = 1; x.beginPath(); x.arc(cx, cy, R, 0, 2 * PI); x.moveTo(cx + BORE / 2 * S, cy); x.arc(cx, cy, BORE / 2 * S, 0, 2 * PI); x.stroke(); }
+    if (kind === 0 || kind === 1) {                                        // a marble in it (or alone, larger)
+      const rm = RB * S * (kind === 1 ? 1.25 : 1), my = kind === 1 ? cy : cy + (BORE / 2 - RB) * S;
+      x.beginPath(); x.arc(cx, my, rm, 0, 2 * PI); x.strokeStyle = INK3; x.lineWidth = .5; hatch(x, cx, my, rm, 1.8); x.strokeStyle = INKC; x.lineWidth = 1; x.beginPath(); x.arc(cx, my, rm, 0, 2 * PI); x.stroke(); }
+    if (kind === 2) { x.beginPath(); x.arc(cx, cy, 1.6 * S, 0, 2 * PI); x.moveTo(cx + 1.6 * S, cy); x.bezierCurveTo(cx + 3 * S, cy - 3 * S, cx + 4.5 * S, cy - 1 * S, cx + BORE / 2 * S, cy - .5 * S); x.stroke(); }   // the screw: its shaft and a flight
+    if (kind === 3) { x.lineWidth = 1.6; x.beginPath(); x.moveTo(cx - BORE / 2 * S, cy - .5 * S); x.lineTo(cx + BORE / 2 * S - 1, cy + 1.5 * S); x.stroke(); x.lineWidth = 1; x.beginPath(); x.arc(cx - BORE / 2 * S + 1.5, cy - .5 * S, 1.6, 0, 2 * PI); x.stroke(); }   // a gate's flap across the bore
+    x.setLineDash([5, 2, 1, 2]); x.strokeStyle = INK3; x.lineWidth = .6; x.beginPath(); x.moveTo(cx - R - 4, cy); x.lineTo(cx + R + 4, cy); x.moveTo(cx, cy - R - 4); x.lineTo(cx, cy + R + 4); x.stroke(); x.setLineDash([]);
+    x.font = `6.5px ${MONO}`; x.fillStyle = INK2; x.textAlign = 'center'; x.textBaseline = 'top';
+    const cap = kind === 1 ? `DETAIL ${names[i]}` : `SECTION ${names[i]}-${names[i]}`, sub = ['Ø13 / Ø10.6', 'Ø9.2 GLASS', 'SCREW, 1 START', 'GATE FLAP'][kind];
+    x.fillText(x.measureText(cap).width <= w - 4 ? cap : `${names[i]}-${names[i]}`, cx, cy + R + 6); if (ch - (cy + R + 6 - top) > 18 && x.measureText(sub).width <= w - 4) x.fillText(sub, cx, cy + R + 14);   // (a caption is left out rather than cut)
   }
 }
 
