@@ -1074,5 +1074,27 @@
     "name": "No model · your desktop icons"
    }
   ]
+ },
+ "circuit": {
+  "label": "Board",
+  "default": "green",
+  "options": [
+   {
+    "id": "green",
+    "name": "Green · silver pads"
+   },
+   {
+    "id": "black",
+    "name": "Black · gold pads"
+   },
+   {
+    "id": "blue",
+    "name": "Blue · silver pads"
+   },
+   {
+    "id": "purple",
+    "name": "Purple · gold pads"
+   }
+  ]
  }
 }
