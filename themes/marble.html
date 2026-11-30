@@ -572,6 +572,7 @@ function laneTrack(G, F, Ln, L, li, push) {
     if (L.cf > .001 && L.ck >= 0) L.room = Math.max(L.room, Math.min(L.p, L.cNeed));
     const p = Math.min(L.p, Math.max(0, L.room)); L.pDrawPrev = L.pDraw; L.pDraw = p;
     { let nom = 200; zigSteps(F, Ln, L, L.fun, st => { if (st.k >= Math.floor(L.p)) { nom = st.nominal; return false; } }); L.stepLen = nom; }
+    let funAt = false;                                          // (whether the funnel's step is drawn this frame)
     zigSteps(F, Ln, L, L.fun, st => {
       if (p <= st.k) return false;
       const pos = Math.min(1, p - st.k) * st.nominal, rl = Math.min(st.rowLen, pos);
@@ -610,7 +611,7 @@ function laneTrack(G, F, Ln, L, li, push) {
       // the funnel's step: the bend draws round (first half), then opens into a funnel (second half). The marble flies
       // off the bend's open end into the funnel, circles it, drops out of the spout and turns into the next row
       if (beta < .5) { const full = turn(x1, y1, st.ph, PI - st.ph, st.r, 'bend', sgn); last = put(trim(full, full.len * 2 * beta), `b${st.k}`); return false; }
-      const fT = L.fun * Math.min(1, 2 * beta - 1); L.fopen = L.fopen === undefined ? fT : L.fopen + clamp(fT - L.fopen, -frameDt * 1.2, frameDt * 1.2);
+      funAt = true; const fT = L.fun * Math.min(1, 2 * beta - 1); L.fopen = L.fopen === undefined ? fT : L.fopen + clamp(fT - L.fopen, -frameDt * 1.2, frameDt * 1.2);
       const f = Math.max(.002, L.fopen);                       // (opening over a second or so, whatever the growth)
       let s2 = null; zigSteps(F, Ln, L, f, q => { if (q.k === st.k) { s2 = q; return false; } });
       if (s2.rU > .3) last = put(turn(x1, y1, st.ph, PI - st.ph, s2.rU, 'bend', sgn), `b${st.k}`);
@@ -628,6 +629,7 @@ function laneTrack(G, F, Ln, L, li, push) {
       if (BEND * f > .2) { const [sx, sy] = endOf(last); last = put(turn(sx, sy, PI / 2, -st.t * dir > 0 ? Math.atan(Ln.sl) : PI - Math.atan(Ln.sl), BEND * f, 'bend'), `sb${st.k}`); }
       return whole;
     });
+    if (!funAt) L.fopen = 0;                                    // (so a funnel always opens from shut, never as it last was)
   }
   // the way out: turn down, a tube down to the trough, and a bend into it heading for the lift
   const [x, y, tx, ty] = endOf(last), ph = Math.atan2(ty, tx);
@@ -1221,7 +1223,7 @@ function popCheck() {
     if (prev) for (const t of G.tubes) { const c = cur.get(t.key), q = prev.get(t.key);
       if (q && t.len > 2) { const j = Math.max(Math.hypot(c[0] - q[0], c[1] - q[1]), Math.hypot(c[2] - q[2], c[3] - q[3])); if (j > P2.jump) { P2.jump = j; P2.worst = `jump m${G.m.id} ${t.key} ${j.toFixed(0)}`; } if (j > 45) { P2.big++; P2.js = P2.js || []; if (j > 70) { const L = G.m.lanes[+((t.key.match(/^L(\d+)/) || [])[1])]; P2.js.push(`f${P2.frames} m${G.m.id} ${t.key} ${j.toFixed(0)} (${q[2].toFixed(0)},${q[3].toFixed(0)})->(${c[2].toFixed(0)},${c[3].toFixed(0)})` + (L ? ` p=${L.p.toFixed(2)} tp=${L.tp.toFixed(2)} room=${(L.room || 0).toFixed(2)} pd=${(L.pDrawPrev || 0).toFixed(2)}>${(L.pDraw || 0).toFixed(2)} dt=${(frameDt * 1000).toFixed(0)} jf=${L.jf.toFixed(2)}/${L.jk} wf=${L.wf.toFixed(2)}/${L.wk} jN=${(L.jNeed || 0).toFixed(2)} g=${L.g.toFixed(2)} ${L.kind}${L.dying ? ' dying' : ''}${L.swap ? ' swap' : ''}` : '') + ` lanes=${G.m.lanes.map(q => (q.near ? 'n' : 'f') + q.g.toFixed(2) + (q.dying ? 'd' : '') + (q.collapse ? 'c' : '')).join(',')}`); P2.js.sort((u, v) => +v.split(' ')[3] - +u.split(' ')[3]); P2.js.length = Math.min(P2.js.length, 10); } } }
       else if (t.len > P2.appear) { P2.appear = t.len; P2.worstA = `appear m${G.m.id} ${t.key} ${t.len.toFixed(0)}`; } }
-    if (!P2.dump && prev) { for (const [kk, c] of cur) { const q = prev.get(kk); if (q && /^L\d+/.test(kk) && Math.max(Math.hypot(c[2] - q[2], c[3] - q[3]), Math.hypot(c[0] - q[0], c[1] - q[1])) > 100) { const ln = kk.match(/^L\d+/)[0], fm = m2 => [...m2].filter(([k2]) => k2.startsWith(ln)).map(([k2, v]) => k2 + ':' + v.map(z => z.toFixed(0)).join(',')).join(' ');
+    if (!P2.dump && prev) { for (const [kk, c] of cur) { const q = prev.get(kk); if (q && /^L\d+/.test(kk) && Math.max(Math.hypot(c[2] - q[2], c[3] - q[3]), Math.hypot(c[0] - q[0], c[1] - q[1])) > 80) { const ln = kk.match(/^L\d+/)[0], fm = m2 => [...m2].filter(([k2]) => k2.startsWith(ln)).map(([k2, v]) => k2 + ':' + v.map(z => z.toFixed(0)).join(',')).join(' ');
       P2.dump = { pk: fm(prev), ck: fm(cur), prev: [...prev.keys()].join(' '), cur: [...cur.keys()].join(' '), lanes: G.m.lanes.map(L => `jf=${L.jf.toFixed(3)}/${L.jk}/${L.tj} cf=${L.cf.toFixed(3)}/${L.ck}/${L.tc} vf=${L.vf.toFixed(3)}/${L.vk}/${L.tv} wf=${L.wf.toFixed(3)}/${L.wk} near=${L.near} room=${(L.room||0).toFixed(2)} p=${L.p.toFixed(3)} fun=${L.fun.toFixed(3)} tfun=${L.tfun} kf=${L.kf} g=${L.g.toFixed(2)} a=${L.a.toFixed(3)} b=${L.b.toFixed(3)} ${L.kind}`).join(' | '), box: JSON.stringify(G.box) }; break; } } }
     popLast.set(G.m.id, cur); }
 }
