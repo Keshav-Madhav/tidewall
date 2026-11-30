@@ -63,7 +63,7 @@ const TUBE = 13, BORE = 10.6;            // a tube's outside and bore (a marble 
 const SP = 2 * RB + .8;                  // marbles on one track keep at least this far apart, centre to centre
 const MW = 16, MSM = 9, MI = 7;          // clearance round windows, Stage Manager cards, icons
 const GAP = 4;                           // between neighbouring modules
-const SL_R = .06, SL_D = .03, SL_T = .03;  // slopes: ramps (3.4°), distributor and trough (1.7°)
+const SL_R = .06, SL_D = .03, SL_T = .022; // slopes: ramps (3.4°), distributor (1.7°), trough (1.3°)
 const LANE = 210;                        // a lane's width, roughly
 const LIFT_IN = 12;                      // the lift's centre line, in from the module's edge
 const LANE_IN = 26;                      // lanes start this far from the lift's centre line
@@ -71,7 +71,7 @@ const PITCH = 36;                        // rows of ramps, centre to centre (at 
 const CHUTE = 22;                        // from the distributor down to a lane's first ramp, at most
 const BEND = 11, RE = 11, RM = 11;       // tube bends (all wider than half a tube, so the inside wall never folds)
 const KPROJ = .3;                        // depth shows as this much height: the drawing looks down a little
-const EXIT_ROOM = RE + RM + 10;          // what a lane's last row leaves for its way down to the trough
+const EXIT_ROOM = RE + RM + 4;           // what a lane's last row leaves for its way down to the trough
 /* ---------- physics (px, s): a solid glass ball rolling in a tube ---------- */
 const GRAV = 700, G57 = GRAV * 5 / 7;    // gravity (a little slow-motion, for a calm wallpaper); rolling takes 5/7 of it
 const KDRAG = .15, CDRAG = .0012;        // rolling resistance and air, so marbles settle to a speed on each slope
@@ -166,7 +166,8 @@ function plan() {
     // away: until then they keep their slot at the far end, so no two lanes ever overlap
     const n = laneTargets(m, m.t.x1 - m.t.x0).length, F = frameOf(m.t, m.tside);
     for (let i = m.lanes.length; i < n; i++)
-      m.lanes.push({ a: 1, b: 1, ta: 1, tb: 1, fun: 0, tfun: 0, p: 0, tp: 0, g: 0, kf: 2 + ((m.seed >> i) & 1), wantsF: ((m.seed >> (i % 7)) + i) % 3 === 0, kind: null, flap: 0 });
+      m.lanes.push({ a: 1, b: 1, ta: 1, tb: 1, fun: 0, tfun: 0, p: 0, tp: 0, g: 0, kf: 2 + ((m.seed >> i) & 1), wantsF: ((m.seed >> (i % 7)) + i) % 3 === 0, kind: null, flap: 0,
+        near: m.t.y1 - m.t.y0 < 150 });   // (in a short module the gate is by the lift and the ramp runs out the whole way)
     const nT = Math.max(n, m.lanes.filter(L => !L.collapse).length);
     m.lanes.forEach((L, i) => { L.dying = i >= n; if (!L.collapse) { L.ta = i / nT; L.tb = (i + 1) / nT; } if (!L.kind) L.kind = kindFor(F, L.ta, L.tb); });
     m.lanes.forEach((L, i) => {
@@ -176,7 +177,7 @@ function plan() {
       const want2 = kindFor(F, L.ta, L.tb), w = (L.tb - L.ta) * F.span;
       if (!live && want2 !== L.kind && (L.kind === 'helix' ? w > 190 : w < 120)) L.swap = want2;
       if (L.swap) { L.tp = 0; L.tfun = 0; return; }
-      const Ln = laneOf(F, L.ta, L.tb, i, L.kind);
+      const Ln = laneOf(F, L.ta, L.tb, i, L.kind, L.near);
       // a funnel in some switchback lanes wide and tall enough (with some give either way, so it doesn't flicker)
       L.tfun = L.kind === 'zig' && L.wantsF && Ln.full > (L.tfun ? 120 : 140) && Ln.yLim - Ln.yc > (L.tfun ? 5 : 6) * Ln.pmin ? 1 : 0;
       L.tp = fitLane(F, Ln, L);
@@ -267,9 +268,9 @@ function frameOf(b, side) {
     hD: dir > 0 ? Math.atan(SL_D) : PI - Math.atan(SL_D),          // heading along the distributor, away from the lift
     hT: dir > 0 ? PI - Math.atan(SL_T) : Math.atan(SL_T) };          // heading along the trough, back to it
 }
-function laneOf(F, fa, fb, li, kind) {
+function laneOf(F, fa, fb, li, kind, near) {
   const la = LANE_IN + fa * F.span + (li ? 6 : 0), lb = LANE_IN + fb * F.span - 6, w = lb - la;
-  const Ln = { la, lb, w, kind };
+  const Ln = { la, lb, w, kind, near: false };
   if (kind === 'helix') {
     const R = clamp(w / 2 - 8, 10, 72), Rm = R - RB - 3, dc = (la + lb) / 2;
     Object.assign(Ln, { R, Rm, Ri: Math.max(7, R * .3), ry: KPROJ * R, dc, dg: dc + Rm, ph: Math.max(36, R * .55 + 26) });
@@ -277,10 +278,16 @@ function laneOf(F, fa, fb, li, kind) {
     let m = 22, full = 0, d0 = 0, pmin = PITCH;
     for (let it = 0; it < 2; it++) { full = w - 2 * m; d0 = SL_R * Math.max(0, full); pmin = Math.max(PITCH, d0 + 26); m = (pmin - d0) / 2 + TUBE / 2 + 1; }
     const dA = la + m, dB = lb - m; full = Math.max(0, dB - dA);
-    Object.assign(Ln, { dA, dB, full, d0: SL_R * full, pmin, dg: dB + BEND });
+    Object.assign(Ln, { dA, dB, full, d0: SL_R * full, pmin, dg: near ? dA - BEND : dB + BEND, sl: SL_R, near: !!near });
   }
   const room = F.yT(lb) - F.yD(Ln.dg);
   Ln.chute = clamp(room - EXIT_ROOM - 14, 0, CHUTE);
+  if (kind !== 'helix' && Ln.full > 40) {
+    // a short module: the chute gives way first, then its one long row eases its slope (to 1.3° at the least), so
+    // there is a ramp rather than an empty frame
+    const top = F.yD(Ln.dg - BEND) + 2 * BEND, lim = F.yT(lb) - EXIT_ROOM, spare = lim - top - SL_R * Ln.full - 2;
+    if (spare < CHUTE) { Ln.chute = clamp(spare, 0, CHUTE); if (spare < 0) Ln.sl = Math.max(.022, (lim - top - 2) / Ln.full); Ln.d0 = Ln.sl * Ln.full; }
+  }
   Ln.yc = F.yD(Ln.dg - BEND) + BEND + Ln.chute;                    // the chute's foot
   Ln.yLim = F.yT(lb) - EXIT_ROOM;                                    // the lowest a row may reach
   return Ln;
@@ -289,11 +296,11 @@ function laneOf(F, fa, fb, li, kind) {
 // into row k+1. A lane's growth L.p counts steps (a row and its bend). Steps are handed to `each` as they lie, so the
 // plan can see how many fit and the drawing can build them
 function zigSteps(F, Ln, L, f, each) {
-  const { X, dir } = F; let s = Ln.dB, y = Ln.yc + BEND, t = -1;
+  const { X, dir } = F; let s = Ln.near ? Ln.dA : Ln.dB, y = Ln.yc + BEND, t = Ln.near ? 1 : -1;
   for (let k = 0; k < 80; k++) {
-    const sEnd = t > 0 ? Ln.dB : Ln.dA, rowLen = Math.abs(sEnd - s), d = SL_R * rowLen;
-    const hx = t * dir, ph = hx > 0 ? Math.atan(SL_R) : PI - Math.atan(SL_R);
-    const gap = Math.max(10, Ln.pmin - d), r = gap / (2 * Math.cos(Math.atan(SL_R)));      // the bend down to the next row
+    const sl = Ln.sl || SL_R, sEnd = t > 0 ? Ln.dB : Ln.dA, rowLen = Math.abs(sEnd - s), d = sl * rowLen;
+    const hx = t * dir, ph = hx > 0 ? Math.atan(sl) : PI - Math.atan(sl);
+    const gap = Math.max(10, Ln.pmin - d), r = gap / (2 * Math.cos(Math.atan(sl)));      // the bend down to the next row
     const funnel = f > .001 && k + 1 === L.kf;
     const step = { k, s, y, t, sEnd, rowLen, d, ph, r, gap, funnel, nominal: rowLen + PI * r };
     if (funnel) {
@@ -342,21 +349,27 @@ function laneTrack(G, F, Ln, L, li, push) {
     }
   } else {
     const cbf = clamp(L.p / .15, 0, 1);                                                // the chute's foot turns back towards the lift,
-    if (cbf > .01) { const cb = turn(gx2, Ln.yc, PI / 2, dir > 0 ? PI : 0, BEND, 'bend'); last = put(cbf < 1 ? trim(cb, cb.len * cbf) : cb, 'cb'); }   // drawn round as the lane starts
+    if (cbf > .01) { const cb = turn(gx2, Ln.yc, PI / 2, (dir > 0) === !Ln.near ? PI : 0, BEND, 'bend'); last = put(cbf < 1 ? trim(cb, cb.len * cbf) : cb, 'cb'); }   // drawn round as the lane starts
     // never past the room the lane has on screen right now (counted continuously, so a shrinking module draws its rows
     // back with it rather than letting them hang through the trough)
-    // (each step, a row and its bend, gives way evenly as the bottom edge rises across its height)
-    const ys = []; zigSteps(F, Ln, L, L.fun, st => { ys.push(st.y); if (st.y > Ln.yLim) return false; });
+    // (a row that fits is drawn whole; the bend below it is cut to the room left; a row that doesn't fit gives way as
+    // the bottom edge rises across its drop. Eased, so a quick change still slides)
     let room = 0;
-    for (let k = 0; k < ys.length; k++) { const span = (k + 1 < ys.length ? ys[k + 1] : ys[k] + Ln.pmin) - ys[k];
-      if (ys[k] + span <= Ln.yLim) { room = k + 1; continue; } room = k + clamp((Ln.yLim - ys[k]) / Math.max(1, span), 0, 1); break; }
-    const p = Math.min(L.p, Math.max(0, room));
+    zigSteps(F, Ln, L, L.fun, st => {
+      const rowEnd = st.y + st.d;
+      if (rowEnd > Ln.yLim) { room = st.k + clamp((Ln.yLim - st.y) / Math.max(4, st.d), 0, 1) * st.rowLen / st.nominal; return false; }
+      const below = st.funnel ? 2 * Ln.pmin : st.gap;
+      if (rowEnd + below > Ln.yLim) { room = st.k + (st.rowLen + clamp((Ln.yLim - rowEnd) / below, 0, 1) * PI * st.r) / st.nominal; return false; }
+      room = st.k + 1;
+    });
+    L.room = L.room === undefined ? room : L.room + clamp(room - L.room, -.14, .14);
+    const p = Math.min(L.p, Math.max(0, L.room));
     zigSteps(F, Ln, L, L.fun, st => {
       if (p <= st.k) return false;
       const pos = Math.min(1, p - st.k) * st.nominal, rl = Math.min(st.rowLen, pos);
       const [x0, y0] = endOf(last);
-      if (rl > .05) { last = put(segL(x0, y0, x0 + st.t * dir * rl, y0 + SL_R * rl, 'ramp'), `r${st.k}`);
-        if (st.k === 0 && li === 0 && st.rowLen > 90) G.labels.push({ x: X(st.s + st.t * st.rowLen * .7), y: st.y + st.d * .7 - 9, deg: Math.atan(SL_R) * 180 / PI }); }
+      if (rl > .05) { last = put(segL(x0, y0, x0 + st.t * dir * rl, y0 + Ln.sl * rl, 'ramp'), `r${st.k}`);
+        if (st.k === 0 && li === 0 && st.rowLen > 90 && rl >= st.rowLen - .5) G.labels.push({ x: X(st.s + st.t * st.rowLen * .7), y: st.y + st.d * .7 - 9, deg: Math.atan(Ln.sl) * 180 / PI }); }
       if (pos <= st.rowLen) return false;
       const whole = p - st.k >= 1, beta = whole ? 1 : (pos - st.rowLen) / (PI * st.r), sgn = st.t * dir > 0 ? 1 : -1;
       const [x1, y1] = endOf(last);
@@ -382,7 +395,7 @@ function laneTrack(G, F, Ln, L, li, push) {
         const [qx, qy] = endOf(sp);
         last = put(segL(qx, qy, s2.cx, s2.cy + s2.depth, 'spout'), `sp${st.k}`);
       } else { const d0 = segL(ex, ey, s2.cx, s2.cy + s2.depth, 'spout'); if (d0.len > .2) last = put(d0, `sp${st.k}`); }
-      if (BEND * f > .2) { const [sx, sy] = endOf(last); last = put(turn(sx, sy, PI / 2, -st.t * dir > 0 ? Math.atan(SL_R) : PI - Math.atan(SL_R), BEND * f, 'bend'), `sb${st.k}`); }
+      if (BEND * f > .2) { const [sx, sy] = endOf(last); last = put(turn(sx, sy, PI / 2, -st.t * dir > 0 ? Math.atan(Ln.sl) : PI - Math.atan(Ln.sl), BEND * f, 'bend'), `sb${st.k}`); }
       return whole;
     });
   }
@@ -426,7 +439,7 @@ function geom(m) {
   // reaches each new lane's gate as that lane's tube grows
   let endD = BEND + 10, lastD = -1;
   if (F.span > 24) m.lanes.forEach((L, li) => {
-    const Ln = laneOf(F, L.a, L.b, li, L.kind);
+    const Ln = laneOf(F, L.a, L.b, li, L.kind, L.near);
     if (Ln.lb - Ln.la < 8 || (L.g < .01 && (Ln.lb - Ln.la < 20 || (L.kind === 'helix' && Ln.R < 12)))) return;
     endD = Math.max(endD, lerp(endD, Ln.dg - BEND, clamp(L.g * 4, 0, 1))); lastD = Math.max(lastD, Ln.dg);
     const T = laneTrack(G, F, Ln, L, li, push); G.lanes.push(T); G.laneMap.set(L, T);
