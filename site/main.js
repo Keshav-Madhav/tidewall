@@ -13,6 +13,7 @@ const WALLS = [
   ['reef', 'Koi Reef', 'medium', 'A sunlit lagoon that grows and recedes around your windows; koi and reef fish.'],
   ['beach', 'Beach', 'medium', 'Painted sand and a turquoise sea that laps around your windows.'],
   ['meadow', 'Meadow', 'high', 'A painted meadow that parts around your windows.'],
+  ['circuit', 'Circuit Board', 'low', 'A real printed circuit board: windows become chips, and an autorouter wires every part to them, re-routing as you move.'],
   ['tunnel', 'Wind Tunnel', 'high', 'A real fluid simulation: smoke streams past museum-scanned models and around your windows.'],
 ];
 const strip = document.getElementById('strip');

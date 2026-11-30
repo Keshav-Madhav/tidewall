@@ -31,7 +31,7 @@ rm -f "$out"/w-* "$out"/solo-* "$out"/stress.log "$out"/sheet.jpg   # (an old ru
 bash tools/check-pages.sh >/dev/null || { echo "✗ a page doesn't parse (tools/check-pages.sh)"; exit 1; }
 # every wall that animates a layout change says so while it settles (window.__twSettle: the full frame rate until it
 # has; the smoothness check verifies the rate, this that the call is still there)
-for f in inkmap flat meadow garden estate railway; do grep -q "__twSettle" "$TH/$f.html" || { echo "✗ $f.html no longer calls __twSettle while it settles: its transitions would drop to the calm rate"; exit 1; }; done
+for f in inkmap flat meadow garden estate railway circuit; do grep -q "__twSettle" "$TH/$f.html" || { echo "✗ $f.html no longer calls __twSettle while it settles: its transitions would drop to the calm rate"; exit 1; }; done
 grep -q "window.__twSettle((typeof morphDur" themes/host/late.js || { echo "✗ themes/host/late.js: commit() no longer asks for the full rate during a morph"; exit 1; }
 
 # the weather service (Wind Map's two calls) being busy or out of its daily quota isn't a Tidewall fault: only those
@@ -62,7 +62,7 @@ judge() {   # <label> <log> <exit status> <answers needed> [stress]: JS errors (
 # the screen's own pixel scale (2 on a retina display): every wall must draw at it, never below (1.1.0 drew seven at 1.5)
 NATIVE=$(swift -e 'import AppKit; print(NSScreen.screens.first.map { Int($0.backingScaleFactor) } ?? 1)' 2>/dev/null || echo 0)
 echo "== solo"
-for t in railway garden estate gallery inkmap celestial courtyard snow lava wind reef tunnel meadow beach; do
+for t in railway garden estate gallery inkmap celestial courtyard snow lava wind reef tunnel meadow beach circuit; do
   timeout 40 ./tidewall --bench --behind --themes "$TH" --theme $t --solo --layout mine --secs 12 --fakeicons 9 > "$out/solo-$t.log" 2>&1
   judge "$t" "$out/solo-$t.log" $? 3
   k=$(grep "bench fps" "$out/solo-$t.log" | tail -1 | grep -oE 'dpr=[0-9.]+' | head -1 | cut -d= -f2)

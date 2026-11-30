@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.6.0]
+
+### Circuit Board (new wall)
+- Your desktop as a real printed circuit board: dark green solder mask, raised copper traces, silver pads and vias,
+  white silkscreen. Every window is a fine-pitch chip, its leads on pads all round it. The board's own parts (flash
+  chips, regulators, a buck converter, crystals, oscillators, resistor arrays, headers, transistor stages, LEDs, test
+  points) fill the open space, and a small autorouter wires them all up: 45° bends only, never crossing, gathering into
+  bundles the way a real board's traces do. Windows near each other are joined by buses. Move a window and the board
+  re-routes round it; at rest it draws nothing at all. With no windows open, the board's own processor sits in the
+  middle and everything wires to it. In green, black, blue or purple.
+
+### Koi Reef
+- The reef round a window you're dragging keeps right round it: it trailed a fast drag by up to a finger's width.
+
 ## [1.5.4]
 
 ### Model Railway

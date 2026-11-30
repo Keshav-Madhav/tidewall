@@ -1,0 +1,869 @@
+<!doctype html>
+<!--
+  Circuit Board — a Tidewall theme. Your desktop is a printed circuit board: dark green solder mask, lighter copper
+  traces raised under it, silver pads and vias, white silkscreen; every trace runs from one pad to another and no two
+  ever cross.
+
+  Every window is a fine-pitch QFP chip: its black body shows round the window's edge and silver leads sit on pads
+  all round it. The board's own parts (flash chips, crystals, regulators, headers, transistor stages, LEDs, test
+  points) fill the open space, and a small autorouter wires everything up: A* on an 8 px grid, 45° bends only, never
+  crossing, preferring to run alongside traces already laid so they gather into bundles the way a real board's do.
+  Neighbouring windows are joined by 8-bit buses, the board's parts run their signals to the nearest window, each
+  part group is wired inside, and spare pins fan out to vias. Move a window and the board re-routes round it.
+
+  At rest nothing is drawn; while windows move, each frame re-routes and redraws.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Circuit Board</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b4026; }
+  canvas#cv { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+  #grain, #sheen { position: fixed; inset: 0; pointer-events: none; }
+  #grain { opacity: .5; }
+  #sheen { background: radial-gradient(120% 95% at 24% 10%, rgba(255,255,255,.06), rgba(255,255,255,0) 55%), radial-gradient(130% 120% at 82% 112%, rgba(0,0,0,.22), rgba(0,0,0,0) 60%); }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="grain"></div>
+<div id="sheen"></div>
+<script src="span.js"></script>
+<script>
+'use strict';
+window.__twCalm = 12;                                    // nothing moves at rest
+let W = innerWidth, H = innerHeight, K = devicePixelRatio, paused = false, fpsEMA = 0, fieldMs = 0, routeMs = 0;
+const P = { quality: 1 };                                              // read by the host's bench probe
+let FB = null; function commit() { } function refresh() { }          // hooks the host calls on every theme
+const post = s => { try { webkit.messageHandlers.host.postMessage(s); } catch (_) { try { window.chrome.webview.postMessage(s); } catch (__) { console.log(s); } } };
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+let OX = 0, OY = 0, VW = innerWidth, VH = innerHeight, SEED = 0;
+const cv = document.getElementById('cv');
+
+/* ---------- colours: mask over laminate, copper raised under the mask, silver (HASL) pads, white silkscreen ---------- */
+const PAL = {
+  green:  { bg: '#0b4026', mask: '#0e4a2b', tr: '#2a8148', trHi: '#4aa766', trLo: '#06301a', pad: '#cbd2cd', padHi: '#f1f4f1', padLo: '#7f8a83', drill: '#08180f', silk: '#f2f2ea' },
+  black:  { bg: '#08090a', mask: '#111315', tr: '#2b3035', trHi: '#474e55', trLo: '#020303', pad: '#d4ae58', padHi: '#f5dc98', padLo: '#8b6c2c', drill: '#030303', silk: '#ecece6' },
+  blue:   { bg: '#082848', mask: '#0b3157', tr: '#1f5a95', trHi: '#3b7cbd', trLo: '#041628', pad: '#cbd2cd', padHi: '#f1f4f1', padLo: '#7f8a83', drill: '#050d16', silk: '#eef2f6' },
+  purple: { bg: '#1d0c30', mask: '#251039', tr: '#4b2675', trHi: '#6a429a', trLo: '#0e0418', pad: '#d4ae58', padHi: '#f5dc98', padLo: '#8b6c2c', drill: '#08030d', silk: '#f2ecf7' },
+};
+const C = PAL[new URLSearchParams(location.search).get('v')] || PAL.green;
+document.documentElement.style.background = document.body.style.background = C.bg;
+
+function rng(seed) { let s = (seed >>> 0) || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
+function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+const pick = (R, a) => a[Math.floor(R() * a.length)];
+function wpick(R, list) { let s = 0; for (const [w] of list) s += w; let u = R() * s; for (const [w, v] of list) if ((u -= w) < 0) return v; return list[list.length - 1][1]; }
+function rdist(px, py, r) { const dx = Math.max(r.x - px, 0, px - r.x - r.w), dy = Math.max(r.y - py, 0, py - r.y - r.h); return Math.hypot(dx, dy); }
+function rectsOverlap(a, b, m = 0) { return a.x - m < b.x + b.w && a.x + a.w + m > b.x && a.y - m < b.y + b.h && a.y + a.h + m > b.y; }
+const grow = (r, m) => ({ x: r.x - m, y: r.y - m, w: r.w + 2 * m, h: r.h + 2 * m });
+
+/* ---------- scale: an 8 px routing grid (0.635 mm); a window chip has a pin on every grid step ---------- */
+const G = 8, PITCH = 8;
+const RING = 6;                          // the chip's black body, showing round the window
+const LEADL = 11, LEADW = 3;             // its leads, out from the body
+const PAD0 = 3, PAD1 = 19, PADW = 4.6;   // its pads, out from the body
+const TIP = RING + PAD1;                 // a pad's outer end, from the window's edge
+const BLK = TIP + 9;                     // the chip's footprint on the routing grid
+const TW = 3.2;                          // trace width
+const NBUS = 12;
+
+/* ======================= the routing grid and the router ======================= */
+let GWc = 1, GHc = 1, NC = 1, gx0 = 0, gy0 = 0;
+let pen = new Float32Array(1), penOf = new Int32Array(1), occ = new Int32Array(1), rsv = new Int32Array(1), dgm = new Uint8Array(1), gsc = new Float32Array(1), par = new Int32Array(1), pdir = new Int8Array(1), stp = new Uint32Array(1), cls = new Uint32Array(1), prevK = new Int32Array(1);
+function gridInit() {
+  gx0 = OX - (((OX % G) + G) % G); gy0 = OY - (((OY % G) + G) % G);
+  GWc = Math.ceil((OX + VW - gx0) / G); GHc = Math.ceil((OY + VH - gy0) / G); NC = GWc * GHc;
+  pen = new Float32Array(NC); penOf = new Int32Array(NC); occ = new Int32Array(NC); rsv = new Int32Array(NC); dgm = new Uint8Array(NC); gsc = new Float32Array(NC); par = new Int32Array(NC); pdir = new Int8Array(NC); stp = new Uint32Array(NC); cls = new Uint32Array(NC); prevK = new Int32Array(NC);
+}
+const ccx = i => gx0 + (i + .5) * G, ccy = j => gy0 + (j + .5) * G;
+const cellAt = (x, y) => { const i = Math.floor((x - gx0) / G), j = Math.floor((y - gy0) / G); return i < 0 || j < 0 || i >= GWc || j >= GHc ? -1 : j * GWc + i; };
+function blockRect(x0, y0, x1, y1, v) {               // cells whose centre lies in the rect
+  const i0 = Math.max(0, Math.ceil((x0 - gx0) / G - .5)), i1 = Math.min(GWc - 1, Math.floor((x1 - gx0) / G - .5));
+  const j0 = Math.max(0, Math.ceil((y0 - gy0) / G - .5)), j1 = Math.min(GHc - 1, Math.floor((y1 - gy0) / G - .5));
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) occ[j * GWc + i] = v;
+}
+const DX = [1, 1, 0, -1, -1, -1, 0, 1], DY = [0, 1, 1, 1, 0, -1, -1, -1];    // 0 = east, clockwise (y down)
+const TURN = [0, .45, 1.9];
+const HX = [], HF = [];
+function hpush(c, f) { let i = HX.length; HX.push(c); HF.push(f); while (i > 0) { const p = (i - 1) >> 1; if (HF[p] <= f) break; HX[i] = HX[p]; HF[i] = HF[p]; i = p; } HX[i] = c; HF[i] = f; }
+function hpop() {
+  const top = HX[0], lc = HX.pop(), lf = HF.pop(), n = HX.length;
+  if (n) { let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i, mf = lf; if (l < n && HF[l] < mf) { m = l; mf = HF[l]; } if (r < n && HF[r] < mf) { m = r; mf = HF[r]; } if (m === i) break; HX[i] = HX[m]; HF[i] = HF[m]; i = m; } HX[i] = lc; HF[i] = lf; }
+  return top;
+}
+let stamp = 1, stats = { exp: 0, fail: 0, nopin: 0 };
+// A* from cell s (heading sd, or -1 for any) to cell t (to be left heading td, or -1): 45° and 90° turns only, never
+// through another net, a pad or a window, never crossing a diagonal; cheaper beside other traces (they bundle) and
+// along this net's own path from the last frame (so routes hold still)
+function astar(net, key, s, sd, t, td, ta, tb, soft) {
+  if (++stamp > 4e9) { stp.fill(0); cls.fill(0); stamp = 1; }
+  HX.length = 0; HF.length = 0;
+  const tx = t % GWc, ty = (t / GWc) | 0;
+  const h = c => { const dx = Math.abs(c % GWc - tx), dy = Math.abs(((c / GWc) | 0) - ty); return 1.05 * (Math.max(dx, dy) + .4142 * Math.min(dx, dy)); };
+  const bad = a => occ[a] < 0 || (!soft && occ[a] > 0 && occ[a] !== net) || (rsv[a] && rsv[a] !== ta && rsv[a] !== tb);
+  stp[s] = stamp; gsc[s] = 0; par[s] = -1; pdir[s] = sd; hpush(s, h(s));
+  let n = 0; const cap = Math.min(5000, 400 + 40 * h(s));
+  while (HX.length) {
+    const u = hpop();
+    if (cls[u] === stamp) continue; cls[u] = stamp;
+    if (u === t) { stats.exp += n; return true; }
+    if (++n > cap) { stats.exp += n; stats.fail++; return false; }
+    const ux = u % GWc, uy = (u / GWc) | 0, ud = pdir[u], gu = gsc[u];
+    for (let d = 0; d < 8; d++) {
+      let c = d & 1 ? 1.4142 : 1;
+      if (ud >= 0) { const k = Math.min((d - ud + 8) % 8, (ud - d + 8) % 8); if (k > 2) continue; c += TURN[k]; }
+      const nx = ux + DX[d], ny = uy + DY[d]; if (nx < 0 || ny < 0 || nx >= GWc || ny >= GHc) continue;
+      const v = ny * GWc + nx; if (cls[v] === stamp) continue;
+      if (v !== t && bad(v)) continue;
+      if (v === t && (occ[v] < 0 || (!soft && occ[v] > 0 && occ[v] !== net))) continue;
+      if (soft && occ[v] > 0 && occ[v] !== net) c += 9;
+      if (d & 1) {
+        if (bad(uy * GWc + nx) || bad(ny * GWc + ux)) continue;
+        const sx = d === 1 || d === 7 ? ux : ux - 1, sy = d === 1 || d === 3 ? uy : uy - 1, bit = d === 1 || d === 5 ? 1 : 2;
+        if (dgm[sy * GWc + sx] & (3 ^ bit)) { if (!soft) continue; c += 9; }
+      }
+      if (v === t && td >= 0) { const k = Math.min((td - d + 8) % 8, (d - td + 8) % 8); if (k > 2) continue; c += TURN[k]; }
+      const o1 = occ[v - 1], o2 = occ[v + 1], o3 = v >= GWc ? occ[v - GWc] : 0, o4 = v + GWc < NC ? occ[v + GWc] : 0;
+      if ((o1 > 0 && o1 !== net) || (o2 > 0 && o2 !== net) || (o3 > 0 && o3 !== net) || (o4 > 0 && o4 !== net)) c *= .84;
+      if (prevK[v] === key) c *= .88;
+      if (pen[v] && penOf[v] !== ta && penOf[v] !== tb) c += pen[v];
+      const ng = gu + c;
+      if (stp[v] !== stamp || ng < gsc[v]) { stp[v] = stamp; gsc[v] = ng; par[v] = u; pdir[v] = d; hpush(v, ng + h(v)); }
+    }
+  }
+  return false;
+}
+function release(net, cells) {                         // give a route's cells and diagonals back
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i]; if (occ[c] === net) occ[c] = 0;
+    if (i) { const a = cells[i - 1], ax = a % GWc, ay = (a / GWc) | 0, bx = c % GWc, by = (c / GWc) | 0, dx = bx - ax, dy = by - ay;
+      if (dx && dy) { const sx = Math.min(ax, bx), sy = Math.min(ay, by); dgm[sy * GWc + sx] &= ~(dx === dy ? 1 : 2); } }
+  }
+}
+function claim(net, cells) {                           // a routed path takes its cells and its diagonals
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i]; if (occ[c] === 0) occ[c] = net;
+    if (i) { const a = cells[i - 1], ax = a % GWc, ay = (a / GWc) | 0, bx = c % GWc, by = (c / GWc) | 0, dx = bx - ax, dy = by - ay;
+      if (dx && dy) { const sx = Math.min(ax, bx), sy = Math.min(ay, by); dgm[sy * GWc + sx] |= dx === dy ? 1 : 2; } }
+  }
+}
+
+/* ======================= drawing primitives ======================= */
+function shadow(x, X, Y, w, h) { x.fillStyle = 'rgba(0,0,0,.34)'; x.fillRect(X + 1, Y + 1.6, w, h); }
+function silverRect(x, X, Y, w, h) { x.fillStyle = C.pad; x.fillRect(X, Y, w, h); x.fillStyle = C.padHi; x.fillRect(X, Y, w, Math.min(1.2, h)); x.fillStyle = C.padLo; x.fillRect(X, Y + h - .9, w, .9); }
+function drawVia(x, cx, cy, r = 3.7) { x.fillStyle = C.mask; x.beginPath(); x.arc(cx, cy, r + 1.6, 0, 6.2832); x.fill(); x.fillStyle = C.pad; x.beginPath(); x.arc(cx, cy, r, 0, 6.2832); x.fill(); x.fillStyle = C.drill; x.beginPath(); x.arc(cx, cy, r * .45, 0, 6.2832); x.fill(); }
+function drawPart(x, p) {
+  const { k } = p, X = p.x - p.w / 2, Y = p.y - p.h / 2;
+  if (k === 'R' || k === 'C' || k === 'D') {
+    const L = p.vert ? p.h : p.w, e = Math.max(2.4, L * .2);
+    shadow(x, X, Y, p.w, p.h);
+    x.fillStyle = '#d3d6d8'; x.fillRect(X, Y, p.w, p.h);
+    x.fillStyle = k === 'R' ? '#1d1d1f' : k === 'C' ? '#b48f62' : '#eef1e9';
+    if (p.vert) x.fillRect(X, Y + e, p.w, p.h - 2 * e); else x.fillRect(X + e, Y, p.w - 2 * e, p.h);
+    x.fillStyle = 'rgba(255,255,255,.13)'; if (p.vert) x.fillRect(X, Y, 1, p.h); else x.fillRect(X, Y, p.w, 1);
+    if (k === 'D') { x.fillStyle = p.col || '#4ce07a'; x.beginPath(); x.arc(p.x, p.y, Math.min(p.w, p.h) * .26, 0, 6.2832); x.fill(); }
+    if (k === 'R' && p.code && !p.vert) { x.fillStyle = '#d9d9d6'; x.font = '600 5.5px Menlo, monospace'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(p.code, p.x, p.y + .5); }
+  } else if (k === 'ic') {
+    shadow(x, X, Y, p.w, p.h);
+    x.fillStyle = '#1b1c1f'; x.fillRect(X, Y, p.w, p.h); x.fillStyle = 'rgba(255,255,255,.06)'; x.fillRect(X, Y, p.w, 1.6);
+    if (p.dot) { x.fillStyle = '#0c0d0f'; x.beginPath(); x.arc(X + 5, Y + 5, 2.2, 0, 6.2832); x.fill(); }
+    if (p.lines) { const fs = p.fs || 6.5; x.fillStyle = '#76797e'; x.font = `600 ${fs}px Menlo, monospace`; x.textAlign = 'center'; x.textBaseline = 'middle'; const n = p.lines.length; p.lines.forEach((s, i) => x.fillText(s, p.x, p.y + (i - (n - 1) / 2) * fs * 1.35)); }
+  } else if (k === 'xtal') {
+    shadow(x, X, Y, p.w, p.h);
+    x.fillStyle = '#bfc4ca'; x.beginPath(); x.roundRect(X, Y, p.w, p.h, 3); x.fill(); x.fillStyle = '#dde1e5'; x.beginPath(); x.roundRect(X + 2, Y + 2, p.w - 4, p.h - 4, 2); x.fill();
+    if (p.text) { x.fillStyle = '#80868d'; x.font = '600 6px Menlo, monospace'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(p.text, p.x, p.y + .5); }
+  } else if (k === 'sw') {
+    shadow(x, X, Y, p.w, p.h);
+    x.fillStyle = '#a7acb1'; x.fillRect(X, Y, p.w, p.h); x.fillStyle = '#c9cdd1'; x.fillRect(X + 3, Y + 3, p.w - 6, p.h - 6);
+    x.fillStyle = '#1c1c1e'; x.beginPath(); x.arc(p.x, p.y, p.w * .27, 0, 6.2832); x.fill();
+  } else if (k === 'elec') {
+    shadow(x, X, Y, p.w, p.h); const c = p.w * .14;
+    x.fillStyle = '#1c1c1f'; x.beginPath(); x.moveTo(X, Y); x.lineTo(X + p.w - c, Y); x.lineTo(X + p.w, Y + c); x.lineTo(X + p.w, Y + p.h - c); x.lineTo(X + p.w - c, Y + p.h); x.lineTo(X, Y + p.h); x.closePath(); x.fill();
+    const r = p.w * .45; x.fillStyle = '#c6cbd0'; x.beginPath(); x.arc(p.x, p.y, r, 0, 6.2832); x.fill();
+    x.fillStyle = '#2a3038'; x.beginPath(); x.arc(p.x, p.y, r, 2.2, 4.08); x.closePath(); x.fill();
+    x.strokeStyle = '#99a0a7'; x.lineWidth = 1; x.beginPath(); x.moveTo(p.x - r * .5, p.y); x.lineTo(p.x + r * .5, p.y); x.moveTo(p.x, p.y - r * .5); x.lineTo(p.x, p.y + r * .5); x.stroke();
+  } else if (k === 'hdr') {
+    shadow(x, X, Y, p.w, p.h);
+    x.fillStyle = '#19191c'; x.fillRect(X, Y, p.w, p.h);
+    for (const [px, py] of p.pins) { x.strokeStyle = 'rgba(255,255,255,.07)'; x.lineWidth = 1; x.strokeRect(px - 15.5, py - 15.5, 31, 31); x.fillStyle = C.pad; x.fillRect(px - 4, py - 4, 8, 8); x.fillStyle = C.padHi; x.fillRect(px - 4, py - 4, 8, 1.6); }
+  } else if (k === 'ind') {
+    shadow(x, X, Y, p.w, p.h);
+    x.fillStyle = '#2a2b2e'; x.beginPath(); x.roundRect(X, Y, p.w, p.h, 7); x.fill(); x.fillStyle = '#35373b'; x.beginPath(); x.arc(p.x, p.y, p.w * .36, 0, 6.2832); x.fill();
+    x.strokeStyle = 'rgba(255,255,255,.08)'; x.lineWidth = 1; x.beginPath(); x.arc(p.x, p.y, p.w * .36, 3.5, 5.6); x.stroke();
+    x.fillStyle = '#8c9096'; x.font = '600 9px Menlo, monospace'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(p.text || '4R7', p.x, p.y + .5);
+  } else if (k === 'rnet') {
+    shadow(x, X, Y, p.w, p.h);
+    x.fillStyle = '#1d1d1f'; x.fillRect(X, Y, p.w, p.h);
+    x.fillStyle = '#cdd0d3'; for (let i = 0; i < 4; i++) { const cx = X + p.w * (.12 + i * .253); x.fillRect(cx - 3, Y, 6, 3); x.fillRect(cx - 3, Y + p.h - 3, 6, 3); }
+    x.fillStyle = '#d6d6d2'; x.font = '600 6px Menlo, monospace'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(p.text || '', p.x, p.y + .5);
+  } else if (k === 'osc') {
+    shadow(x, X, Y, p.w, p.h);
+    x.fillStyle = '#b9bec4'; x.beginPath(); x.roundRect(X, Y, p.w, p.h, 3); x.fill(); x.fillStyle = '#d9dde1'; x.beginPath(); x.roundRect(X + 2, Y + 2, p.w - 4, p.h - 4, 2); x.fill();
+    x.fillStyle = '#3d4248'; x.beginPath(); x.arc(X + 6, Y + 6, 1.6, 0, 6.2832); x.fill();
+    x.fillStyle = '#7d838a'; x.font = '600 6px Menlo, monospace'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(p.text || '', p.x, p.y + .5);
+  } else if (k === 'body') {
+    x.fillStyle = '#16171a'; x.fillRect(X, Y, p.w, p.h); x.strokeStyle = 'rgba(255,255,255,.08)'; x.lineWidth = 1; x.strokeRect(X + .5, Y + .5, p.w - 1, p.h - 1);
+    x.fillStyle = '#0b0c0e'; x.beginPath(); x.arc(X + 4, Y + 4, 2, 0, 6.2832); x.fill();
+  }
+}
+
+/* ======================= the board's picture: laminate, mask, mounting holes ======================= */
+let board = null, boardKey = '', HOLES = [], GQX = 0, GQY = 0, QC = 0, QR = 0;
+function buildBoard() {
+  const key = [VW, VH, K, SEED, OX, OY].join('|'); if (key === boardKey && board) return; boardKey = key;
+  board = board || document.createElement('canvas'); board.width = Math.round(VW * K); board.height = Math.round(VH * K);
+  const x = board.getContext('2d'); x.setTransform(K, 0, 0, K, 0, 0);
+  x.fillStyle = C.bg; x.fillRect(0, 0, VW, VH);
+  x.fillStyle = C.mask; x.beginPath(); x.roundRect(5, 5, VW - 10, VH - 10, 16); x.fill();
+  HOLES = [[40, 40], [VW - 40, 40], [40, VH - 40], [VW - 40, VH - 40]].map(([hx, hy]) => [OX + hx, OY + hy]);
+  for (const [wx, wy] of HOLES) { const hx = wx - OX, hy = wy - OY;
+    x.fillStyle = C.pad; x.beginPath(); x.arc(hx, hy, 19, 0, 7); x.fill(); x.fillStyle = C.padHi; x.beginPath(); x.moveTo(hx, hy); x.arc(hx, hy, 19, 3.6, 5.2); x.closePath(); x.fill();
+    x.fillStyle = '#040605'; x.beginPath(); x.arc(hx, hy, 11, 0, 7); x.fill();
+    x.strokeStyle = C.silk; x.globalAlpha = .75; x.lineWidth = 1.2; x.beginPath(); x.arc(hx, hy, 25, 0, 7); x.stroke(); x.globalAlpha = 1; }
+  GQX = gx0 + 3 * G; GQY = gy0 + 3 * G; QC = Math.ceil((VW - 48) / 256); QR = Math.ceil((VH - 48) / 256);
+  qCache.clear(); shownQ = new Set();
+  makeGrain();
+}
+function makeGrain() {
+  const g = document.createElement('canvas'); g.width = g.height = 160; const x = g.getContext('2d'), d = x.createImageData(160, 160), R = rng(77);
+  for (let i = 0; i < d.data.length; i += 4) { const v = R() < .5 ? 255 : 0; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = Math.floor(R() * 9); }
+  x.putImageData(d, 0, 0); const el = document.getElementById('grain'); el.style.backgroundImage = `url(${g.toDataURL()})`; el.style.backgroundSize = '80px 80px';
+}
+
+/* ======================= the board's own parts: a little circuit in each free quadtree cell ======================= */
+// a module is built in grid cells: pads (terminals), part bodies (blocked cells), nets inside it, ports (signals that
+// go out to the nearest window), silkscreen
+let qCache = new Map(), shownQ = new Set();
+const LVC = [32, 16, 8, 4];                                // cell sizes in grid steps (256, 128, 64 px)
+const qRect = (lv, i, j) => ({ x: GQX + i * LVC[lv] * G, y: GQY + j * LVC[lv] * G, w: LVC[lv] * G, h: LVC[lv] * G });
+function mod(key, ci, cj) {
+  const M = { key, ci, cj, pads: [], parts: [], blk: [], nets: [], ports: [], lports: [], bports: [], silk: [], rings: [], txt: [], ng: 0, tol: {}, hide: new Set() };
+  const X = i => gx0 + (ci + i + .5) * G, Y = j => gy0 + (cj + j + .5) * G;
+  M.pad = (i, j, o = {}) => { M.pads.push(Object.assign({ i: ci + i, j: cj + j, x: X(i), y: Y(j), w: 7, h: 7, g: 0 }, o)); return M.pads.length - 1; };
+  M.via = (i, j) => M.pad(i, j, { via: true });
+  M.block = (i0, j0, i1, j1) => M.blk.push([ci + i0, cj + j0, ci + i1, cj + j1, 0]);
+  M.net = (a, b, wide) => M.nets.push([a, b, wide]);
+  M.port = a => M.ports.push(a);
+  M.lport = a => M.lports.push(a);
+  M.bport = list => M.bports.push(list);
+  M.part = (k, i, j, w, h, o = {}) => M.parts.push(Object.assign({ k, x: X(i), y: Y(j), w, h, g: 0 }, o));
+  M.text = (s, i, j, size = 7, align = 'center', bold = false) => M.txt.push({ s, x: X(i), y: Y(j), size, align, bold, g: 0 });
+  M.line = (pts, closed) => M.silk.push({ pts: pts.map(([i, j]) => [X(i), Y(j)]), closed, g: 0 });
+  M.ring = (i, j, r) => M.rings.push([X(i), Y(j), r, 0]);
+  // a two-pad chip part (R, C or LED): pads two grid steps apart, the body between them
+  M.two = (k, i, j, vert, o = {}) => {
+    const a = M.pad(i, j), b = vert ? M.pad(i, j + 2) : M.pad(i + 2, j);
+    M.block(vert ? i : i + 1, vert ? j + 1 : j, vert ? i : i + 1, vert ? j + 1 : j);
+    M.part(k, vert ? i : i + 1, vert ? j + 1 : j, vert ? 9 : 21, vert ? 21 : 9, Object.assign({ vert }, o)); return [a, b];
+  };
+  return M;
+}
+function refs(seed) { const n = {}, base = 10 + seed % 80; return k => k + (n[k] = (n[k] || base) + 1); }
+const CODES = ['103', '472', '101', '220', '104', '331', '1001', '4701'];
+const LEDC = ['#4ce07a', '#ff5a4a', '#ffb43c', '#4aa8ff'];
+const W8 = [[30, 'res'], [26, 'cap'], [14, 'led'], [14, 'tp'], [2, 'none']];
+const W4 = [[38, 'cap'], [38, 'res'], [16, 'tp'], [8, 'none']];
+const W16 = [[16, 'q'], [12, 'xtal'], [12, 'led2'], [8, 'sw'], [10, 'elec'], [14, 'decap3'], [14, 'quad'], [12, 'rarray'], [10, 'osc']];
+const W32 = [[20, 'soic'], [14, 'reg'], [14, 'hdr'], [18, 'qfn'], [8, 'logo'], [14, 'quad'], [16, 'buck']];
+const M4 = {
+  cap(M) { const [a, b] = M.two('C', 1, 0, true); M.port(a); M.net(b, M.via(3, 2)); },
+  res(M, R) { const [a, b] = M.two('R', 0, 1, false, { code: pick(R, CODES) }); M.port(a); M.lport(b); },
+  tp(M) { const a = M.pad(2, 2, { round: 3.6 }); M.ring(2, 2, 6); M.port(a); },
+  none() { },
+};
+const M8 = {
+  res(M, R, ref) { const [a, b] = M.two('R', 2, 4, false, { code: pick(R, CODES) }); M.port(a); M.lport(b); M.text(ref('R'), 3, 2); },
+  cap(M, R, ref) { const [a, b] = M.two('C', 4, 2, true); const v = M.via(4, 6); M.net(b, v); M.port(a); M.text(ref('C'), 1.6, 3); },
+  led(M, R, ref) { const [a, b] = M.two('D', 2, 4, false, { col: pick(R, LEDC) }); const v = M.via(6, 4); M.net(b, v); M.lport(a); M.text(ref('D'), 3, 2); },
+  tp(M, R, ref) { const a = M.pad(4, 3, { round: 4.5 }); M.ring(4, 3, 7.5); M.port(a); M.text(ref('TP'), 4, 5.5); },
+  none() { },
+};
+const M16 = {
+  q(M, R, ref) {                                       // a transistor stage: base resistor in, collector load out
+    const b = M.pad(6, 10), e = M.pad(8, 10), c = M.pad(7, 6); M.block(6, 7, 8, 9);
+    M.part('ic', 7, 8, 24, 16, { lines: [pick(R, ['1AM', 'J3Y', '2N', 'L44'])], fs: 5.5 });
+    const [r1a, r1b] = M.two('R', 2, 10, false); M.net(r1b, b); M.port(r1a);
+    const ve = M.via(8, 13); M.net(e, ve);
+    const [r2a, r2b] = M.two('R', 7, 1, true); M.net(c, r2b); M.lport(r2a);
+    M.text(ref('Q'), 11, 8); M.text(ref('R'), 3, 12); M.text(ref('R'), 9.6, 2);
+  },
+  xtal(M, R, ref) {
+    const xi = M.pad(4, 6), xo = M.pad(11, 6); M.block(5, 5, 10, 7);
+    const f = pick(R, ['16.000', '25.000', '12.000', '8.000', '32.768']);
+    M.part('xtal', 7.5, 6, 52, 22, { text: f });
+    const [c1a, c1b] = M.two('C', 4, 9, true), [c2a, c2b] = M.two('C', 11, 9, true);
+    M.net(xi, c1a); M.net(xo, c2a); M.net(c1b, M.via(4, 13)); M.net(c2b, M.via(11, 13)); M.port(xi); M.port(xo);
+    M.text(ref('Y'), 7.5, 10, 7, 'center', true); M.text(f.replace('.000', 'M'), 7.5, 2.6); M.text(ref('C'), 1.4, 10); M.text(ref('C'), 13.6, 10);
+  },
+  led2(M, R, ref) {
+    const names = pick(R, [['PWR', 'ACT'], ['LINK', 'STAT'], ['RX', 'TX'], ['CHG', 'FULL']]);
+    [4, 11].forEach((j, k) => { const [ra, rb] = M.two('R', 2, j, false), [da, db] = M.two('D', 7, j, false, { col: pick(R, LEDC) });
+      M.net(rb, da); M.net(db, M.via(11, j)); M.port(ra); M.text(names[k], 8, j + (k ? 2 : -2), 6.5, 'center', true); M.text(ref('D'), 8, j + (k ? -2 : 2), 6.5); });
+  },
+  sw(M, R, ref) {
+    const tl = M.pad(3, 4, { w: 9, h: 8 }), tr = M.pad(12, 4, { w: 9, h: 8 }), bl = M.pad(3, 11, { w: 9, h: 8 }), br = M.pad(12, 11, { w: 9, h: 8 }); M.block(4, 4, 11, 11);
+    M.part('sw', 7.5, 7.5, 64, 64); M.port(tl); M.net(bl, M.via(1, 11)); M.lport(tr);
+    M.text(ref('SW'), 7.5, 1.6); M.text(pick(R, ['RESET', 'BOOT', 'USER', 'PAIR']), 7.5, 13.6, 7, 'center', true);
+  },
+  elec(M, R, ref) {
+    const pp = M.pad(13, 8, { w: 9, h: 16 }), pm = M.pad(2, 8, { w: 9, h: 16 }); M.block(3, 3, 12, 12);
+    M.part('elec', 7.5, 8, 70, 70); M.lport(pp); M.net(pm, M.via(2, 12));
+    M.text(ref('C'), 7.5, 1.4); M.text(pick(R, ['47µF', '100µF', '22µF']), 7.5, 14.4, 6.5); M.text('+', 14.4, 5, 9, 'center', true);
+  },
+  decap3(M, R, ref) {
+    const first = ref('C'); let last = first;
+    for (const i of [4, 7, 10]) { const [a, b] = M.two('C', i, 5, true); M.port(a); M.net(b, M.via(i, 10)); if (i > 4) last = ref('C'); }
+    M.text(`${first}–${last.slice(1)}`, 7, 12.5);
+  },
+  rarray(M, R, ref) {                                  // a 4-resistor array: four signals in, four out as a bundle
+    const top = [4, 6, 8, 10].map(i => M.pad(i, 5, { w: 6, h: 8 })), bot = [4, 6, 8, 10].map(i => M.pad(i, 9, { w: 6, h: 8 })); M.block(4, 6, 10, 8);
+    M.part('rnet', 7, 7, 58, 22, { text: pick(R, ['22R', '33R', '10K', '47R']) }); M.bport(top); for (const a of bot) M.lport(a);
+    M.text(ref('RN'), 13, 7);
+  },
+  osc(M, R, ref) {                                     // a clock oscillator, its supply decoupled
+    const en = M.pad(5, 5, { w: 8, h: 7 }), out = M.pad(10, 5, { w: 8, h: 7 }), gnd = M.pad(5, 9, { w: 8, h: 7 }), vcc = M.pad(10, 9, { w: 8, h: 7 }); M.block(6, 6, 9, 8);
+    const f = pick(R, ['25.000', '50.000', '24.000', '12.288']); M.part('osc', 7.5, 7, 50, 34, { text: f });
+    M.port(out); M.lport(en); M.net(gnd, M.via(3, 9)); const [ca, cb] = M.two('C', 12, 9, true); M.net(vcc, ca); M.net(cb, M.via(12, 13)); M.lport(vcc);
+    M.text(ref('X'), 7.5, 2.6, 7, 'center', true); M.text(f.replace('.000', '') + 'M', 7.5, 11.8, 6.5);
+  },
+  quad(M, R, ref) { for (const [di, dj] of [[0, 0], [8, 0], [0, 8], [8, 8]]) { const k = wpick(R, W8); const sub = mod('', M.ci + di, M.cj + dj); M8[k](sub, R, ref); sub.tol[0] = TOL.has(k); merge(M, sub); } },
+};
+const M32 = {
+  soic(M, R, ref) {                                    // an SPI flash: decoupling on VCC, a pull-up on CS, series resistors
+    const top = [12, 14, 16, 18].map(i => M.pad(i, 11, { w: 6, h: 11 })), bot = [12, 14, 16, 18].map(i => M.pad(i, 19, { w: 6, h: 11 }));
+    M.block(11, 12, 19, 18); M.part('ic', 15, 15, 66, 42, { lines: pick(R, [['W25Q64', 'JVSIQ'], ['24LC256', 'I/SN'], ['MX25L', '3233F']]), dot: true, fs: 7 });
+    for (const i of [12, 14, 16, 18]) for (const j of [11, 19]) M.part('lead', i, j + (j < 15 ? 1.1 : -1.1), 4, 9);
+    const [ca, cb] = M.two('C', 12, 5, true); M.net(top[0], cb); M.net(ca, M.via(12, 3)); M.port(top[0]);
+    M.bport([1, 2, 3].map(k => { const [ra, rb] = M.two('R', 12 + 2 * k, 5, true); M.net(top[k], rb); return ra; }));
+    M.net(bot[3], M.via(18, 23));
+    const [pa, pb] = M.two('R', 12, 23, true); M.net(bot[0], pa); M.port(pb); M.lport(bot[1]); M.lport(bot[2]);
+    M.line([[10.3, 12], [10.3, 18]]); M.line([[19.7, 12], [19.7, 18]]); M.ring(10.6, 20, 1.8);
+    M.text(ref('U'), 7, 15, 8, 'center', true); M.text(ref('C'), 9.8, 6); M.text(ref('R') + '…', 21, 6);
+  },
+  reg(M, R, ref) {                                     // an LDO: SOT-223, with its input and output capacitors
+    const tab = M.pad(16, 8, { w: 34, h: 16 }), p1 = M.pad(13, 17, { w: 9, h: 14 }), p2 = M.pad(16, 17, { w: 9, h: 14 }), p3 = M.pad(19, 17, { w: 9, h: 14 });
+    M.block(12, 7, 15, 9); M.block(17, 7, 20, 9); M.block(16, 9, 16, 9); M.block(12, 10, 20, 15);
+    M.part('lead', 16, 9.7, 28, 11); for (const i of [13, 16, 19]) M.part('lead', i, 15.4, 5, 12);
+    M.part('ic', 16, 12.5, 66, 34, { lines: pick(R, [['AMS1117', '3.3'], ['LM1117', '-3.3'], ['AP2112K', '3.3']]), fs: 7 });
+    M.net(p1, M.via(13, 21));
+    const [ia, ib] = M.two('C', 22, 17, true); M.net(p3, ia, true); M.net(ib, M.via(22, 22)); M.lport(p3);
+    const [oa, ob] = M.two('C', 22, 5, false); M.net(tab, oa, true); M.net(ob, M.via(26, 5)); M.lport(tab);
+    M.text(ref('U'), 9, 12.5, 8, 'center', true); M.text(ref('C'), 25, 18); M.text(ref('C'), 23, 3); M.text('3V3', 16, 4, 7.5, 'center', true); M.text('VIN', 19, 21.5, 7, 'center', true);
+  },
+  hdr(M, R, ref) {                                     // a 2x5 header, its pins named on the silkscreen
+    const names = pick(R, [['3V3', 'SDA', 'SCL', 'IO4', 'GND'], ['5V', 'TX', 'RX', 'RTS', 'GND'], ['VCC', 'MOSI', 'MISO', 'SCK', 'GND']]), pins = [];
+    const grp = [];
+    for (let k = 0; k < 5; k++) for (const j of [13, 17]) { const a = M.pad(8 + 4 * k, j, { round: 6, drill: true }); pins.push([M.pads[a].x, M.pads[a].y]);
+      if (j === 13) { if (k < 4) grp.push(a); else M.net(a, M.via(27, 11)); } else if (k > 0 && k < 4) M.lport(a); }
+    M.bport(grp);
+    for (let k = 0; k < 4; k++) { M.block(9 + 4 * k, 13, 11 + 4 * k, 13); M.block(9 + 4 * k, 17, 11 + 4 * k, 17); }
+    M.block(6, 14, 26, 16); M.block(6, 13, 7, 17); M.block(25, 13, 26, 17);
+    M.part('hdr', 16, 15, 166, 66, { pins });
+    names.forEach((s, k) => M.text(s, 8 + 4 * k, 9.3, 6.5, 'center', true));
+    M.line([[5.6, 11.2], [26.4, 11.2], [26.4, 18.8], [5.6, 18.8]], true);
+    M.text(`${ref('J')}  ${pick(R, ['EXPANSION', 'DEBUG', 'I/O', 'UART'])}`, 5.6, 21.5, 7.5, 'left', true);
+  },
+  qfn(M, R, ref) {                                     // a QFN-16 with decoupling, the rest of its pins out
+    const pads = [];
+    for (let k = 0; k < 4; k++) { pads.push(M.pad(14 + k, 12, { w: 4, h: 7 }), M.pad(14 + k, 19, { w: 4, h: 7 }), M.pad(12, 14 + k, { w: 7, h: 4 }), M.pad(19, 14 + k, { w: 7, h: 4 })); }
+    M.block(13, 13, 18, 18); M.part('ic', 15.5, 15.5, 42, 42, { lines: pick(R, [['CH9102', 'F'], ['ESP32', 'C3'], ['CP2102', 'N']]), dot: true, fs: 6 });
+    const [ca, cb] = M.two('C', 14, 6, true); M.net(pads[0], cb); M.net(ca, M.via(14, 4));
+    const [da, db] = M.two('C', 24, 14, false); M.net(pads[3], da); M.net(db, M.via(28, 14));
+    M.bport([4, 8, 12].map(n => pads[n])); M.bport([1, 5, 9, 13].map(n => pads[n])); for (const n of [2, 6, 10, 14]) M.lport(pads[n]); for (const n of [7, 11, 15]) M.port(pads[n]);
+    M.text(ref('U'), 21.5, 10.5, 8, 'center', true); M.text(ref('C'), 16, 5); M.text(ref('C'), 26, 12);
+  },
+  buck(M, R, ref) {                                    // a buck converter: controller, inductor, caps, feedback divider
+    const vin = M.pad(10, 12, { w: 5, h: 8 }), en = M.pad(12, 12, { w: 5, h: 8 }), sw = M.pad(14, 12, { w: 5, h: 8 }), gnd = M.pad(10, 16, { w: 5, h: 8 }), fb = M.pad(12, 16, { w: 5, h: 8 }), nc = M.pad(14, 16, { w: 5, h: 8 });
+    M.block(10, 13, 14, 15); M.part('ic', 12, 14, 36, 18, { lines: [pick(R, ['TPS563', 'MP2359', 'AP3418'])], fs: 5.5, dot: true });
+    const la = M.pad(18, 14, { w: 10, h: 22 }), lb = M.pad(25, 14, { w: 10, h: 22 }); M.block(19, 11, 24, 17); M.part('ind', 21.5, 14, 58, 58, { text: pick(R, ['4R7', '2R2', '10']) });
+    M.net(sw, la, true);
+    const [ca, cb] = M.two('C', 28, 12, true); M.net(lb, ca, true); M.net(cb, M.via(28, 17)); M.lport(lb);
+    const [ia, ib] = M.two('C', 6, 12, true); M.net(vin, ia, true); M.net(ib, M.via(6, 17)); M.lport(vin);
+    M.net(gnd, M.via(10, 20)); M.port(en);
+    const [r1a, r1b] = M.two('R', 14, 21, false); M.net(fb, r1a); M.lport(r1b);
+    M.text(ref('U'), 12, 9.5, 8, 'center', true); M.text(ref('L'), 21.5, 8.6, 8, 'center', true); M.text(ref('C'), 30.2, 13); M.text(ref('C'), 3.8, 13); M.text(ref('R'), 15, 23.4);
+    M.text('5V → 3V3', 18, 26.5, 7.5, 'center', true);
+  },
+  logo(M, R) {                                         // the board's own markings
+    const v = Math.floor(R() * 3);
+    if (v === 0) { M.text('TIDEWALL', 15.5, 12, 22, 'center', true); M.text('DESK BOARD  ·  REV C', 15.5, 15.6, 8.5); const w = []; for (let i = 0; i <= 24; i++) w.push([9.5 + i * .5, 18 + Math.sin(i * .55) * .6]); M.line(w); M.text('© 2026', 15.5, 20.5, 7); }
+    else if (v === 1) { M.text('CE', 9, 12, 20, 'center', true); M.text('RoHS', 15.5, 12, 10, 'center', true); M.line([[21, 10], [23, 13.4], [19, 13.4]], true); M.ring(9, 17.5, 11); M.text('Pb', 9, 17.5, 8, 'center', true); M.line([[7.9, 18.6], [10.1, 16.4]]); M.text('94V-0', 16, 17.5, 8, 'center', true); M.text('E318112', 22.5, 17.5, 7); }
+    else { M.text('ASSEMBLED BY HAND', 15.5, 12, 8, 'center', true); M.text('QC PASS ✓  ·  LOT 2611', 15.5, 14.5, 7); M.line([[8, 17], [23, 17], [23, 21], [8, 21]], true); M.text('SN ' + String(100000 + Math.floor(R() * 899999)), 15.5, 19, 8); }
+  },
+  quad(M, R, ref) { for (const [di, dj] of [[0, 0], [16, 0], [0, 16], [16, 16]]) { const k = wpick(R, W16.filter(w => w[1] !== 'quad')); const sub = mod('', M.ci + di, M.cj + dj); M16[k](sub, R, ref); sub.tol[0] = TOL.has(k); merge(M, sub); } },
+};
+// parts that may keep a pin unconnected (a chip's spare pins are normal); a lone resistor, cap or LED may not
+const TOL = new Set(['soic', 'qfn', 'hdr', 'reg', 'q', 'xtal', 'logo', 'none', 'sw', 'buck', 'rarray', 'osc']);
+function merge(M, S) {                                 // a sub-circuit's items, renumbered into M as its own group
+  const off = M.pads.length, g = ++M.ng; M.tol[g] = S.tol[0];
+  M.pads.push(...S.pads.map(p => Object.assign(p, { g }))); M.parts.push(...S.parts.map(p => Object.assign(p, { g }))); M.blk.push(...S.blk.map(b => (b[4] = g, b)));
+  M.silk.push(...S.silk.map(t => Object.assign(t, { g }))); M.rings.push(...S.rings.map(r => (r[3] = g, r))); M.txt.push(...S.txt.map(t => Object.assign(t, { g })));
+  for (const [a, b, w] of S.nets) M.nets.push([a + off, b + off, w]); for (const a of S.ports) M.ports.push(a + off); for (const a of S.lports) M.lports.push(a + off); for (const l of S.bports) M.bports.push(l.map(a => a + off));
+}
+function qMod(key) {
+  let M = qCache.get(key); if (M) return M;
+  const [lv, i, j] = key.split(':').map(Number), s = LVC[lv], h = hash(key + '|' + SEED), R = rng(h), ref = refs(h);
+  const ci = Math.round((GQX - gx0) / G) + i * s, cj = Math.round((GQY - gy0) / G) + j * s;
+  M = mod(key, ci, cj);
+  const kinds = [W32, W16, W8, W4][lv], lib = [M32, M16, M8, M4][lv];
+  const kind = wpick(R, kinds); lib[kind](M, R, ref); M.tol[0] = TOL.has(kind) || kind === 'quad';
+  // a big part's empty corners get small parts of their own (so a 256 px block isn't one chip in a field)
+  if (lv < 2 && kind !== 'quad' && kind !== 'logo') {
+    const s = LVC[lv], used = [...M.pads.map(p => [p.i - ci, p.j - cj]), ...M.blk.flatMap(([a, b, c, d]) => [[a - ci, b - cj], [c - ci, d - cj]])];
+    const i0 = Math.min(...used.map(u => u[0])) - 1, i1 = Math.max(...used.map(u => u[0])) + 1, j0 = Math.min(...used.map(u => u[1])) - 1, j1 = Math.max(...used.map(u => u[1])) + 1;
+    const txtHit = (a, b) => M.txt.some(t => { const ti = (t.x - gx0) / G - ci, tj = (t.y - gy0) / G - cj; return ti > a - 1 && ti < a + 9 && tj > b - 1 && tj < b + 9; });
+    for (let a = 0; a + 8 <= s; a += 8) for (let b = 0; b + 8 <= s; b += 8) {
+      if (a + 8 > i0 && a < i1 + 1 && b + 8 > j0 && b < j1 + 1) continue;
+      if (txtHit(a, b) || R() < .25) continue;
+      const k = wpick(R, W8.filter(w => w[1] !== 'none')), sub = mod('', ci + a, cj + b); M8[k](sub, R, ref); sub.tol[0] = TOL.has(k); merge(M, sub);
+    }
+  }
+  qCache.set(key, M); return M;
+}
+
+/* ======================= windows: chips ======================= */
+let chips = [], nextId = 1, nextU = 1, lastWinMsg = null, deskIc = [], liveUntil = 0;
+function setTargets(list) {
+  const used = new Set();
+  for (const t of list) {
+    let best = null, bd = 1e9;
+    for (const c of chips) { if (used.has(c) || !c.alive || c.owner !== t.owner) continue; const d = Math.hypot(c.x + c.w / 2 - t.x - t.w / 2, c.y + c.h / 2 - t.y - t.h / 2); if (d < bd) { bd = d; best = c; } }
+    if (best) { Object.assign(best, { x: t.x, y: t.y, w: t.w, h: t.h }); used.add(best); }
+    else { const c = Object.assign({ id: nextId++, life: 0, alive: true }, t); c.num = nextU++; c.ref = 'U' + c.num; chips.push(c); used.add(c); }
+  }
+  for (const c of chips) if (!used.has(c)) c.alive = false;
+  wake();
+}
+const nameOf = c => c.owner && c.owner !== '?' ? c.owner.toUpperCase().replace(/[^A-Z0-9 .-]/g, '').slice(0, 16) : 'SOC';
+const SIDES = ['top', 'right', 'bottom', 'left'], NORM = { top: 6, right: 0, bottom: 2, left: 4 };
+// a side's pins: where each pad's tip is, and the grid cell it escapes into (and the one beyond)
+function sidePins(c, side) {
+  const along = side === 'top' || side === 'bottom', len = along ? c.w : c.h, n = Math.max(0, Math.floor((len - 2 * PITCH) / PITCH)), off = (len - (n - 1) * PITCH) / 2;
+  const out = [], nd = NORM[side];
+  let row = 0;
+  if (side === 'top') row = Math.ceil((c.y - BLK - gy0) / G - .5) - 1; else if (side === 'bottom') row = Math.floor((c.y + c.h + BLK - gy0) / G - .5) + 1;
+  else if (side === 'left') row = Math.ceil((c.x - BLK - gx0) / G - .5) - 1; else row = Math.floor((c.x + c.w + BLK - gx0) / G - .5) + 1;
+  for (let i = 0; i < n; i++) {
+    const t = off + i * PITCH; let tx, ty, ei, ej;
+    if (along) { tx = c.x + t; ty = side === 'top' ? c.y - TIP : c.y + c.h + TIP; ei = Math.floor((tx - gx0) / G); ej = row; }
+    else { ty = c.y + t; tx = side === 'left' ? c.x - TIP : c.x + c.w + TIP; ej = Math.floor((ty - gy0) / G); ei = row; }
+    const run = []; for (let k = 0; k < 6; k++) { const ci = ei + DX[nd] * k, cj = ej + DY[nd] * k; run.push(ci >= 0 && cj >= 0 && ci < GWc && cj < GHc ? cj * GWc + ci : -1); }
+    out.push({ i, t, tx, ty, esc: run[0], out: run[1], run, nd, side });
+  }
+  return out;
+}
+
+/* ======================= layout + routing: everything that connects, re-solved whenever windows change ======================= */
+let routed = { nets: [], fills: [], chipPins: new Map() }, netCache = new Map(), lastRerouted = 0, badMod = new Set();
+function layoutRoute(alive, mods, blocks, live) {
+  const t0 = performance.now();
+  occ.fill(0); rsv.fill(0); dgm.fill(0); pen.fill(0); stats = { exp: 0, fail: 0, nopin: 0 };
+  // the board's edge, the holes, the icons, every window's footprint, every part's body
+  blockRect(gx0 - 99, gy0 - 99, OX + 18, OY + VH + 99, -1); blockRect(OX + VW - 18, gy0 - 99, OX + VW + 99, OY + VH + 99, -1);
+  blockRect(gx0 - 99, gy0 - 99, OX + VW + 99, OY + 18, -1); blockRect(gx0 - 99, OY + VH - 18, OX + VW + 99, OY + VH + 99, -1);
+  for (const z of blocks) blockRect(z.x, z.y, z.x + z.w, z.y + z.h, -1);
+  for (const c of alive) { blockRect(c.x - BLK, c.y - BLK, c.x + c.w + BLK, c.y + c.h + BLK, -2); const L = c.labelBox; if (L) blockRect(L.x, L.y, L.x + L.w, L.y + L.h, -1); }
+  for (const M of mods) for (const [i0, j0, i1, j1, g] of M.blk) if (!M.hide.has(g)) for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (i >= 0 && j >= 0 && i < GWc && j < GHc) occ[j * GWc + i] = -1;
+  // terminals: every module pad, and (once assigned) chip pins; a terminal's cells are only for its own nets
+  let tid = 1;
+  const term = new Map();                              // terminal id -> { cell, dir, out, tip, owner }
+  for (const M of mods) M.tids = M.pads.map(p => { const cell = cellAt(p.x, p.y); if (M.hide.has(p.g) || cell < 0 || occ[cell] < 0) return 0; const id = tid++; rsv[cell] = id; term.set(id, { cell, dir: -1, out: -1, x: p.x, y: p.y }); return id; });
+  // the parts' silkscreen labels: traces keep off them
+  for (const M of mods) for (const t of M.txt) { if (M.hide.has(t.g)) continue; const w = t.s.length * t.size * .62, x0 = t.align === 'right' ? t.x - w : t.align === 'left' ? t.x : t.x - w / 2;
+    const i0 = Math.max(0, Math.floor((x0 - gx0) / G)), i1 = Math.min(GWc - 1, Math.floor((x0 + w - gx0) / G)), j0 = Math.max(0, Math.floor((t.y - t.size / 2 - gy0) / G)), j1 = Math.min(GHc - 1, Math.floor((t.y + t.size / 2 - gy0) / G));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const c = j * GWc + i; if (occ[c] === 0 && !rsv[c]) occ[c] = -1; } }
+  // chip pins, and requests on them: buses to neighbours, then the board parts' signals
+  const pins = new Map();                              // chip id -> side -> pin list (usable ones flagged)
+  for (const c of alive) { const m = {}; for (const s of SIDES) { m[s] = sidePins(c, s); for (const p of m[s]) p.ok = p.run.slice(0, 4).every(q => q >= 0 && occ[q] === 0 && !rsv[q]); } pins.set(c.id, m); }
+  const req = new Map();                               // `${chip}:${side}` -> [{ t, n, key, then }]
+  const ask = (c, side, t, n, key) => { const k = c.id + ':' + side; if (!req.has(k)) req.set(k, []); const r = { t, n, key, got: null }; req.get(k).push(r); return r; };
+  const sideFor = (c, x, y) => { const dx = x - (c.x + c.w / 2), dy = y - (c.y + c.h / 2); return Math.abs(dx) / (c.w / 2 + BLK) > Math.abs(dy) / (c.h / 2 + BLK) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'bottom' : 'top'); };
+  const along = (c, side, x, y) => side === 'top' || side === 'bottom' ? x - c.x : y - c.y;
+  // buses: each window to its nearest neighbour, from the middles of their facing sides
+  const busReq = [], pairs = new Set();
+  for (const a of alive) for (const best of alive.filter(b => b !== a).map(b => { const gx = Math.max(a.x - b.x - b.w, b.x - a.x - a.w), gy = Math.max(a.y - b.y - b.h, b.y - a.y - a.h); return [gx < 3 * G && gy < 3 * G ? 1e9 : Math.hypot(Math.max(gx, 0), Math.max(gy, 0)), b]; }).filter(([d]) => d < 900).sort((u, v) => u[0] - v[0]).slice(0, 3).map(([, b]) => b)) {
+    const [p, q] = a.id < best.id ? [a, best] : [best, a], key = p.id + '-' + q.id; if (pairs.has(key)) continue; pairs.add(key);
+    const gx = Math.max(p.x - q.x - q.w, q.x - p.x - p.w), gy = Math.max(p.y - q.y - q.h, q.y - p.y - p.h), horiz = gx >= gy;
+    const sp = horiz ? (q.x > p.x ? 'right' : 'left') : (q.y > p.y ? 'bottom' : 'top'), sq = { right: 'left', left: 'right', top: 'bottom', bottom: 'top' }[sp];
+    // as many lanes as the pins the two sides share face to face (straight across); a full bus with a jog only
+    // where the gap leaves room for one
+    // pins the two sides share face to face, on the same grid rows: those lanes run dead straight across
+    const plA = pins.get(p.id)[sp], plB = pins.get(q.id)[sq]; if (plA.length < 12 || plB.length < 12) continue;
+    const lat = pp => horiz ? ((pp.esc / GWc) | 0) : pp.esc % GWc, A0 = lat(plA[0]), B0 = lat(plB[0]);
+    const lo = Math.max(A0 + 3, B0 + 3), hi = Math.min(A0 + plA.length - 4, B0 + plB.length - 4), freeCells = ((horiz ? gx : gy) - 2 * BLK) / G - 7;
+    if (freeCells < 1) continue;
+    let N = Math.min(NBUS, hi - lo + 1), ra, rb;
+    if (N >= 3) {
+      const c0 = Math.round((lo + hi) / 2 - (N - 1) / 2); let L0 = -1;
+      for (let d = 0; d <= hi - lo && L0 < 0; d++) for (const L of [c0 - d, c0 + d]) if (L >= lo && L + N - 1 <= hi) { let ok = true; for (let k = 0; k < N; k++) { const a = plA[L + k - A0], b = plB[L + k - B0]; if (!a || !b || !a.ok || !b.ok) { ok = false; break; } } if (ok) { L0 = L; break; } }
+      if (L0 < 0) continue;
+      ra = ask(p, sp, 0, N, 'bus' + key); ra.fixed = L0 - A0; rb = ask(q, sq, 0, N, 'bus' + key); rb.fixed = L0 - B0;
+    } else {
+      if (freeCells < 4) continue; N = clamp(Math.floor(freeCells) - 1, 4, 8);   // no face-to-face pins: a bus that jogs across the gap
+      const mid = horiz ? (Math.max(p.y, q.y) + Math.min(p.y + p.h, q.y + q.h)) / 2 : (Math.max(p.x, q.x) + Math.min(p.x + p.w, q.x + q.w)) / 2;
+      ra = ask(p, sp, horiz ? clamp(mid, p.y, p.y + p.h) - p.y : clamp(mid, p.x, p.x + p.w) - p.x, N, 'bus' + key); rb = ask(q, sq, horiz ? clamp(mid, q.y, q.y + q.h) - q.y : clamp(mid, q.x, q.x + q.w) - q.x, N, 'bus' + key);
+    }
+    busReq.push([key, p, q, sp, sq, ra, rb, N]);
+  }
+  // the parts' own links: each local port to the nearest local port of another part close by
+  const lpl = []; for (const M of mods) for (const a of M.lports) if (M.tids[a]) lpl.push([M, a]);
+  const pairsL = []; for (let i = 0; i < lpl.length; i++) for (let j = i + 1; j < lpl.length; j++) if (lpl[i][0] !== lpl[j][0]) { const p = lpl[i][0].pads[lpl[i][1]], q = lpl[j][0].pads[lpl[j][1]], d = Math.hypot(p.x - q.x, p.y - q.y); if (d < 300) pairsL.push([d, i, j]); }
+  pairsL.sort((u, v) => u[0] - v[0]); const usedL = new Set(), localNets = [];
+  for (const [d, i, j] of pairsL) { if (usedL.has(i) || usedL.has(j)) continue; usedL.add(i); usedL.add(j); localNets.push([lpl[i][0], lpl[i][1], lpl[j][0], lpl[j][1]]); }
+  // the parts' signals: each port (and any local port left unpaired) to the nearest window
+  const chipPorts = []; for (const M of mods) for (const a of M.ports) chipPorts.push([M, a]); lpl.forEach(([M, a], i) => { if (!usedL.has(i)) chipPorts.push([M, a]); });
+  const portReq = [];
+  for (const [M, a] of chipPorts) {
+    const tidA = M.tids[a]; if (!tidA) continue; const p = M.pads[a];
+    let best = null, bd = 760; for (const c of alive) { const d = rdist(p.x, p.y, c); if (d < bd) { bd = d; best = c; } }
+    if (!best) continue;
+    const side = sideFor(best, p.x, p.y), r = ask(best, side, clamp(along(best, side, p.x, p.y), 0, side === 'top' || side === 'bottom' ? best.w : best.h), 1, M.key + '/' + a);
+    portReq.push([M, a, tidA, best, side, r, bd]);
+  }
+  // a part's pins in a row (a flash chip's data lines, a header's signals) go to the nearest window as one bundle
+  const grpReq = [];
+  for (const M of mods) for (const list of M.bports) {
+    const ok = list.filter(a => M.tids[a]); if (ok.length < 2) continue;
+    const cx = ok.reduce((t, a) => t + M.pads[a].x, 0) / ok.length, cy = ok.reduce((t, a) => t + M.pads[a].y, 0) / ok.length;
+    let best = null, bd = 760; for (const c of alive) { const d = rdist(cx, cy, c); if (d < bd) { bd = d; best = c; } }
+    if (!best) continue;
+    const side = sideFor(best, cx, cy), hz = side === 'top' || side === 'bottom', sorted = ok.slice().sort((u, v) => hz ? M.pads[u].x - M.pads[v].x : M.pads[u].y - M.pads[v].y);
+    grpReq.push([M, sorted, best, ask(best, side, clamp(along(best, side, cx, cy), 0, hz ? best.w : best.h), sorted.length, M.key + '#' + list[0])]);
+  }
+  // assign pins along each side in the order of what they reach for, so nets fan out without crossing
+  for (const [k, list] of req) {
+    const [cid, side] = k.split(':'), pl = pins.get(+cid)[side], n = pl.length; if (n < 8) continue;
+    list.sort((u, v) => u.t - v.t);
+    const off = pl[0].t, want = r => Math.round((r.t - off) / PITCH - (r.n - 1) / 2);
+    for (const r of list.filter(r => r.fixed != null)) { const got = pl.slice(r.fixed, r.fixed + r.n); if (got.length === r.n && got.every(p => p.ok && !p.used)) { got.forEach(p => p.used = true); r.got = got; } else stats.nopin++; }
+    for (const r of list.filter(r => r.n > 1 && r.fixed == null)) {        // buses first, where they want to be (or the nearest clear run)
+      let best = -1; for (let d = 0; d < n && best < 0; d++) for (const s0 of [want(r) - d, want(r) + d]) { const s = clamp(s0, 3, n - 3 - r.n); const run = pl.slice(s - 1, s + r.n + 1); if (run.length === r.n + 2 && run.every(p => p.ok && !p.used)) { best = s; break; } }
+      if (best < 0) { stats.nopin++; continue; } const got = pl.slice(best, best + r.n); got.forEach(p => p.used = true); r.got = got;
+    }
+    let last = 2;
+    for (const r of list.filter(r => r.n === 1)) {     // then each signal: the nearest free pin, keeping their order
+      const w = clamp(want(r), 3, n - 4); let best = -1;
+      for (let d = 0; d < n && best < 0; d++) for (const i of [w + d, w - d]) if (i > last && i >= 3 && i <= n - 4 && pl[i].ok && !pl[i].used) { best = i; break; }
+      if (best < 0) for (let d = 0; d < n && best < 0; d++) for (const i of [w + d, w - d]) if (i >= 3 && i <= n - 4 && pl[i].ok && !pl[i].used) { best = i; break; }
+      if (best < 0) { stats.nopin++; continue; } pl[best].used = true; r.got = [pl[best]]; last = Math.max(last, best);
+    }
+  }
+  // nets: (terminal a, terminal b, key, wide)
+  const nets = [];
+  // a chip terminal: its corridor (the escape cell and two more, straight out) is its own; the two cells beyond are
+  // dear to any other net, so traces don't run across the front of a pin still waiting for its route
+  const pinTerm = (p, c) => { if (p.tid) return p.tid; const id = tid++; p.tid = id; for (let k = 0; k < 4; k++) rsv[p.run[k]] = id;
+    for (let k = 4; k < 6; k++) if (p.run[k] >= 0 && !pen[p.run[k]]) { pen[p.run[k]] = 3.5; penOf[p.run[k]] = id; }
+    term.set(id, { cell: p.run[3], esc: p.esc, pre: p.run.slice(0, 3), dir: p.nd, x: p.tx, y: p.ty, chip: c }); return id; };
+  for (const M of mods) for (const [a, b, wide] of M.nets) { const ta = M.tids[a], tb = M.tids[b]; if (ta && tb) nets.push({ key: M.key + ':' + a + '-' + b, a: ta, b: tb, wide, order: 0, owner: M }); }
+  for (const [key, p, q, sp, sq, ra, rb, N] of busReq) if (ra.got && rb.got) for (let k = 0; k < N; k++) nets.push({ key: 'bus' + key + ':' + k, a: pinTerm(ra.got[k], p), b: pinTerm(rb.got[k], q), order: 1 });
+  for (const M of mods) M.connected = new Set();
+  for (const [M, sorted, c, r] of grpReq) if (r.got) sorted.forEach((a, k) => { nets.push({ key: r.key + ':' + k, a: M.tids[a], b: pinTerm(r.got[k], c), order: 2, owner: M }); M.connected.add(a); });
+  portReq.sort((u, v) => u[6] - v[6]);
+  for (const [M, a, tidA, c, side, r, d] of portReq) if (r.got) { nets.push({ key: r.key, a: tidA, b: pinTerm(r.got[0], c), order: 3, owner: M, wide: false }); M.connected.add(a); }
+  for (const [M1, a1, M2, a2] of localNets) { nets.push({ key: M1.key + '/' + a1 + '~' + M2.key + '/' + a2, a: M1.tids[a1], b: M2.tids[a2], order: 4, owner: M1, owner2: M2 }); M1.connected.add(a1); M2.connected.add(a2); }
+  // ports with no window near pair up with one another
+  const lone = []; for (const M of mods) for (const a of M.ports) if (!M.connected.has(a) && M.tids[a] && !alive.some(c => rdist(M.pads[a].x, M.pads[a].y, c) < 760)) lone.push([M, a]);
+  const pairsO = []; for (let i = 0; i < lone.length; i++) for (let j = i + 1; j < lone.length; j++) if (lone[i][0] !== lone[j][0]) { const p = lone[i][0].pads[lone[i][1]], q = lone[j][0].pads[lone[j][1]], d = Math.hypot(p.x - q.x, p.y - q.y); if (d < 420) pairsO.push([d, i, j]); }
+  pairsO.sort((u, v) => u[0] - v[0]); const usedO = new Set();
+  for (const [d, i, j] of pairsO) { if (usedO.has(i) || usedO.has(j)) continue; usedO.add(i); usedO.add(j); const [M1, a1] = lone[i], [M2, a2] = lone[j];
+    nets.push({ key: M1.key + '/' + a1 + '~' + M2.key + '/' + a2, a: M1.tids[a1], b: M2.tids[a2], order: 4, owner: M1, owner2: M2 }); M1.connected.add(a1); M2.connected.add(a2); }
+  nets.sort((u, v) => u.order - v.order);
+  // route them: a net whose two ends sit on the same cells as last time, over cells still clear, keeps its route
+  // (so a window sliding within a grid step re-routes nothing); the rest are routed in order round them
+  let ni = 0, rerouted = 0;
+  for (const n of nets) { const A = term.get(n.a), B = term.get(n.b); n.id = ++ni; n.kh = hash(n.key) | 1; n.ok = false; n.A = A; n.B = B; n.sig = `${A.cell}|${A.esc}|${B.cell}|${B.esc}`; for (const q of (A.pre || []).concat(B.pre || [])) occ[q] = n.id; }
+  const free = (n, c) => (occ[c] === 0 || occ[c] === n.id) && (!rsv[c] || rsv[c] === n.a || rsv[c] === n.b);
+  const tryRoute = (n, soft) => { const A = n.A, B = n.B, td = B.dir >= 0 ? (B.dir + 4) % 8 : -1; if (!astar(n.id, n.kh, A.cell, A.dir, B.cell, td, n.a, n.b, soft)) return null; const cells = []; for (let u = B.cell; u >= 0; u = par[u]) cells.push(u); return cells.reverse(); };
+  // level by level (a part's own wiring, then buses, then signals out): last frame's routes still clear are kept,
+  // then the rest of that level is routed; so a kept signal can never wall off a part's own wiring
+  for (const lv of [0, 1, 2, 3, 4]) {
+    const L = nets.filter(n => n.order === lv);
+    for (const n of L) { const old = netCache.get(n.key); if (old && old.sig === n.sig && old.cells.every(c => free(n, c))) { claim(n.id, old.cells); n.cells = old.cells; n.ok = true; } }
+    for (const n of L) { if (n.ok) continue; rerouted++; const cells = tryRoute(n, false); if (cells) { claim(n.id, cells); n.cells = cells; n.ok = true; }
+ }
+  }
+  // rip-up and re-route: a net that found no way finds what's in its way, lifts it, goes, and the lifted nets go round
+  const byId = new Map(nets.map(n => [n.id, n]));
+  let budget = live ? 4 : 14;
+  for (const n of nets) {
+    if (n.ok || budget <= 0) continue; budget--;
+    const way = tryRoute(n, true); if (!way) continue;
+    const hit = new Set(); for (let i = 0; i < way.length; i++) { const c = way[i]; if (occ[c] > 0 && occ[c] !== n.id) hit.add(occ[c]);
+      if (i) { const a = way[i - 1], ax = a % GWc, ay = (a / GWc) | 0, bx = c % GWc, by = (c / GWc) | 0; if (ax !== bx && ay !== by) for (const q of [ay * GWc + bx, by * GWc + ax]) if (occ[q] > 0 && occ[q] !== n.id) hit.add(occ[q]); } }
+    const lifted = [...hit].map(id => byId.get(id)).filter(m => m && m.ok && m.cells && m.order >= Math.max(1, n.order)); if (lifted.length > 6 || lifted.length < hit.size) continue;
+    for (const m of lifted) { release(m.id, m.cells); m.ok = false; }
+    const cells = tryRoute(n, false); if (cells) { claim(n.id, cells); n.cells = cells; n.ok = true; }
+    for (const m of lifted.sort((u, v) => u.id - v.id)) { const c2 = tryRoute(m, false); if (c2) { claim(m.id, c2); m.cells = c2; m.ok = true; } rerouted++; }
+  }
+  // a bus is all its lanes or none of them
+  const buses = new Map(); for (const n of nets) if (n.key.startsWith('bus')) { const k = n.key.split(':')[0]; if (!buses.has(k)) buses.set(k, []); buses.get(k).push(n); }
+  for (const lanes of buses.values()) if (lanes.some(n => !n.ok)) for (const n of lanes) if (n.ok) { release(n.id, n.cells); n.ok = false; }
+  for (const n of nets) if (!n.ok) for (const q of (n.A.pre || []).concat(n.B.pre || [])) if (occ[q] === n.id) occ[q] = 0;
+
+  netCache = new Map(); for (const n of nets) if (n.ok) netCache.set(n.key, { sig: n.sig, cells: n.cells });
+  // a part's signal that found no chip goes down a via to an inner layer instead: a short trace to clear ground
+  const okT = new Set(); for (const n of nets) if (n.ok) { okT.add(n.a); okT.add(n.b); }
+  const stubs = [];
+  for (const M of mods) for (const a of M.ports.concat(M.lports, M.bports.flat())) {
+    const t = M.tids[a]; if (!t || okT.has(t)) continue;
+    const s0 = term.get(t).cell, prev = new Map([[s0, -1]]); let q = [s0], found = -1;
+    for (let depth = 1; depth <= 4 && found < 0; depth++) {
+      const nq = [];
+      for (const u of q) for (const d of [0, 2, 4, 6]) {
+        const ui = u % GWc + DX[d], uj = ((u / GWc) | 0) + DY[d]; if (ui < 2 || uj < 2 || ui >= GWc - 2 || uj >= GHc - 2) continue;
+        const v = uj * GWc + ui; if (prev.has(v) || occ[v] !== 0 || rsv[v]) continue; prev.set(v, u); nq.push(v);
+        if (depth >= 2 && found < 0) { let clear = true; for (let dj = -1; dj <= 1 && clear; dj++) for (let di = -1; di <= 1; di++) { const w = v + dj * GWc + di; if (w !== u && (occ[w] !== 0 || (rsv[w] && rsv[w] !== t))) { clear = false; break; } } if (clear) found = v; }
+      }
+      q = nq;
+    }
+    if (found < 0) continue;
+    const cells = []; for (let u = found; u >= 0; u = prev.get(u)) cells.push(u); cells.reverse();
+    for (const c of cells) occ[c] = -6; okT.add(t); M.connected.add(a);
+    stubs.push({ pts: simplify(cells.map(c => [ccx(c % GWc), ccy((c / GWc) | 0)])), via: [ccx(found % GWc), ccy((found / GWc) | 0)], owner: M });
+  }
+  for (const n of nets) if (n.ok) {
+    const A = n.A, B = n.B, pts = [];
+    const at = c => [ccx(c % GWc), ccy((c / GWc) | 0)];
+    if (A.pre) pts.push([A.x, A.y], ...A.pre.map(at));
+    for (const c of n.cells) pts.push(at(c));
+    if (B.pre) pts.push(...B.pre.slice().reverse().map(at), [B.x, B.y]);
+    n.pts = simplify(pts);
+  }
+  lastRerouted = rerouted;
+  // spare pins fan out to vias (dog-bone escapes), where the grid is clear
+  const fills = [];
+  for (const c of alive) for (const s of SIDES) {
+    const pl = pins.get(c.id)[s];
+    pl.forEach((p, i) => {
+      if (p.used || !p.ok || i < 3 || i > pl.length - 4) return;
+      const hsh = hash(c.id + s + i) % 12;
+      if (hsh < 2 && i % 3 === 1) {                     // a decoupling cap: pin, cap (two pads), via to ground
+        const line = [p.esc, p.out]; let cc = p.out;
+        for (let k = 0; k < 5; k++) { const ci = cc % GWc + DX[p.nd], cj = ((cc / GWc) | 0) + DY[p.nd]; if (ci < 1 || cj < 1 || ci >= GWc - 1 || cj >= GHc - 1) return; cc = cj * GWc + ci; line.push(cc); }
+        if (line.some(q => occ[q] !== 0 || rsv[q]) || [-1, 1].some(sd => { const q = line[3], qi = q % GWc + (DX[p.nd] ? 0 : sd), qj = ((q / GWc) | 0) + (DX[p.nd] ? sd : 0); return occ[qj * GWc + qi] > 0; })) return;
+        for (const q of line) occ[q] = -5;
+        const P2 = q => [ccx(q % GWc), ccy((q / GWc) | 0)], vert = DY[p.nd] !== 0;
+        fills.push({ pts: [[p.tx, p.ty], P2(p.esc), P2(p.out), P2(line[2])], pts2: [P2(line[4]), P2(line[5])], via: P2(line[6]), cap: { a: P2(line[2]), b: P2(line[4]), mid: P2(line[3]), vert }, chip: c });
+        return;
+      }
+      if (hsh > 8) return;
+      const deep = i % 2 ? 1 : 2, nd = p.nd, cells = [p.esc, p.out]; let cc = p.out;
+      for (let k = 1; k < deep; k++) { const ci = cc % GWc + DX[nd], cj = ((cc / GWc) | 0) + DY[nd]; if (ci < 0 || cj < 0 || ci >= GWc || cj >= GHc) return; cc = cj * GWc + ci; cells.push(cc); }
+      if (cells.some(q => occ[q] !== 0 || (rsv[q] && rsv[q] !== p.tid))) return;
+      const vi = cc % GWc + DX[nd], vj = ((cc / GWc) | 0) + DY[nd]; if (vi < 1 || vj < 1 || vi >= GWc - 1 || vj >= GHc - 1) return;
+      const vc = vj * GWc + vi; if (occ[vc] !== 0 || rsv[vc]) return;
+      for (const q of cells.concat([vc])) occ[q] = -5;
+      fills.push({ pts: [[p.tx, p.ty], ...cells.map(q => [ccx(q % GWc), ccy((q / GWc) | 0)])], via: [ccx(vi), ccy(vj)], chip: c });
+    });
+  }
+  // remember this frame's routes (the next frame prefers them, so routes hold still)
+  prevK.fill(0); for (const n of nets) if (n.ok) for (const c of n.cells) prevK[c] = n.kh;
+  routeMs = routeMs * .7 + (performance.now() - t0) * .3;
+  const sprinkle = [];
+  for (let j = 4; j < 0; j += 5) for (let i = 4 + (((j / 5) | 0) % 2) * 2; i < GWc - 4; i += 5) {
+    let clear = true; for (let dj = -2; dj <= 2 && clear; dj++) for (let di = -2; di <= 2; di++) { const q = (j + dj) * GWc + i + di; if (occ[q] !== 0 || rsv[q]) { clear = false; break; } }
+    if (clear) { occ[j * GWc + i] = -7; sprinkle.push([ccx(i), ccy(j)]); }
+  }
+  return { nets, fills, pins, term, stubs, okT, sprinkle };
+}
+// at rest: any sub-circuit with a broken internal net, or (unless it's a chip) a signal left unwired, steps aside
+function judge(mods, R) {
+  const okT = R.okT;
+  let changed = false;
+  for (const M of mods) {
+    const bad = new Set();
+    for (const n of R.nets) if (!n.ok && (n.owner === M || n.owner2 === M)) { const inner = n.key.startsWith(M.key + ':');
+      for (const t of [n.a, n.b]) { const i = M.tids.indexOf(t); if (i >= 0) { const g = M.pads[i].g; if (inner || !M.tol[g]) bad.add(g); } } }
+    for (const a of M.ports.concat(M.lports, M.bports.flat())) { const g = M.pads[a].g; if (!M.tol[g] && !M.hide.has(g) && !okT.has(M.tids[a])) bad.add(g); }
+    for (const g of bad) if (!M.hide.has(g)) { M.hide.add(g); changed = true; }
+  }
+  return changed;
+}
+function simplify(pts) {                               // drop points in the middle of straight runs
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length - 1; i++) { const [ax, ay] = out[out.length - 1], [bx, by] = pts[i], [cx, cy] = pts[i + 1]; if (Math.abs((bx - ax) * (cy - by) - (by - ay) * (cx - bx)) > .01) out.push(pts[i]); }
+  out.push(pts[pts.length - 1]); return out;
+}
+
+/* ======================= a frame ======================= */
+const fade = new Map(); let seen = new Set(), busy = false;
+function eased(key, want, dt) {
+  const v = fade.has(key) ? fade.get(key) : 0, n = Math.abs(want - v) < .01 ? want : v + (want - v) * (1 - Math.exp(-dt * 7));
+  if (n !== want) busy = true; fade.set(key, n); seen.add(key); return n;
+}
+let settled = false, lastSolve = 0, needSolve = true, settleNow = false;
+function render(dt) {
+  const t0 = performance.now(), live = t0 < liveUntil;
+  buildBoard();
+  const x = cv.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.drawImage(board, 0, 0);
+  x.setTransform(K, 0, 0, K, -OX * K, -OY * K); x.lineJoin = 'round'; x.lineCap = 'round';
+  seen = new Set();
+  for (const c of chips) { const t = c.alive ? 1 : 0, d = t - c.life; if (Math.abs(d) > .01) { c.life += d * (1 - Math.exp(-dt * 6)); busy = true; } else c.life = t; }
+  chips = chips.filter(c => c.alive || c.life > .01);
+  // no windows open: the board's own processor (a big QFP) sits in the middle and everything wires to it
+  const wantSoc = !chips.some(c => c.alive && !c.phantom);
+  let soc = chips.find(c => c.phantom);
+  if (wantSoc && !soc) { const sw = Math.round(Math.min(300, VW * .2) / PITCH) * PITCH, sh = sw; soc = { id: nextId++, phantom: true, life: .02, alive: true, owner: 'SOC', num: 0, ref: 'U0', x: OX + Math.round((VW - sw) / 2 / G) * G + .5, y: OY + Math.round((VH - sh) / 2 / G) * G + .5, w: sw, h: sh }; chips.push(soc); settled = false; needSolve = true; }
+  if (soc) soc.alive = wantSoc;
+  const livec = chips.filter(c => c.life > .01), alive = livec.filter(c => c.alive);
+  const icz = deskIc.map(r => grow(r, 12)), holes = HOLES.map(([hx, hy]) => ({ x: hx - 28, y: hy - 28, w: 56, h: 56 })), blocks = icz.concat(holes);
+  // each chip's name: the first clear corner
+  for (const c of livec) {
+    const label = `${c.ref}  ${nameOf(c)}`, lw = label.length * 6.6 + 6, others = alive.filter(o => o !== c).map(o => grow(o, BLK));
+    const spots = [[c.x - 6, c.y - BLK - 4, 'right'], [c.x + c.w + 6, c.y - BLK - 4, 'left'], [c.x - 6, c.y + c.h + BLK + 6, 'right'], [c.x + c.w + 6, c.y + c.h + BLK + 6, 'left']];
+    c.spots = spots.map(([lx, ly, al]) => ({ lx, ly, al, label, box: { x: al === 'right' ? lx - lw : lx, y: ly - 7, w: lw, h: 14 } }));
+    const li = c.spots.findIndex(s => s.box.x > OX + 20 && s.box.y > OY + 20 && s.box.x + s.box.w < OX + VW - 20 && s.box.y + s.box.h < OY + VH - 20 && !others.some(o => rectsOverlap(s.box, o)) && !blocks.some(z => rectsOverlap(s.box, z)));
+    c.li = li; c.labelBox = li >= 0 ? c.spots[li].box : null;
+  }
+  // the board's own parts: the largest free cell everywhere, keeping clear of windows by a routing margin
+  const zones = alive.map(c => grow(c, BLK + 2 * G)).concat(blocks, alive.filter(c => c.labelBox).map(c => grow(c.labelBox, 8)));
+  if (live || !settled) {
+    const fc = new Map(), isFree = (lv, i, j) => { const k = lv + ':' + i + ':' + j; if (fc.has(k)) return fc.get(k); const r = qRect(lv, i, j);
+      const f = r.x + r.w <= OX + VW - 24 && r.y + r.h <= OY + VH - 24 && !zones.some(z => rectsOverlap(r, z)); fc.set(k, f); return f; };
+    const keep = live ? [...shownQ].filter(k => { const [lv, i, j] = k.split(':').map(Number); return isFree(lv, i, j); }) : [];
+    const keepS = new Set(keep), anc = new Set();
+    for (const k of keep) { let [lv, i, j] = k.split(':').map(Number); while (lv > 0) { lv--; i >>= 1; j >>= 1; anc.add(lv + ':' + i + ':' + j); } }
+    const out = new Set(), visit = live ? () => {} : (lv, i, j) => { const k = lv + ':' + i + ':' + j;
+      if (keepS.has(k) || (!anc.has(k) && isFree(lv, i, j))) { out.add(k); return; }
+      if (lv < 3) for (const [di, dj] of [[0, 0], [1, 0], [0, 1], [1, 1]]) visit(lv + 1, 2 * i + di, 2 * j + dj); };
+    for (let j = 0; j < QR; j++) for (let i = 0; i < QC; i++) visit(0, i, j);
+    if (live) for (const k of keep) out.add(k);
+    shownQ = out; settled = !live; needSolve = true; if (!live) settleNow = true;
+  }
+  const mods = [];
+  for (const k of new Set([...shownQ, ...[...fade.keys()].filter(k => k[0] === 'Q').map(k => k.slice(1))])) {
+    const a = eased('Q' + k, shownQ.has(k) ? 1 : 0, dt); if (a < .01) continue;
+    const M = qMod(k); M.a = a; mods.push(M);
+  }
+
+  // re-route whenever the layout changed
+  if (needSolve) {
+    if (settleNow) for (const M of mods) M.hide = new Set();
+    routed = layoutRoute(alive, mods, blocks, live); needSolve = false;
+    if (settleNow && judge(mods, routed)) routed = layoutRoute(alive, mods, blocks, live);
+    settleNow = false;
+  }
+  // traces: shadow, copper, highlight (the mask over raised copper)
+  const strokes = [], alphaOf = n => Math.min(n.owner ? n.owner.a : 1, n.owner2 ? n.owner2.a : 1, ...[routed.term.get(n.a), routed.term.get(n.b)].map(t => t && t.chip ? t.chip.life : 1));
+  for (const n of routed.nets) if (n.ok) strokes.push([n.pts, n.wide ? 5.5 : TW, alphaOf(n)]);
+  for (const f of routed.fills) { strokes.push([f.pts, TW, f.chip.life]); if (f.pts2) strokes.push([f.pts2, TW, f.chip.life]); }
+  for (const t of routed.stubs || []) if (!t.owner.hide.size || true) strokes.push([t.pts, TW, t.owner.a]);
+  drawTraces(x, strokes);
+  // vias at the fan-outs, then the board's parts, then the chips
+  x.globalAlpha = 1; for (const f of routed.fills) { x.globalAlpha = f.chip.life; drawVia(x, f.via[0], f.via[1]);
+    if (f.cap) { const { a, b, mid, vert } = f.cap; for (const q of [a, b]) silverRect(x, q[0] - 3.5, q[1] - 3.5, 7, 7); drawPart(x, { k: 'C', x: mid[0], y: mid[1], w: vert ? 9 : 21, h: vert ? 21 : 9, vert }); } }
+  for (const t of routed.stubs || []) { x.globalAlpha = t.owner.a; drawVia(x, t.via[0], t.via[1]); } x.globalAlpha = 1;
+  for (const [vx, vy] of routed.sprinkle || []) drawVia(x, vx, vy, 3.2);
+  for (const M of mods) drawMod(x, M);
+  for (const c of livec) drawChip(x, c, alive, dt, icz);
+  for (const z of deskIc) drawIcons(x, z);
+  x.globalAlpha = 1;
+  for (const k of fade.keys()) if (!seen.has(k)) fade.delete(k);
+  if (live) busy = true;
+  fieldMs = fieldMs * .8 + (performance.now() - t0) * .2;
+}
+function drawTraces(x, strokes) {
+  const groups = new Map(); for (const s of strokes) { if (s[2] < .01) continue; const k = s[1] + '|' + Math.round(s[2] * 20); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(s); }
+  const path = (list, dx, dy) => { x.beginPath(); for (const [pts] of list) { x.moveTo(pts[0][0] + dx, pts[0][1] + dy); for (let i = 1; i < pts.length; i++) x.lineTo(pts[i][0] + dx, pts[i][1] + dy); } };
+  for (const [k, list] of groups) {
+    const [w, a] = k.split('|').map(Number); x.globalAlpha = a / 20;
+    x.strokeStyle = C.trLo; x.lineWidth = w + 1.2; path(list, .5, .9); x.stroke();
+    x.strokeStyle = C.tr; x.lineWidth = w; path(list, 0, 0); x.stroke();
+    x.strokeStyle = C.trHi; x.lineWidth = Math.max(.8, w * .3); path(list, -.35, -.45); x.stroke();
+  }
+  x.globalAlpha = 1;
+}
+function drawMod(x, M) {
+  if (M.a < .01) return; x.globalAlpha = M.a;
+  const H = M.hide;
+  for (const p of M.pads) {
+    if (H.has(p.g)) continue;
+    if (p.via) drawVia(x, p.x, p.y);
+    else if (p.round) { x.fillStyle = C.mask; x.beginPath(); x.arc(p.x, p.y, p.round + 1.5, 0, 6.2832); x.fill(); x.fillStyle = C.pad; x.beginPath(); x.arc(p.x, p.y, p.round, 0, 6.2832); x.fill(); if (p.drill) { x.fillStyle = C.drill; x.beginPath(); x.arc(p.x, p.y, p.round * .45, 0, 6.2832); x.fill(); } else { x.fillStyle = C.padHi; x.beginPath(); x.arc(p.x - p.round * .3, p.y - p.round * .3, p.round * .35, 0, 6.2832); x.fill(); } }
+    else silverRect(x, p.x - p.w / 2, p.y - p.h / 2, p.w, p.h);
+  }
+  for (const p of M.parts) { if (H.has(p.g)) continue; if (p.k === 'lead') { x.fillStyle = '#c3c9c5'; x.fillRect(p.x - p.w / 2, p.y - p.h / 2, p.w, p.h); } else drawPart(x, p); }
+  if (M.silk.length || M.rings.length) {
+    x.strokeStyle = C.silk; x.lineWidth = 1.2; x.beginPath();
+    for (const s of M.silk) { if (H.has(s.g)) continue; x.moveTo(s.pts[0][0], s.pts[0][1]); for (let i = 1; i < s.pts.length; i++) x.lineTo(s.pts[i][0], s.pts[i][1]); if (s.closed) x.closePath(); }
+    for (const [rx, ry, r, g] of M.rings) { if (H.has(g)) continue; x.moveTo(rx + r, ry); x.arc(rx, ry, r, 0, 6.2832); }
+    x.stroke();
+  }
+  if (M.txt.length) { x.fillStyle = C.silk; x.textBaseline = 'middle'; let f = ''; for (const t of M.txt) { if (H.has(t.g)) continue; const nf = `${t.bold ? 700 : 600} ${t.size}px Menlo, monospace`; if (nf !== f) x.font = f = nf; x.textAlign = t.align; x.fillText(t.s, t.x, t.y); } }
+  x.globalAlpha = 1;
+}
+function drawChip(x, c, alive, dt, icz) {
+  x.globalAlpha = c.life;
+  const others = alive.filter(o => o !== c).map(o => grow(o, TIP + 2)).concat(icz || []);
+  // every pin: a pad and the lead resting on it (hidden where another window crowds this one)
+  x.fillStyle = C.mask; x.beginPath(); const pads = [], leads = [];
+  for (const side of SIDES) {
+    const along = side === 'top' || side === 'bottom', len = along ? c.w : c.h, n = Math.max(0, Math.floor((len - 2 * PITCH) / PITCH)), off = (len - (n - 1) * PITCH) / 2;
+    for (let i = 0; i < n; i++) {
+      const t = off + i * PITCH; let pad, lead;
+      if (side === 'top') { pad = [c.x + t - PADW / 2, c.y - RING - PAD1, PADW, PAD1 - PAD0]; lead = [c.x + t - LEADW / 2, c.y - RING - LEADL, LEADW, LEADL]; }
+      else if (side === 'bottom') { pad = [c.x + t - PADW / 2, c.y + c.h + RING + PAD0, PADW, PAD1 - PAD0]; lead = [c.x + t - LEADW / 2, c.y + c.h + RING, LEADW, LEADL]; }
+      else if (side === 'left') { pad = [c.x - RING - PAD1, c.y + t - PADW / 2, PAD1 - PAD0, PADW]; lead = [c.x - RING - LEADL, c.y + t - LEADW / 2, LEADL, LEADW]; }
+      else { pad = [c.x + c.w + RING + PAD0, c.y + t - PADW / 2, PAD1 - PAD0, PADW]; lead = [c.x + c.w + RING, c.y + t - LEADW / 2, LEADL, LEADW]; }
+      const mx = pad[0] + pad[2] / 2, my = pad[1] + pad[3] / 2;
+      if (others.some(o => mx > o.x && mx < o.x + o.w && my > o.y && my < o.y + o.h)) continue;
+      pads.push(pad); leads.push(lead);
+    }
+  }
+  x.fillStyle = C.pad; x.beginPath(); for (const [a, b, w, h] of pads) x.rect(a, b, w, h); x.fill();
+  x.fillStyle = C.padHi; x.beginPath(); for (const [a, b, w, h] of pads) x.rect(a, b, w, Math.min(1, h)); x.fill();
+  x.fillStyle = '#bfc5c1'; x.beginPath(); for (const [a, b, w, h] of leads) x.rect(a, b, w, h); x.fill();
+  drawPart(x, { k: 'body', x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w + 2 * RING, h: c.h + 2 * RING });
+  if (c.phantom) drawPart(x, { k: 'ic', x: c.x + c.w / 2, y: c.y + c.h / 2, w: c.w, h: c.h, lines: ['TIDEWALL', 'TW2611-SOC', 'ARM  1.8GHz', '2026  TAIWAN'], fs: 11, dot: true });
+  // silkscreen: corner marks just outside the pads, the pin-1 dot, the name in its clear corner
+  const o = TIP + 4, L = 14; x.strokeStyle = C.silk; x.lineWidth = 1.2; x.beginPath();
+  for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const ex = sx < 0 ? c.x - o : c.x + c.w + o, ey = sy < 0 ? c.y - o : c.y + c.h + o; x.moveTo(ex - sx * L, ey); x.lineTo(ex, ey); x.lineTo(ex, ey - sy * L); }
+  x.moveTo(c.x - 13 + 2.2, c.y - 13); x.arc(c.x - 13, c.y - 13, 2.2, 0, 6.2832); x.stroke();
+  (c.spots || []).forEach((s, i) => { const a = eased(`T${c.id}:${i}`, i === c.li ? 1 : 0, dt); if (a < .01) return; x.globalAlpha = c.life * a; x.fillStyle = C.silk; x.font = '700 10.5px Menlo, monospace'; x.textAlign = s.al; x.textBaseline = 'middle'; x.fillText(s.label, s.lx, s.ly); });
+  x.globalAlpha = 1;
+}
+function drawIcons(x, z) {
+  const X = z.x - 8, Y = z.y - 8, w = z.w + 16, h = z.h + 16, L = 14; x.strokeStyle = C.silk; x.lineWidth = 1.2; x.beginPath();
+  for (const [ex, ey, sx, sy] of [[X, Y, 1, 1], [X + w, Y, -1, 1], [X, Y + h, 1, -1], [X + w, Y + h, -1, -1]]) { x.moveTo(ex + sx * L, ey); x.lineTo(ex, ey); x.lineTo(ex, ey + sy * L); }
+  x.stroke(); x.fillStyle = C.silk; x.font = '700 8.5px Menlo, monospace'; x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillText('J1  DESKTOP', X, Y + h + 12);
+}
+
+/* ======================= loop: drawn only while something changes ======================= */
+let running = false, lastT = 0, dirty = true;
+function wake() { dirty = true; needSolve = true; if (!running && !paused) { running = true; lastT = 0; requestAnimationFrame(loop); } }
+function loop(now) { try { loop0(now); } catch (e) { running = false; post('JSERR loop ' + e.message + ' ' + (e.stack || '').split('\n')[1]); setTimeout(wake, 1000); } }
+function loop0(now) {
+  if (paused) { running = false; return; }
+  const dt = lastT ? Math.min((now - lastT) / 1000, .1) : 1 / 60; lastT = now; fpsEMA = fpsEMA ? fpsEMA * .95 + .05 / dt : 1 / dt;
+  if (dirty) { dirty = false; busy = false; render(dt); if (busy) { dirty = true; window.__twSettle && window.__twSettle(150); } }
+  if (dirty) requestAnimationFrame(loop); else running = false;
+}
+
+/* ======================= boot + host protocol ======================= */
+function build() {
+  VW = innerWidth; VH = innerHeight; W = Span.uw || VW; H = Span.uh || VH; OX = Span.x || 0; OY = Span.y || 0; K = devicePixelRatio;
+  cv.width = Math.round(VW * K); cv.height = Math.round(VH * K); boardKey = ''; fade.clear(); settled = false; gridInit();
+  wake();
+}
+let deskKey = '';
+const handle = m => {
+  if (m.t === 'pause') { paused = !!m.v; Span.paused(paused); if (!paused) wake(); return; }
+  if (m.t === 'desk') { const k = [m.i, m.x, m.y, m.w, m.h, JSON.stringify(m.fr || [])].join('|'); if (k === deskKey) return; deskKey = k;
+    Span.desk(m); SEED = m.i | 0; build(); if (lastWinMsg) handle(lastWinMsg); return; }
+  if (m.t === 'dicons') { const k = devicePixelRatio; deskIc = (m.c || []).map(([l, t, r, b]) => ({ x: l / k + OX, y: t / k + OY, w: (r - l) / k, h: (b - t) / k })); settled = false; wake(); return; }
+  if (m.t === 'windows') { lastWinMsg = m; const k = devicePixelRatio; if (m.live) liveUntil = performance.now() + 260; settled = false;
+    setTargets(m.r.map(([l, t, r, b], i) => ({ x: l / k + OX, y: t / k + OY, w: (r - l) / k, h: (b - t) / k, owner: (m.n || [])[i] || '?' })).filter(t => t.w >= 80 && t.h >= 60)); }
+};
+build();
+addEventListener('resize', () => { clearTimeout(window.__rz); window.__rz = setTimeout(build, 200); });
+window.__fails = () => routed.nets.filter(n => !n.ok).map(n => `${n.key} (${n.A.x | 0},${n.A.y | 0})${n.A.pre ? 'pin' : 'pad'} -> (${n.B.x | 0},${n.B.y | 0})${n.B.pre ? 'pin' : 'pad'}`);
+window.__dbg = () => `exp=${stats.exp} fail=${stats.fail} nopin=${stats.nopin} chips=${chips.length} nets=${routed.nets.length} routed=${routed.nets.filter(n => n.ok).length} rerouted=${lastRerouted} fills=${routed.fills.length} cells=${shownQ.size} route=${routeMs.toFixed(1)}ms draw=${fieldMs.toFixed(1)}ms fps=${fpsEMA.toFixed(0)}`;
+const host = window.chrome && window.chrome.webview;
+if (host) { host.addEventListener('message', ev => handle(JSON.parse(ev.data))); host.postMessage('ready'); }
+else handle({ t: 'windows', r: [[VW * .14 * K, VH * .2 * K, VW * .44 * K, VH * .6 * K], [VW * .62 * K, VH * .34 * K, VW * .86 * K, VH * .66 * K]], n: ['Safari', 'Notes'] });
+</script>
+</body>
+</html>

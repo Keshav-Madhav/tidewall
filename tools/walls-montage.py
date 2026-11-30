@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WALLS = [('railway', 'Model Railway'), ('garden', 'Garden Plan'), ('estate', 'Marauders'), ('gallery', 'Gallery'), ('inkmap', 'Ink Map'),
          ('celestial', 'Celestial Atlas'), ('courtyard', 'Courtyard'), ('snow', 'Snowfall'), ('lava', 'Lava Lamp'), ('wind', 'Wind Map'),
-         ('reef', 'Koi Reef'), ('tunnel', 'Wind Tunnel'), ('meadow', 'Meadow'), ('beach', 'Beach')]
+         ('reef', 'Koi Reef'), ('tunnel', 'Wind Tunnel'), ('meadow', 'Meadow'), ('beach', 'Beach'), ('circuit', 'Circuit Board')]
 PER_ROW, TW, TH, GAP, M, ROW = 5, 400, 250, 18, 18, 302
 BG, INK = (246, 246, 244), (38, 38, 42)
 

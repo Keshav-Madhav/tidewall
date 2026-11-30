@@ -49,7 +49,7 @@ internal static class Config
         ("reef", "Koi Reef · medium"), ("snow", "Snowfall · low"), ("celestial", "Celestial Atlas · none"),
         ("courtyard", "Courtyard · low"),
         ("garden", "Garden Plan · very low"), ("railway", "Model Railway · very low"), ("meadow", "Meadow · high"),
-        ("beach", "Beach · medium"),
+        ("beach", "Beach · medium"), ("circuit", "Circuit Board · low"),
     ];
 
     /// Walls that can draw one world across several displays.
