@@ -86,6 +86,7 @@ const WHEEL_W = 1.5, WHEEL_N = 6, WHEEL_R = 21;   // a pocket wheel's turning sp
 const CH_N = 8, CH_SP = 13, CH_L0 = 34, CH_L1 = 15, CH_X = 24, CH_FOOT = 16;   // (CH_FOOT: how far below a row's room its chimes may hang, over the exit)   // chime tubes: how many, their spacing, longest and shortest, the room they need below
 const PIN_H = 17, PIN_T = .27;               // a pin cascade: the drop from pin to pin, and each hop's time in the air
 const COLL_E = .85, COLL_V = 6, SHELF_Q = 4;  // marbles knocking: restitution, the least closing speed that counts, a knock-on shelf's queue
+const WL_MAX = 40;                         // a wheel lift's largest radius (a taller lift is two sprockets and a chain)
 const SCREW_P = 12;                        // the screw's pitch: a marble rides between two flights
 const GROW = 480;                        // lanes grow (or fold back) this many px of track a second, at most
 const VLIFT = 62, LIFT_P = 25;           // the screw lift: its speed, and the spacing it takes marbles at (every other slot)
@@ -128,14 +129,14 @@ function freeRects(A, obs) {
   for (const r of out) { const m = merged.find(z => Math.abs(z.y0 - r.y0) < .5 && Math.abs(z.y1 - r.y1) < .5 && Math.abs(z.x1 - r.x0) < .5); if (m) m.x1 = r.x1; else merged.push(Object.assign({}, r)); }
   return merged;
 }
-const TBW = 238, TBH = 211;              // the title block with the parts list on it
+const TBW = 238, TBH = 222;              // the title block with the parts list on it
 let mods = [], modSeq = 0, fillers = [], fillSeq = 0, tb = null;
 function iou(a, b) {
   const ix = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)), iy = Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)), I = ix * iy;
   const U = (a.x1 - a.x0) * (a.y1 - a.y0) + (b.x1 - b.x0) * (b.y1 - b.y0) - I; return U > 0 ? I / U : 0;
 }
 function laneTargets(m, w) {               // a module's lanes, as fractions of the run from the lift to the far end
-  const span = w - LIFT_IN - LANE_IN - 6, f = span / LANE, hh = m.t.y1 - m.t.y0;
+  const hh = m.t.y1 - m.t.y0, span = w - LIFT_IN - 6 - frameOf(m.t, m.tside, liftR(m, m.t)).laneIn, f = span / LANE;
   let n = Math.max(1, Math.round(f)); if (m.n && Math.abs(f - m.n) < .62) n = Math.max(1, m.n);
   if (hh < (m.n === 1 ? 160 : 140)) n = 1;                // a short module: one long lane
   m.n = n;
@@ -175,9 +176,10 @@ function plan() {
   for (const m of mods) if (!gotM.has(m) && m.tlife > 0) {         // its room has gone: it folds up into its lift's top corner
     m.tlife = 0; m.fold = 1; m.t = { x0: m.d.x0, x1: m.d.x1, y0: m.d.y0, y1: m.d.y0 + 40 }; }
   want.forEach((r, i) => { if (gotR.has(i)) return;
-    mods.push({ id: ++modSeq, t: r, side: 0, tside: 0, lanes: [], life: 0, tlife: 1, balls: [], rr: 0, seed: (SEED * 31 + modSeq * 17) >>> 0 }); });
+    { const seed = (SEED * 31 + modSeq * 17 + 17) >>> 0; mods.push({ id: ++modSeq, t: r, side: 0, tside: 0, lanes: [], life: 0, tlife: 1, balls: [], rr: 0, seed, wl: r.x1 - r.x0 >= 230 && ((seed >>> 5) & 3) < 2 }); } });
   const live = isLive();
   for (const m of mods) if (m.tlife > 0) {
+    m.wl = m.t.x1 - m.t.x0 >= (m.wl ? 190 : 230) && ((m.seed >>> 5) & 3) < 2;   // (a wheel lift only in a wide module; a narrowed one's wheel shrinks back into a plain corner)
     // the lift goes on the side against the sheet's edge, if one is, else on the left; a module keeps its side for
     // good (a lift that changed sides would flip the whole module over at once)
     if (!m.d) { const touchL = m.t.x0 <= A.x0 + GAP + 1, touchR = m.t.x1 >= A.x1 - GAP - 1; m.tside = m.side = touchR && !touchL ? 1 : 0;
@@ -185,7 +187,7 @@ function plan() {
       const x0 = m.side ? m.t.x1 - 26 : m.t.x0; m.d = { x0, x1: x0 + 26, y0: m.t.y0, y1: m.t.y0 + 40 }; }
     // lanes beyond the count retract (rows first, then, once empty, the tube down from the gate) and only then narrow
     // away: until then they keep their slot at the far end, so no two lanes ever overlap
-    const n = laneTargets(m, m.t.x1 - m.t.x0).length, F = frameOf(m.t, m.tside);
+    const n = laneTargets(m, m.t.x1 - m.t.x0).length, F = frameOf(m.t, m.tside, liftR(m, m.t));
     for (let i = m.lanes.length; i < n; i++) {
       m.lanes.push({ a: 1, b: 1, ta: 1, tb: 1, fun: 0, tfun: 0, p: 0, tp: 0, g: 0, kf: 2 + ((m.seed >> i) & 1), wantsF: ((m.seed >> (i % 7)) + i) % 3 === 0, kind: null, flap: 0,
         near: m.t.y1 - m.t.y0 < 150, seg: 6 + 2 * ((m.seed >> (i + 3)) % 3), jf: 0, wf: 0, wPhase: 0 });
@@ -249,6 +251,7 @@ function ease(dt) {
   for (const m of mods) {
     if (m.fold === 1 && m.d.y1 - m.t.y1 < 1) { m.fold = 2; const cx = m.side ? m.d.x1 : m.d.x0; m.t = { x0: cx, x1: cx, y0: m.d.y0, y1: m.d.y0 + 40 }; }   // (then its width)
     for (const key of ['x0', 'y0', 'x1', 'y1']) go(m.d, key, m.t[key], k, .08, vmax);
+    if (m.rl === undefined) m.rl = liftR(m, m.d); else go(m, 'rl', liftR(m, m.d), 1, .05, dt * 60);   // (a wheel lift's sprockets grow and shrink with the module)
     const span = Math.max(40, m.d.x1 - m.d.x0 - LIFT_IN - LANE_IN - 6);
     go(m, 'life', m.tlife, kl, .002); if (m.distMoving) moving = true;
     for (const L of m.lanes) {
@@ -278,7 +281,7 @@ function ease(dt) {
     m.lanes = m.lanes.filter(L => { const gone = L.collapse && L.a > .999; if (gone && L.el) L.el.remove(); if (gone && L.wel) L.wel.remove(); if (gone && L.chEl) for (const e of L.chEl) e.remove(); if (gone) planDirty = true; return !gone; });
   }
   const gone = m => m.tlife === 0 && m.fold === 2 && m.d.x1 - m.d.x0 < 1 && m.balls.every(b => b.sc < .02);
-  for (const m of mods) if (gone(m)) { for (const b of m.balls) b.el.remove(); for (const L of m.lanes) { if (L.el) L.el.remove(); if (L.wel) L.wel.remove(); if (L.chEl) for (const e of L.chEl) e.remove(); } if (m.scEl) m.scEl.remove(); }
+  for (const m of mods) if (gone(m)) { for (const b of m.balls) b.el.remove(); for (const L of m.lanes) { if (L.el) L.el.remove(); if (L.wel) L.wel.remove(); if (L.chEl) for (const e of L.chEl) e.remove(); } if (m.scEl) m.scEl.remove(); if (m.lwEls) for (const e of m.lwEls) e.remove(); if (m.cupEl) m.cupEl.remove(); }
   mods = mods.filter(m => !gone(m));
   for (const f of fillers) go(f, 'life', f.tlife, 1, .01, dt * 4);
   fillers = fillers.filter(f => f.tlife > 0 || f.life > .01);
@@ -332,16 +335,20 @@ function onTrack(T, d) {
 }
 
 /* ======================= a module's frame and its lanes ======================= */
-function frameOf(b, side) {
+// a module's lift radius: a screw's corner, or a wheel lift's sprockets as large as the module lets them be
+const liftR = (m, b) => m.wl ? clamp(Math.min((b.y1 - b.y0 - 21) / 2, (b.x1 - b.x0 - 150) / 2), 16, WL_MAX) : BEND;
+function frameOf(b, side, rl) {
   const w = b.x1 - b.x0, left = side < .5, dir = left ? 1 : -1, lx = left ? b.x0 + LIFT_IN : b.x1 - LIFT_IN;
   const far = w - LIFT_IN - 6, yTop = b.y0 + 11, yFoot = b.y1 - 10;
-  return { w, dir, lx, far, yTop, yFoot, span: far - LANE_IN, X: d => lx + dir * d,
-    yD: d => yTop + SL_D * Math.max(0, d - BEND), yT: d => yFoot - SL_T * Math.max(0, d - BEND),
+  // (the lanes start clear of the lift: of its wheel, if it has one, sliding with it as it grows or shrinks)
+  const RL = rl || BEND, laneIn = 2 * RL + 4 + 8 * clamp((RL - BEND) / 8, 0, 1);
+  return { w, dir, lx, far, yTop, yFoot, RL, laneIn, span: far - laneIn, X: d => lx + dir * d,
+    yD: d => yTop + SL_D * Math.max(0, d - RL), yT: d => yFoot - SL_T * Math.max(0, d - RL),
     hD: dir > 0 ? Math.atan(SL_D) : PI - Math.atan(SL_D),          // heading along the distributor, away from the lift
     hT: dir > 0 ? PI - Math.atan(SL_T) : Math.atan(SL_T) };          // heading along the trough, back to it
 }
 function laneOf(F, fa, fb, li, kind, near) {
-  const la = LANE_IN + fa * F.span + (li ? 6 : 0), lb = LANE_IN + fb * F.span - 6, w = lb - la;
+  const la = F.laneIn + fa * F.span + (li ? 6 : 0), lb = F.laneIn + fb * F.span - 6, w = lb - la;
   const Ln = { la, lb, w, kind, near: false };
   if (kind === 'pins') {                                          // pins either side of the lane's middle
     const dc = (la + lb) / 2; Object.assign(Ln, { dc, pdx: clamp(w / 2 - RB - 3, 5, 14), dg: dc + clamp(w / 2 - RB - 3, 5, 14) });
@@ -648,7 +655,8 @@ function laneTrack(G, F, Ln, L, li, push) {
     const keys = new Set(segs.map(q => q.key).filter(Boolean)); G.tubes = G.tubes.filter(t => !keys.has(t.key)); for (const q of cut) if (q.key) G.tubes.push(q);
     T = track(cut);
   }
-  T.mergeD = (x2 + mdx - F.lx) * dir; T.gate = Ln.dg - 2 * BEND; T.L0 = L; T.ready = L.g > .995 && !L.dying && !L.swap && !L.collapse;
+  // (the gate: where it is along the rail, which starts at the lift's top)
+  T.mergeD = (x2 + mdx - F.lx) * dir; T.gate = (Ln.dg - BEND - F.RL) * Math.hypot(1, SL_D); T.L0 = L; T.ready = L.g > .995 && !L.dying && !L.swap && !L.collapse;
   T.g0 = T.segs[0].len; const mi = T.segs.findIndex(q => q.id === 'm'); T.mAt = mi >= 0 ? T.cum[mi] : T.L;
   const wi = T.segs.findIndex(q => q.kind === 'wheel'); if (wi >= 0) { T.wheelAt = T.cum[wi]; T.wheelSeg = T.segs[wi]; }
   const sh = G.shelves.find(q => q.L === L); if (sh && L.qf > .5 && T.ready) { const qi = T.segs.findIndex(q => q.id === sh.id); if (qi >= 0) T.qAt = T.cum[qi] + T.segs[qi].len - RB - 1; }
@@ -660,19 +668,20 @@ function geom(m) {
   const G = { tubes: [], falls: [], funnels: [], ribbons: [], labels: [], caps: [], lanes: [], gates: [], laneMap: new Map(), jumps: [], wheels: [], loops: [], chimes: [], bells: [], waves: [], pins: [], shelves: [] };
   const b = m.d, w = b.x1 - b.x0, h = b.y1 - b.y0;
   if (w < 24 || h < 36) return G;
-  const F = frameOf(b, m.side), { dir, lx, far, yTop, yFoot, X } = F;
+  const F = frameOf(b, m.side, m.rl), { dir, lx, far, yTop, yFoot, X } = F, RL = F.RL;
   const push = (s, key) => { s.key = key; if (!s.id) s.id = key; G.tubes.push(s); };
   // the lift: from the trough's end round its foot, up, and over onto the distributor
-  const foot = turn(X(BEND), yFoot, F.hT, -PI / 2, BEND, 'lift'), [fx, fy] = endOf(foot);
-  const up = segL(fx, fy, fx, yTop + BEND, 'lift');
-  const top = turn(fx, yTop + BEND, -PI / 2, F.hD, BEND, 'lift');
-  push(foot, 'fb'); push(up, 'up'); push(top, 'tb');
+  const foot = turn(X(RL), yFoot, F.hT, -PI / 2, RL, 'lift'), [fx, fy] = endOf(foot);
+  const up = segL(fx, fy, fx, yTop + RL, 'lift');
+  const top = turn(fx, yTop + RL, -PI / 2, F.hD, RL, 'lift');
+  if (m.wl || RL > BEND + .3) G.lw = { cx: X(RL), yb: fy, yt: yTop + RL, R: RL, dir, up: up.len, foot: foot.len, f: m.wl ? 1 : clamp((RL - BEND) / 5, 0, 1) };   // (the sprockets' centres; one wheel when they meet)
+  else { push(foot, 'fb'); push(up, 'up'); push(top, 'tb'); }
   G.lift = track([foot, up, top]); G.liftX = lx; G.liftY = [yTop, yFoot];
   const [dx0, dy0] = endOf(top);
   // the lanes, each off a gate on the distributor
   // the distributor runs to the last lane's gate and turns down into it (an elbow: the last lane needs no gate); it
   // reaches each new lane's gate as that lane's tube grows
-  let endD = BEND + 10, lastD = -1, firmD = BEND + 10;
+  let endD = RL + 10, lastD = -1, firmD = RL + 10;
   if (F.span > 24) m.lanes.forEach((L, li) => {
     const Ln = laneOf(F, L.a, L.b, li, L.kind, L.near);
     if (L.g < .01 && (Ln.lb - Ln.la < 20 || (L.kind === 'helix' && Ln.R < 12))) return;
@@ -683,23 +692,23 @@ function geom(m) {
     if (L.g > .002 || (!L.dying && !L.collapse && !L.swap)) endD = Math.max(endD, Ln.dg - BEND);
     lastD = Math.max(lastD, Ln.dg);
     const T = laneTrack(G, F, Ln, L, li, push); G.lanes.push(T); G.laneMap.set(L, T);
-    if (L.g > .001) G.gates.push({ L, x: X(Ln.dg - BEND), y: F.yD(Ln.dg - BEND) + TUBE / 2 - .6, dir, at: Ln.dg - 2 * BEND, dg: Ln.dg });   // hinged on the opening's near edge
+    if (L.g > .001) G.gates.push({ L, x: X(Ln.dg - BEND), y: F.yD(Ln.dg - BEND) + TUBE / 2 - .6, dir, at: (Ln.dg - BEND - F.RL) * Math.hypot(1, SL_D), dg: Ln.dg });   // hinged on the opening's near edge
   });
   // (eased to its end at no more than GROW px a second, so it reaches a new lane's gate visibly)
-  const want = clamp(endD, BEND + 10, Math.max(BEND + 10, far));
-  const firm = clamp(firmD, BEND + 10, Math.max(BEND + 10, far));
+  const want = clamp(endD, RL + 10, Math.max(RL + 10, far));
+  const firm = clamp(firmD, RL + 10, Math.max(RL + 10, far));
   if (m.distE === undefined) m.distE = firm;
   { const catchUp = m.distE < firm - .5, t = catchUp ? firm : want, rate = catchUp ? 2400 : GROW;   // (built lanes: as fast as modules move)
     m.distE += clamp(t - m.distE, -rate * frameDt, rate * frameDt); m.distMoving = Math.abs(want - m.distE) > .3; }
-  const dEnd = clamp(m.distE, BEND + 10, Math.max(BEND + 10, far)), joined = lastD > 0 && Math.abs(dEnd - (lastD - BEND)) < .5;
+  const dEnd = clamp(m.distE, RL + 10, Math.max(RL + 10, far)), joined = lastD > 0 && Math.abs(dEnd - (lastD - BEND)) < .5;
   const dist = segL(dx0, dy0, X(dEnd), F.yD(dEnd), 'dist'); push(dist, 'dist'); G.dist = track([dist]);
   // the trough starts at the farthest drop into it: it reaches out to a drop as fast as modules move (so a drop always
   // lands on it), and draws back at the growth pace
-  const tWant = clamp(G.lanes.reduce((a, T) => Math.max(a, T.mergeD + 10), BEND + 24), BEND + 24, far);
+  const tWant = clamp(G.lanes.reduce((a, T) => Math.max(a, T.mergeD + 10), RL + 24), RL + 24, far);
   if (m.trE === undefined) m.trE = tWant;
   m.trE += clamp(tWant - m.trE, -GROW * frameDt, 2400 * frameDt); if (Math.abs(tWant - m.trE) > .3) m.distMoving = true;
-  const tFar = clamp(m.trE, BEND + 24, far);
-  const trough = segL(X(tFar), F.yT(tFar), X(BEND), yFoot, 'trough'); push(trough, 'tr'); G.trough = track([trough]);
+  const tFar = clamp(m.trE, RL + 24, far);
+  const trough = segL(X(tFar), F.yT(tFar), X(RL), yFoot, 'trough'); push(trough, 'tr'); G.trough = track([trough]);
   const sec = Math.hypot(1, SL_T); for (const T of G.lanes) T.merge = Math.max(0, (tFar - T.mergeD) * sec);
   if (!joined) G.caps.push([X(dEnd), F.yD(dEnd)]);
   G.caps.push([X(tFar), F.yT(tFar)]);
@@ -709,7 +718,7 @@ function geom(m) {
 }
 
 /* ======================= marbles: rolling under gravity, queueing, sprites the compositor moves ======================= */
-let ballURL = '', flapURL = '', wheelURL = '', screwURL = '', screwW = 11;
+let ballURL = '', flapURL = '', wheelURL = '', screwURL = '', screwW = 11, cupURL = '';
 function makeBall() {
   const c = document.createElement('canvas'), S = 14, k = Math.max(2, Math.ceil(K)); c.width = c.height = S * k; const x = c.getContext('2d'); x.scale(k, k);
   x.beginPath(); x.arc(7, 7, RB, 0, 7); x.fillStyle = PAPER; x.fill();
@@ -721,25 +730,33 @@ function makeBall() {
   y.strokeStyle = INKC; y.lineCap = 'round'; y.lineWidth = 2; y.beginPath(); y.moveTo(4.5, 4); y.lineTo(20, 4); y.stroke();
   y.lineWidth = 1.1; y.beginPath(); y.arc(3, 4, 2, 0, 7); y.fillStyle = PAPER; y.fill(); y.stroke();
   flapURL = `url(${f.toDataURL()})`;
-  // a pocket wheel: a rim with six pockets the marbles sit in, an inner ring, spokes, a hub on its axle
-  const w = document.createElement('canvas'), S2 = 58, c0 = S2 / 2; w.width = w.height = S2 * k; const q = w.getContext('2d'); q.scale(k, k);
-  const Ro = WHEEL_R + 1.8, rn = RB + .9, Ri2 = WHEEL_R - RB - 1.6, pk = 2 * PI / WHEEL_N, th = Math.acos((WHEEL_R * WHEEL_R + rn * rn - Ro * Ro) / (2 * WHEEL_R * rn));
-  q.strokeStyle = INKC; q.lineWidth = 1.2; q.beginPath();
-  for (let j = 0; j < WHEEL_N; j++) {                   // the rim, broken by each pocket, the pocket's curve inside it
-    const al = j * pk, px = c0 + WHEEL_R * Math.cos(al), py = c0 + WHEEL_R * Math.sin(al);
-    q.moveTo(px + rn * Math.cos(al + PI - th), py + rn * Math.sin(al + PI - th)); q.arc(px, py, rn, al + PI - th, al + PI + th);
-    const e0 = Math.atan2(py + rn * Math.sin(al + PI + th) - c0, px + rn * Math.cos(al + PI + th) - c0), nx = (j + 1) * pk;
-    const npx = c0 + WHEEL_R * Math.cos(nx), npy = c0 + WHEEL_R * Math.sin(nx), e1 = Math.atan2(npy + rn * Math.sin(nx + PI - th) - c0, npx + rn * Math.cos(nx + PI - th) - c0);
-    q.arc(c0, c0, Ro, e0, e1 < e0 ? e1 + 2 * PI : e1); }
-  q.stroke();
-  q.lineWidth = .9; q.beginPath(); q.arc(c0, c0, Ri2, 0, 2 * PI);
-  for (let j = 0; j < WHEEL_N; j++) { const al = (j + .5) * pk; q.moveTo(c0 + 4.2 * Math.cos(al), c0 + 4.2 * Math.sin(al)); q.lineTo(c0 + Ri2 * Math.cos(al), c0 + Ri2 * Math.sin(al)); }
-  q.stroke(); q.lineWidth = 1.1; q.beginPath(); q.arc(c0, c0, 4.2, 0, 2 * PI); q.stroke();
-  q.fillStyle = INKC; q.beginPath(); q.arc(c0, c0, 1.5, 0, 2 * PI); q.fill();
-  wheelURL = `url(${w.toDataURL()})`;
+  wheelURL = pocketWheel(WHEEL_R, WHEEL_N, 58).url;
   const sc = document.createElement('canvas'); screwW = Math.ceil(BORE); sc.width = screwW * k; sc.height = SCREW_P * k; const z = sc.getContext('2d'); z.scale(k, k);
   z.strokeStyle = INK3; z.lineWidth = .8; z.beginPath(); z.moveTo(.8, SCREW_P / 2 + 2.6); z.lineTo(screwW - .8, SCREW_P / 2 - 2.6); z.stroke();   // one flight
   screwURL = `url(${sc.toDataURL()})`;
+  const cp = document.createElement('canvas'); cp.width = 16 * k; cp.height = 24 * k; const cq = cp.getContext('2d'); cq.scale(k, k);   // (16 x 24: drawn for a left-hand lift, the marble's centre at x 8, y 12)
+  cq.strokeStyle = INKC; cq.lineWidth = 1.1; cq.beginPath(); cq.arc(8, 12, RB + 1.4, PI * .15, PI * .95); cq.moveTo(8 + (RB + 1.4) * Math.cos(PI * .15), 12 + (RB + 1.4) * Math.sin(PI * .15)); cq.lineTo(15.5, 12 + RB + 2); cq.stroke();
+  cq.strokeStyle = INK3; cq.lineWidth = .9; cq.beginPath(); cq.moveTo(15.5, 0); cq.lineTo(15.5, 24); cq.stroke();
+  cupURL = `url(${cp.toDataURL()})`;
+}
+// a pocket wheel: a rim with N pockets the marbles sit in, an inner ring, spokes, a hub on its axle (an S px square)
+function pocketWheel(R, N, S) {
+  const k = Math.max(2, Math.ceil(K)), w = document.createElement('canvas'), c0 = S / 2; w.width = w.height = Math.round(S * k); const q = w.getContext('2d'); q.scale(k, k);
+  const Ro = R + 1.8, rn = RB + .9, Ri2 = R - RB - 1.6, pk = 2 * PI / N, th = Math.acos((R * R + rn * rn - Ro * Ro) / (2 * R * rn)), hub = Math.max(4.2, R * .16);
+  q.strokeStyle = INKC; q.lineWidth = 1.2; q.beginPath();
+  for (let j = 0; j < N; j++) {                         // the rim, broken by each pocket, the pocket's curve inside it
+    const al = j * pk, px = c0 + R * Math.cos(al), py = c0 + R * Math.sin(al);
+    q.moveTo(px + rn * Math.cos(al + PI - th), py + rn * Math.sin(al + PI - th)); q.arc(px, py, rn, al + PI - th, al + PI + th);
+    const e0 = Math.atan2(py + rn * Math.sin(al + PI + th) - c0, px + rn * Math.cos(al + PI + th) - c0), nx = (j + 1) * pk;
+    const npx = c0 + R * Math.cos(nx), npy = c0 + R * Math.sin(nx), e1 = Math.atan2(npy + rn * Math.sin(nx + PI - th) - c0, npx + rn * Math.cos(nx + PI - th) - c0);
+    q.arc(c0, c0, Ro, e0, e1 < e0 ? e1 + 2 * PI : e1); }
+  q.stroke();
+  q.lineWidth = .9; q.beginPath(); q.arc(c0, c0, Ri2, 0, 2 * PI); if (R > 26) { q.moveTo(c0 + Ri2 * .62, c0); q.arc(c0, c0, Ri2 * .62, 0, 2 * PI); }
+  const ns = R > 26 ? Math.min(N, 8) : N;
+  for (let j = 0; j < ns; j++) { const al = (j + .5) * 2 * PI / ns; q.moveTo(c0 + hub * Math.cos(al), c0 + hub * Math.sin(al)); q.lineTo(c0 + Ri2 * Math.cos(al), c0 + Ri2 * Math.sin(al)); }
+  q.stroke(); q.lineWidth = 1.1; q.beginPath(); q.arc(c0, c0, hub, 0, 2 * PI); q.stroke();
+  q.fillStyle = INKC; q.beginPath(); q.arc(c0, c0, 1.5, 0, 2 * PI); q.fill();
+  return { url: `url(${w.toDataURL()})`, S };
 }
 // chime tubes: each hangs from the rail and swings (a damped pendulum) when a marble rolls over its top
 const CH_NOTES = ['C', 'D', 'E', 'F', 'G', 'A', 'B', 'C'];
@@ -759,14 +776,39 @@ function stepChimes(m, G, dt) {
   for (const L of m.lanes) if (L.chEl && !seen.has(L)) for (const e of L.chEl) e.style.opacity = '0';
 }
 // the screw turning: its flights climb the lift at the marbles' pace (they ride between them); it stops when they do
+const liftPitch = (m, G) => G.lw ? 2 * PI * G.lw.R / (m.wN || 8) : SCREW_P;
+// a wheel lift turning: one pocket wheel, or two sprockets (the same pockets, turned so marbles keep their pockets from
+// one to the other) with the cups of the chain between them climbing the straight
+function stepLiftWheel(m, G) {
+  const els = m.lwEls;
+  if (!G.lw) { if (els) for (const e of els) e.style.opacity = '0'; return; }
+  const { cx, yb, yt, R, dir, up, foot } = G.lw;
+  if (!m.wImg) { const R0 = clamp(Math.min((m.t.y1 - m.t.y0 - 21) / 2, (m.t.x1 - m.t.x0 - 150) / 2), 16, WL_MAX); m.wN = Math.max(6, Math.round(2 * PI * R0 / 24)); m.wR0 = R0; m.wImg = pocketWheel(R0, m.wN, Math.ceil(2 * (R0 + RB + 4))); }
+  if (!els) { m.lwEls = [0, 1].map(() => { const e = document.createElement('u'); e.style.backgroundImage = m.wImg.url; e.style.width = e.style.height = e.style.backgroundSize = m.wImg.S + 'px'; ballsEl.insertBefore(e, ballsEl.firstChild); return e; });
+    m.cupEl = document.createElement('s'); m.cupIn = document.createElement('em'); m.cupIn.style.backgroundImage = cupURL; m.cupEl.appendChild(m.cupIn); ballsEl.insertBefore(m.cupEl, ballsEl.firstChild); }
+  const P = liftPitch(m, G), ph = m.scPh || 0, c = foot + P / 2;            // (marbles ride at lift positions c + phase + kP)
+  // (a pocket sits under each marble: on the bottom sprocket a marble at lift position s is at angle π/2 + dir·s/R, on the
+  // top one at (dir > 0 ? π : 0) + dir·(s − quarter − up)/R; the two agree exactly when they meet)
+  const rb = PI / 2 + dir * (c + ph) / R, rt = (dir > 0 ? PI : 0) + dir * (c + ph - R * PI / 2 - up) / R;
+  const sc = R / m.wR0 * clamp(m.life, 0, 1) * G.lw.f, half = m.wImg.S / 2;
+  const setW = (e, y, rot, on) => { e.style.transform = `translate3d(${(cx - half).toFixed(2)}px,${(y - half).toFixed(2)}px,0) rotate(${rot.toFixed(4)}rad) scale(${sc.toFixed(3)})`; e.style.opacity = on && m.life > .02 ? '1' : '0'; };
+  setW(m.lwEls[0], yb, rb, true); setW(m.lwEls[1], yt, rt, up > .5);
+  // the chain's cups on the straight, climbing at the marbles' pace
+  const H = Math.max(0, up), x0 = cx - dir * R, w = 16;
+  if (H > 2) { m.cupEl.style.width = w + 'px'; m.cupEl.style.height = H.toFixed(1) + 'px'; m.cupIn.style.height = (H + P).toFixed(1) + 'px'; m.cupIn.style.backgroundSize = `16px ${P.toFixed(3)}px`;
+    m.cupEl.style.transform = `translate3d(${(x0 - w / 2).toFixed(2)}px,${yt.toFixed(2)}px,0)` + (dir > 0 ? '' : ' scaleX(-1)');
+    const ty = ((((yb - P / 2 - ph) - yt - P / 2) % P) + P) % P - P; m.cupIn.style.transform = `translate3d(0,${ty.toFixed(2)}px,0)`; m.cupEl.style.opacity = m.life > .02 && G.lw.f > .5 ? '1' : '0'; }
+  else m.cupEl.style.opacity = '0';
+}
 function stepScrew(m, G) {
-  if (!G.lift) { if (m.scEl) m.scEl.style.opacity = '0'; return; }
+  stepLiftWheel(m, G);
+  if (!G.lift || G.lw) { if (m.scEl) m.scEl.style.opacity = '0'; return; }
   if (!m.scEl) { m.scEl = document.createElement('s'); m.scIn = document.createElement('em'); m.scIn.style.backgroundImage = screwURL; m.scEl.appendChild(m.scIn); ballsEl.insertBefore(m.scEl, ballsEl.firstChild); }
   const up = G.lift.segs[1], fy = up.y0, top = up.y1 + 3, bot = fy - 3, H = Math.max(0, bot - top), P = SCREW_P;
   const w = screwW + 'px', hh = H.toFixed(1) + 'px', sh = (H + P).toFixed(1) + 'px';
   if (m.scEl.style.width !== w) { m.scEl.style.width = w; m.scIn.style.backgroundSize = `${screwW}px ${P}px`; }
   if (m.scEl.style.height !== hh) { m.scEl.style.height = hh; m.scIn.style.height = sh; }
-  const ty = (((fy - (m.scPh || 0) - top - P / 2) % P) + P) % P - P;    // (a flight at fy − phase − kP)
+  const ty = (((fy - (m.scPh || 0) % P - top - P / 2) % P) + P) % P - P;    // (a flight at fy − phase − kP)
   m.scEl.style.transform = `translate3d(${(up.x0 - screwW / 2).toFixed(2)}px,${top.toFixed(2)}px,0)`;
   m.scIn.style.transform = `translate3d(0,${ty.toFixed(2)}px,0)`;
   m.scEl.style.opacity = H > 2 && m.life > .02 ? String(Math.min(1, m.life)) : '0';
@@ -790,8 +832,8 @@ function stepBalls(m, G, dt) {
   // a new module starts running: its marbles in the lift's slots and along the distributor. Later additions come out of
   // the trough's far end one at a time; ones too many leave by the lift's foot
   if (!m.started) { m.started = true;
-    m.scPh = 0; const s0 = ((G.lift.segs[0].len + SCREW_P / 2) % SCREW_P);
-    for (let s = s0 + SCREW_P * Math.floor((G.lift.L - LIFT_P - s0) / SCREW_P); s > LIFT_P && m.balls.length < m.nb; s -= 4 * SCREW_P) { const b = newBall(); b.trk = 'lift'; b.s = s; b.v = VLIFT; m.balls.push(b); }
+    m.scPh = 0; const LP = liftPitch(m, G), s0 = ((G.lift.segs[0].len + LP / 2) % LP), st = LP * Math.max(1, Math.round(2 * SCREW_P * 2 / LP));
+    for (let s = s0 + LP * Math.floor((G.lift.L - LIFT_P - s0) / LP); s > LIFT_P && m.balls.length < m.nb; s -= st) { const b = newBall(); b.trk = 'lift'; b.s = s; b.v = VLIFT; m.balls.push(b); }
     if (R.length) for (let s = G.dist.L - 40; s > 10 && m.balls.length < m.nb; s -= 34) { const b = newBall(); b.trk = 'dist'; b.s = s; b.v = 50; b.L = pick(); m.balls.push(b); } }
   if (m.balls.filter(q => !q.dead).length < m.nb && !m.balls.some(b => b.trk === 'trough' && b.s < SP * 1.2 + RB)) { const b = newBall(); b.trk = 'trough'; b.s = RB + 1; b.v = 30; m.balls.push(b); }
   const steps = dt > 1 / 45 ? 2 : 1, h = dt / steps;
@@ -800,7 +842,7 @@ function stepBalls(m, G, dt) {
     // (the screw stops while its top marble can't get off, or would run into the marble just off it)
     let topS = -1, distS = 1e9; for (const b of m.balls) { if (b.dead) continue; if (b.trk === 'lift') topS = Math.max(topS, b.s); else if (b.trk === 'dist') distS = Math.min(distS, b.s); }
     const hold = topS >= 0 && ((!R.length && topS >= G.lift.L - .01) || topS + SP + .5 > G.lift.L + distS);
-    if (!hold) m.scPh = ((m.scPh || 0) + VLIFT * h) % SCREW_P;
+    if (!hold) m.scPh = (m.scPh || 0) + VLIFT * h;
     for (const b of m.balls) {
       if (b.dead) continue;
       if (b.trk === 'lane' && !G.laneMap.get(b.L)) { b.dead = true; continue; }   // (its lane is gone: it shrinks away)
@@ -849,7 +891,7 @@ function stepBalls(m, G, dt) {
     const loopT = G.lift.L / VLIFT + G.dist.L / 50 + G.lanes.reduce((a, T) => a + T.L, 0) / Math.max(1, G.lanes.length) / 110 + G.trough.L / 60;
     const liftP = clamp(loopT * VLIFT / Math.max(1, m.nb), LIFT_P, 160);
     const lowest = m.balls.reduce((a, b) => b.trk === 'lift' ? Math.min(a, b.s) : a, 1e9);
-    const sStar = (G.lift.segs[0].len + (m.scPh || 0) + SCREW_P / 2) % SCREW_P;   // (where a marble would sit in the pitch at the foot)
+    const LP = liftPitch(m, G), sStar = (G.lift.segs[0].len + (m.scPh || 0) + LP / 2) % LP;   // (where a marble would sit in the pitch, or a pocket, at the foot)
     if (lowest >= liftP && !hold && sStar < VLIFT * h + 1e-6) {
       let lead = null; for (const b of m.balls) if (b.trk === 'trough' && !b.dead && b.s >= G.trough.L - .5 && (!lead || b.s > lead.s)) lead = b;
       if (lead) {
@@ -1034,7 +1076,18 @@ function drawInk() {
     x.beginPath(); x.moveTo(hx, top + 7); x.lineTo(hx, top + 9.5); x.stroke(); }
   x.globalAlpha = 1;
   // lifts: the screw inside, the centre line
-  for (const G of geoms) if (G.lift) {
+  for (const G of geoms) if (G.lw) {
+    const { cx, yb, yt, R, dir, up } = G.lw, rg = R + (TUBE + BORE) / 4, o0 = dir > 0 ? PI / 2 : PI / 2, ccw = dir < 0; x.globalAlpha = clamp(G.m.life, 0, 1);
+    x.strokeStyle = INKC; x.lineWidth = (TUBE - BORE) / 2; x.beginPath();   // the guard: the old tube's outer wall, round the outside
+    x.arc(cx, yb, rg, o0, dir > 0 ? PI : 0, ccw); x.lineTo(cx - dir * rg, yt); x.arc(cx, yt, rg, dir > 0 ? PI : 0, dir > 0 ? 1.5 * PI : -PI / 2, ccw); x.stroke();
+    x.strokeStyle = INK3; x.lineWidth = .8;
+    if (up > 2) { x.beginPath(); x.moveTo(cx + dir * (R - 3), yb); x.lineTo(cx + dir * (R - 3), yt); x.stroke(); }   // (the chain's return strand)
+    x.setLineDash([6, 2, 1.5, 2]); x.lineWidth = .7; x.beginPath();
+    for (const yy of up > 2 ? [yb, yt] : [yb]) { const e = R + 9; x.moveTo(cx - e, yy); x.lineTo(cx + e, yy); x.moveTo(cx, yy - e); x.lineTo(cx, yy + e); }
+    x.stroke(); x.setLineDash([]);
+  }
+  x.globalAlpha = 1;
+  for (const G of geoms) if (G.lift && !G.lw) {
     const lx = G.liftX, [y0, y1] = G.liftY; x.globalAlpha = clamp(G.m.life, 0, 1);
     x.strokeStyle = INK3; x.lineWidth = .8;                                     // (the screw's flights are a sprite that turns)
     x.setLineDash([10, 3, 2, 3]); x.beginPath(); x.moveTo(lx, y0 - 8); x.lineTo(lx, y1 + 6); x.stroke(); x.setLineDash([]);
@@ -1110,9 +1163,9 @@ function drawTitle(x) {
   x.save(); x.beginPath(); x.rect(X0 - 2, Y0 - 2, w + 4, (h + 4) * sc); x.clip();   // (folding like a blind, from the top)
   x.fillStyle = PAPER; x.fillRect(X0, Y0, w, h);
   x.strokeStyle = INK2; x.lineWidth = 1.2; x.strokeRect(X0 + .5, Y0 + .5, w - 1, h - 1);
-  const rows = [['ITEM', 'DESCRIPTION', 'QTY']], cnt = { lift: 0, gate: 0, ramp: 0, helix: 0, fun: 0, jump: 0, wheel: 0, loop: 0, chime: 0, wave: 0, pin: 0, shelf: 0, ball: 0 };
-  for (const G of geoms) { if (!G.lift) continue; cnt.lift++; cnt.gate += G.gates.filter(gt => !gt.last).length; for (const s of G.tubes) if (s.kind === 'ramp') cnt.ramp++; cnt.helix += G.ribbons.length; cnt.fun += G.funnels.filter(f => f.f > .5).length; cnt.jump += G.jumps.filter(j => j.f > .5).length; cnt.wheel += G.wheels.filter(w => w.f > .5).length; cnt.loop += G.loops.filter(l => l.f > .5).length; cnt.chime += G.chimes.filter(c => c.cf > .5).length; cnt.wave += G.waves.length; cnt.pin += G.pins.length ? 1 : 0; cnt.shelf += G.shelves.filter(q => q.f > .5).length; cnt.ball += G.m.nb || 0; }
-  for (const [d, q] of [['SCREW LIFT, 18 RPM', cnt.lift], ['GATE, HINGED', cnt.gate], ['RAMP 3.4°', cnt.ramp], ['SPIRAL SLIDE', cnt.helix], ['FUNNEL', cnt.fun], ['JUMP, BELL CATCHER', cnt.jump], ['POCKET WHEEL, 6 PKT', cnt.wheel], ['LOOP-THE-LOOP', cnt.loop], ['CHIMES, 8 NOTE', cnt.chime], ['WAVE TRACK', cnt.wave], ['PIN CASCADE', cnt.pin], ['KNOCK-ON SHELF, 4', cnt.shelf], ['MARBLE Ø9.2, GLASS', cnt.ball]]) if (q) rows.push([String(rows.length), d, q]);
+  const rows = [['ITEM', 'DESCRIPTION', 'QTY']], cnt = { lift: 0, gate: 0, ramp: 0, helix: 0, fun: 0, jump: 0, wheel: 0, loop: 0, chime: 0, wave: 0, pin: 0, shelf: 0, lw: 0, ball: 0 };
+  for (const G of geoms) { if (!G.lift) continue; if (G.lw) cnt.lw++; else cnt.lift++; cnt.gate += G.gates.filter(gt => !gt.last).length; for (const s of G.tubes) if (s.kind === 'ramp') cnt.ramp++; cnt.helix += G.ribbons.length; cnt.fun += G.funnels.filter(f => f.f > .5).length; cnt.jump += G.jumps.filter(j => j.f > .5).length; cnt.wheel += G.wheels.filter(w => w.f > .5).length; cnt.loop += G.loops.filter(l => l.f > .5).length; cnt.chime += G.chimes.filter(c => c.cf > .5).length; cnt.wave += G.waves.length; cnt.pin += G.pins.length ? 1 : 0; cnt.shelf += G.shelves.filter(q => q.f > .5).length; cnt.ball += G.m.nb || 0; }
+  for (const [d, q] of [['SCREW LIFT, 18 RPM', cnt.lift], ['WHEEL LIFT, POCKETED', cnt.lw], ['GATE, HINGED', cnt.gate], ['RAMP 3.4°', cnt.ramp], ['SPIRAL SLIDE', cnt.helix], ['FUNNEL', cnt.fun], ['JUMP, BELL CATCHER', cnt.jump], ['POCKET WHEEL, 6 PKT', cnt.wheel], ['LOOP-THE-LOOP', cnt.loop], ['CHIMES, 8 NOTE', cnt.chime], ['WAVE TRACK', cnt.wave], ['PIN CASCADE', cnt.pin], ['KNOCK-ON SHELF, 4', cnt.shelf], ['MARBLE Ø9.2, GLASS', cnt.ball]]) if (q) rows.push([String(rows.length), d, q]);
   const rh = 11, c1 = 28, c3 = 36; x.font = `8px ${MONO}`; x.textBaseline = 'middle';
   x.lineWidth = .7; x.strokeStyle = INK3; x.beginPath();
   for (let i = 1; i <= rows.length; i++) { x.moveTo(X0, Y0 + i * rh); x.lineTo(X0 + w, Y0 + i * rh); }
@@ -1237,7 +1290,7 @@ function physCheck() {
     for (const b of bs) {
       const T = trackOf(G, b); if (!T) continue; const [sg, d] = onTrack(T, b.s), k = b.trk === 'lift' ? 'lift' : sg.kind;
       const e = Q.speed[k] || (Q.speed[k] = { n: 0, sum: 0, max: 0 }); e.n++; e.sum += b.v; e.max = Math.max(e.max, b.v);
-      if (!sg.fall && sg.kind !== 'spiral' && sg.kind !== 'helix' && sg.kind !== 'wheel' && sg.kind !== 'rail') {
+      if (!sg.fall && sg.kind !== 'spiral' && sg.kind !== 'helix' && sg.kind !== 'wheel' && sg.kind !== 'rail' && !(b.trk === 'lift' && G.lw)) {
         let best = 1e9; for (const t of G.tubes) { if (t.k === 'L') { const vx = t.x1 - t.x0, vy = t.y1 - t.y0, L2 = vx * vx + vy * vy || 1, u = clamp(((b.x - t.x0) * vx + (b.y - t.y0) * vy) / L2, 0, 1); best = Math.min(best, Math.hypot(t.x0 + vx * u - b.x, t.y0 + vy * u - b.y)); } else if (t.k === 'A') best = Math.min(best, Math.abs(Math.hypot(b.x - t.cx, b.y - t.cy) - t.r)); else if (t.k === 'Q' && !t.d3) for (let i = 1; i < t.pts.length; i++) { const [ax, ay] = t.pts[i - 1], [bx, by] = t.pts[i], vx = bx - ax, vy = by - ay, L2 = vx * vx + vy * vy || 1, u = clamp(((b.x - ax) * vx + (b.y - ay) * vy) / L2, 0, 1); best = Math.min(best, Math.hypot(ax + vx * u - b.x, ay + vy * u - b.y)); } }
         if (best > 1.5) { Q.offTrack++; if (Q.samples.length < 8) Q.samples.push(`off ${b.trk}/${sg.kind} ${best.toFixed(1)}`); }
       }
@@ -1246,7 +1299,7 @@ function physCheck() {
       if (Math.hypot(a.x - c.x, a.y3 - c.y3, a.z - c.z) < 2 * RB - 1.2) { Q.overlap++;
         const kd = b => { const T = trackOf(G, b); return T ? onTrack(T, b.s)[0].kind : '?'; };
         const T0 = trackOf(G, a), fun = T0 && T0.fun0 !== undefined ? ` fun0=${T0.fun0.toFixed(0)} fun1=${T0.fun1.toFixed(0)}` : '';
-        if (Q.samples.length < 16) { const ls = q => q.L && q.trk === 'lane' ? ` [wf=${q.L.wf.toFixed(2)}/${q.L.wk} wR=${q.L.wRoom} p=${q.L.p.toFixed(2)} tp=${q.L.tp.toFixed(2)} room=${(q.L.room || 0).toFixed(2)} box=${G.box.y1.toFixed(0)}/${G.m.t.y1.toFixed(0)}]` : ''; Q.samples.push(`overlap ${a.trk}:${kd(a)} s=${a.s.toFixed(1)} (${a.x.toFixed(0)},${a.y.toFixed(0)})${ls(a)} / ${c.trk}:${kd(c)} s=${c.s.toFixed(1)} (${c.x.toFixed(0)},${c.y.toFixed(0)})${ls(c)}${fun}`); } } }
+        if (Q.samples.length < 16) { const ls = q => q.trk === 'dist' ? ` [to L${G.m.lanes.indexOf(q.L)} gates=${G.gates.map(gt => G.m.lanes.indexOf(gt.L) + ':' + gt.at.toFixed(0) + (gt.last ? 'e' : '') + '/' + gt.L.flap.toFixed(2)).join(',')} v=${q.v.toFixed(0)}]` : q.L && q.trk === 'lane' ? ` [L${G.m.lanes.indexOf(q.L)} v=${q.v.toFixed(0)} wf=${q.L.wf.toFixed(2)}/${q.L.wk} wR=${q.L.wRoom} p=${q.L.p.toFixed(2)} tp=${q.L.tp.toFixed(2)} room=${(q.L.room || 0).toFixed(2)} box=${G.box.y1.toFixed(0)}/${G.m.t.y1.toFixed(0)}]` : ''; Q.samples.push(`overlap ${a.trk}:${kd(a)} s=${a.s.toFixed(1)} (${a.x.toFixed(0)},${a.y.toFixed(0)})${ls(a)} / ${c.trk}:${kd(c)} s=${c.s.toFixed(1)} (${c.x.toFixed(0)},${c.y.toFixed(0)})${ls(c)}${fun}`); } } }
   }
 }
 
@@ -1254,7 +1307,7 @@ function physCheck() {
 function build() {
   VW = innerWidth; VH = innerHeight; W = Span.uw || VW; H = Span.uh || VH; OX = Span.x || 0; OY = Span.y || 0; K = devicePixelRatio;
   cv.width = Math.round(VW * K); cv.height = Math.round(VH * K);
-  makeBall(); for (const m of mods) { for (const b of m.balls) b.el.style.backgroundImage = ballURL; for (const L of m.lanes) { if (L.el) L.el.style.backgroundImage = flapURL; if (L.wel) L.wel.style.backgroundImage = wheelURL; } if (m.scIn) m.scIn.style.backgroundImage = screwURL; }
+  makeBall(); for (const m of mods) { for (const b of m.balls) b.el.style.backgroundImage = ballURL; for (const L of m.lanes) { if (L.el) L.el.style.backgroundImage = flapURL; if (L.wel) L.wel.style.backgroundImage = wheelURL; } if (m.scIn) m.scIn.style.backgroundImage = screwURL; if (m.lwEls) { m.wImg = null; for (const e of m.lwEls) e.remove(); m.lwEls = null; if (m.cupEl) m.cupEl.remove(); } }
   drawPaper(); planDirty = true; inkDirty = true; wake();
 }
 let deskKey = '', lastWinMsg = null;
