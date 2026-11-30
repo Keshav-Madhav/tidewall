@@ -223,7 +223,7 @@ function buildBoard() {
     x.fillStyle = '#040605'; x.beginPath(); x.arc(hx, hy, 11, 0, 7); x.fill();
     x.strokeStyle = C.silk; x.globalAlpha = .75; x.lineWidth = 1.2; x.beginPath(); x.arc(hx, hy, 25, 0, 7); x.stroke(); x.globalAlpha = 1; }
   GQX = gx0 + 3 * G; GQY = gy0 + 3 * G; QC = Math.ceil((VW - 48) / 256); QR = Math.ceil((VH - 48) / 256);
-  qCache.clear(); shownQ = new Set();
+  qCache.clear(); shownQ = new Set(); icoCache = new Map();
   makeGrain();
 }
 function makeGrain() {
@@ -423,6 +423,19 @@ function qMod(key) {
   qCache.set(key, M); return M;
 }
 
+let icoCache = new Map();
+function iconHeader(key, z) {                          // a 1xN header (2.54 mm pitch) along the icons' board side
+  const left = z.x + z.w / 2 > OX + VW / 2, px = left ? z.x - 30 : z.x + z.w + 30, n = Math.min(12, Math.floor((z.h - 16) / 32) + 1);
+  const ci = Math.floor((px - gx0) / G), cj = Math.floor((z.y + 16 - gy0) / G), M = mod(key, ci, cj), pins = [], grp = [];
+  if (n < 2 || ci < 3 || ci > GWc - 4) return M;
+  for (let k = 0; k < n; k++) { const a = M.pad(0, 4 * k, { round: 5.5, drill: true }); pins.push([M.pads[a].x, M.pads[a].y]); grp.push(a); if (k) M.block(0, 4 * k - 3, 0, 4 * k - 1); }
+  M.block(left ? 1 : -1, -1, left ? 1 : -1, 4 * (n - 1) + 1);
+  M.part('hdr', 0, 2 * (n - 1), 26, n * 32, { pins }); M.bport(grp); M.tol[0] = true;
+  M.text('J1', 0, -3, 8, 'center', true);
+  M.box = { x: gx0 + ci * G - 13, y: gy0 + cj * G - 16, w: 34, h: n * 32 + 8 };
+  return M;
+}
+
 /* ======================= windows: chips ======================= */
 let chips = [], nextId = 1, nextU = 1, lastWinMsg = null, deskIc = [], liveUntil = 0;
 function setTargets(list) {
@@ -430,7 +443,7 @@ function setTargets(list) {
   for (const t of list) {
     let best = null, bd = 1e9;
     for (const c of chips) { if (used.has(c) || !c.alive || c.owner !== t.owner) continue; const d = Math.hypot(c.x + c.w / 2 - t.x - t.w / 2, c.y + c.h / 2 - t.y - t.h / 2); if (d < bd) { bd = d; best = c; } }
-    if (best) { Object.assign(best, { x: t.x, y: t.y, w: t.w, h: t.h }); used.add(best); }
+    if (best) { Object.assign(best, { x: t.x, y: t.y, w: t.w, h: t.h, sm: t.sm }); used.add(best); }
     else { const c = Object.assign({ id: nextId++, life: 0, alive: true }, t); c.num = nextU++; c.ref = 'U' + c.num; chips.push(c); used.add(c); }
   }
   for (const c of chips) if (!used.has(c)) c.alive = false;
@@ -440,6 +453,7 @@ const nameOf = c => c.owner && c.owner !== '?' ? c.owner.toUpperCase().replace(/
 const SIDES = ['top', 'right', 'bottom', 'left'], NORM = { top: 6, right: 0, bottom: 2, left: 4 };
 // a side's pins: where each pad's tip is, and the grid cell it escapes into (and the one beyond)
 function sidePins(c, side) {
+  if (c.sm && side !== c.face) return [];
   const along = side === 'top' || side === 'bottom', len = along ? c.w : c.h, n = Math.max(0, Math.floor((len - 2 * PITCH) / PITCH)), off = (len - (n - 1) * PITCH) / 2;
   const out = [], nd = NORM[side];
   let row = 0;
@@ -483,22 +497,23 @@ function layoutRoute(alive, mods, blocks, live) {
   const along = (c, side, x, y) => side === 'top' || side === 'bottom' ? x - c.x : y - c.y;
   // buses: each window to its nearest neighbour, from the middles of their facing sides
   const busReq = [], pairs = new Set();
-  for (const a of alive) for (const best of alive.filter(b => b !== a).map(b => { const gx = Math.max(a.x - b.x - b.w, b.x - a.x - a.w), gy = Math.max(a.y - b.y - b.h, b.y - a.y - a.h); return [gx < 3 * G && gy < 3 * G ? 1e9 : Math.hypot(Math.max(gx, 0), Math.max(gy, 0)), b]; }).filter(([d]) => d < 900).sort((u, v) => u[0] - v[0]).slice(0, 3).map(([, b]) => b)) {
+  for (const a of alive) for (const best of alive.filter(b => b !== a && !b.sm).map(b => { const gx = Math.max(a.x - b.x - b.w, b.x - a.x - a.w), gy = Math.max(a.y - b.y - b.h, b.y - a.y - a.h); return [gx < 3 * G && gy < 3 * G ? 1e9 : Math.hypot(Math.max(gx, 0), Math.max(gy, 0)), b]; }).filter(([d]) => d < 900).sort((u, v) => u[0] - v[0]).slice(0, a.sm ? 1 : 3).map(([, b]) => b)) {
     const [p, q] = a.id < best.id ? [a, best] : [best, a], key = p.id + '-' + q.id; if (pairs.has(key)) continue; pairs.add(key);
     const gx = Math.max(p.x - q.x - q.w, q.x - p.x - p.w), gy = Math.max(p.y - q.y - q.h, q.y - p.y - p.h), horiz = gx >= gy;
     const sp = horiz ? (q.x > p.x ? 'right' : 'left') : (q.y > p.y ? 'bottom' : 'top'), sq = { right: 'left', left: 'right', top: 'bottom', bottom: 'top' }[sp];
     // as many lanes as the pins the two sides share face to face (straight across); a full bus with a jog only
     // where the gap leaves room for one
     // pins the two sides share face to face, on the same grid rows: those lanes run dead straight across
-    const plA = pins.get(p.id)[sp], plB = pins.get(q.id)[sq]; if (plA.length < 12 || plB.length < 12) continue;
+    const plA = pins.get(p.id)[sp], plB = pins.get(q.id)[sq], need = p.sm || q.sm ? 9 : 12; if (plA.length < need || plB.length < need) continue;
     const lat = pp => horiz ? ((pp.esc / GWc) | 0) : pp.esc % GWc, A0 = lat(plA[0]), B0 = lat(plB[0]);
     const lo = Math.max(A0 + 3, B0 + 3), hi = Math.min(A0 + plA.length - 4, B0 + plB.length - 4), freeCells = ((horiz ? gx : gy) - 2 * BLK) / G - 7;
     if (freeCells < 1) continue;
     let N = Math.min(NBUS, hi - lo + 1), ra, rb;
     if (N >= 3) {
-      const c0 = Math.round((lo + hi) / 2 - (N - 1) / 2); let L0 = -1;
-      for (let d = 0; d <= hi - lo && L0 < 0; d++) for (const L of [c0 - d, c0 + d]) if (L >= lo && L + N - 1 <= hi) { let ok = true; for (let k = 0; k < N; k++) { const a = plA[L + k - A0], b = plB[L + k - B0]; if (!a || !b || !a.ok || !b.ok) { ok = false; break; } } if (ok) { L0 = L; break; } }
-      if (L0 < 0) continue;
+      let L0 = -1;                                         // the widest clear run of face-to-face pins (three at least)
+      for (; N >= 3 && L0 < 0; N--) { const c0 = Math.round((lo + hi) / 2 - (N - 1) / 2);
+        for (let d = 0; d <= hi - lo && L0 < 0; d++) for (const L of [c0 - d, c0 + d]) if (L >= lo && L + N - 1 <= hi) { let ok = true; for (let k = 0; k < N; k++) { const a = plA[L + k - A0], b = plB[L + k - B0]; if (!a || !b || !a.ok || !b.ok) { ok = false; break; } } if (ok) { L0 = L; break; } } }
+      if (L0 < 0) continue; N++;
       ra = ask(p, sp, 0, N, 'bus' + key); ra.fixed = L0 - A0; rb = ask(q, sq, 0, N, 'bus' + key); rb.fixed = L0 - B0;
     } else {
       if (freeCells < 4) continue; N = clamp(Math.floor(freeCells) - 1, 4, 8);   // no face-to-face pins: a bus that jogs across the gap
@@ -506,6 +521,22 @@ function layoutRoute(alive, mods, blocks, live) {
       ra = ask(p, sp, horiz ? clamp(mid, p.y, p.y + p.h) - p.y : clamp(mid, p.x, p.x + p.w) - p.x, N, 'bus' + key); rb = ask(q, sq, horiz ? clamp(mid, q.y, q.y + q.h) - q.y : clamp(mid, q.x, q.x + q.w) - q.x, N, 'bus' + key);
     }
     busReq.push([key, p, q, sp, sq, ra, rb, N]);
+  }
+  const hubs = alive.some(c => !c.sm) ? alive.filter(c => !c.sm) : alive;
+  // windows close together: facing pins bridged straight across a gap too narrow for a routed bus
+  const bridges = [], opp = { right: 'left', left: 'right', top: 'bottom', bottom: 'top' };
+  for (let i = 0; i < alive.length; i++) for (let j = i + 1; j < alive.length; j++) {
+    const a = alive[i], b = alive[j], gx = Math.max(a.x - b.x - b.w, b.x - a.x - a.w), gy = Math.max(a.y - b.y - b.h, b.y - a.y - a.h); if (gx < 0 && gy < 0) continue;
+    const horiz = gx >= gy, gap = (horiz ? gx : gy) - 2 * TIP; if (gap < 12 || gap >= 82) continue;
+    const sa = horiz ? (b.x > a.x ? 'right' : 'left') : (b.y > a.y ? 'bottom' : 'top'), pa = pins.get(a.id)[sa], pb = pins.get(b.id)[opp[sa]], dir = sa === 'right' || sa === 'bottom' ? 1 : -1, g3 = gap / 3;
+    if (!pa.length || !pb.length) continue;
+    for (let k = 3; k < pa.length - 3; k++) {
+      const p = pa[k]; if (p.used) continue; const la = horiz ? p.ty : p.tx;
+      const q = pb.slice(3, pb.length - 3).find(q => !q.used && Math.abs((horiz ? q.ty : q.tx) - la) <= PITCH / 2); if (!q) continue;
+      const mid = [(p.tx + q.tx) / 2, (p.ty + q.ty) / 2]; if (alive.some(o => o !== a && o !== b && rdist(mid[0], mid[1], o) < TIP + 4) || blocks.some(z => rdist(mid[0], mid[1], z) < 4)) continue;
+      p.used = q.used = true; p.ok = q.ok = false;
+      bridges.push({ a, b, pts: horiz ? [[p.tx, p.ty], [p.tx + dir * g3, p.ty], [q.tx - dir * g3, q.ty], [q.tx, q.ty]] : [[p.tx, p.ty], [p.tx, p.ty + dir * g3], [q.tx, q.ty - dir * g3], [q.tx, q.ty]] });
+    }
   }
   // the parts' own links: each local port to the nearest local port of another part close by
   const lpl = []; for (const M of mods) for (const a of M.lports) if (M.tids[a]) lpl.push([M, a]);
@@ -517,7 +548,7 @@ function layoutRoute(alive, mods, blocks, live) {
   const portReq = [];
   for (const [M, a] of chipPorts) {
     const tidA = M.tids[a]; if (!tidA) continue; const p = M.pads[a];
-    let best = null, bd = 760; for (const c of alive) { const d = rdist(p.x, p.y, c); if (d < bd) { bd = d; best = c; } }
+    let best = null, bd = 760; for (const c of hubs) { const d = rdist(p.x, p.y, c); if (d < bd) { bd = d; best = c; } }
     if (!best) continue;
     const side = sideFor(best, p.x, p.y), r = ask(best, side, clamp(along(best, side, p.x, p.y), 0, side === 'top' || side === 'bottom' ? best.w : best.h), 1, M.key + '/' + a);
     portReq.push([M, a, tidA, best, side, r, bd]);
@@ -527,7 +558,7 @@ function layoutRoute(alive, mods, blocks, live) {
   for (const M of mods) for (const list of M.bports) {
     const ok = list.filter(a => M.tids[a]); if (ok.length < 2) continue;
     const cx = ok.reduce((t, a) => t + M.pads[a].x, 0) / ok.length, cy = ok.reduce((t, a) => t + M.pads[a].y, 0) / ok.length;
-    let best = null, bd = 760; for (const c of alive) { const d = rdist(cx, cy, c); if (d < bd) { bd = d; best = c; } }
+    let best = null, bd = 760; for (const c of hubs) { const d = rdist(cx, cy, c); if (d < bd) { bd = d; best = c; } }
     if (!best) continue;
     const side = sideFor(best, cx, cy), hz = side === 'top' || side === 'bottom', sorted = ok.slice().sort((u, v) => hz ? M.pads[u].x - M.pads[v].x : M.pads[u].y - M.pads[v].y);
     grpReq.push([M, sorted, best, ask(best, side, clamp(along(best, side, cx, cy), 0, hz ? best.w : best.h), sorted.length, M.key + '#' + list[0])]);
@@ -667,7 +698,7 @@ function layoutRoute(alive, mods, blocks, live) {
     let clear = true; for (let dj = -2; dj <= 2 && clear; dj++) for (let di = -2; di <= 2; di++) { const q = (j + dj) * GWc + i + di; if (occ[q] !== 0 || rsv[q]) { clear = false; break; } }
     if (clear) { occ[j * GWc + i] = -7; sprinkle.push([ccx(i), ccy(j)]); }
   }
-  return { nets, fills, pins, term, stubs, okT, sprinkle };
+  return { nets, fills, pins, term, stubs, okT, sprinkle, bridges };
 }
 // at rest: any sub-circuit with a broken internal net, or (unless it's a chip) a signal left unwired, steps aside
 function judge(mods, R) {
@@ -703,23 +734,35 @@ function render(dt) {
   seen = new Set();
   for (const c of chips) { const t = c.alive ? 1 : 0, d = t - c.life; if (Math.abs(d) > .01) { c.life += d * (1 - Math.exp(-dt * 6)); busy = true; } else c.life = t; }
   chips = chips.filter(c => c.alive || c.life > .01);
-  // no windows open: the board's own processor (a big QFP) sits in the middle and everything wires to it
-  const wantSoc = !chips.some(c => c.alive && !c.phantom);
+  // the board's own processor (a big QFP) sits in the middle whenever the middle is clear: parts far from every
+  // window still have a chip to wire to, and an empty desktop is a whole mainboard
+  const sw0 = Math.round(Math.min(300, VW * .2) / PITCH) * PITCH, spot = { x: OX + Math.round((VW - sw0) / 2 / G) * G, y: OY + Math.round((VH - sw0) / 2 / G) * G, w: sw0, h: sw0 };
+  const wantSoc = !chips.some(c => c.alive && !c.phantom && rectsOverlap(c, spot, 2 * BLK + 48)) && !deskIc.some(z => rectsOverlap(z, spot, BLK + 24));
   let soc = chips.find(c => c.phantom);
-  if (wantSoc && !soc) { const sw = Math.round(Math.min(300, VW * .2) / PITCH) * PITCH, sh = sw; soc = { id: nextId++, phantom: true, life: .02, alive: true, owner: 'SOC', num: 0, ref: 'U0', x: OX + Math.round((VW - sw) / 2 / G) * G + .5, y: OY + Math.round((VH - sh) / 2 / G) * G + .5, w: sw, h: sh }; chips.push(soc); settled = false; needSolve = true; }
-  if (soc) soc.alive = wantSoc;
+  if (wantSoc && !soc) { soc = Object.assign({ id: nextId++, phantom: true, life: .02, alive: true, owner: 'SOC', num: 0, ref: 'U0' }, spot); chips.push(soc); settled = false; needSolve = true; }
+  if (soc && soc.alive !== wantSoc) { soc.alive = wantSoc; settled = false; needSolve = true; }
   const livec = chips.filter(c => c.life > .01), alive = livec.filter(c => c.alive);
+  for (const c of livec) if (c.sm) { const dx = OX + VW / 2 - (c.x + c.w / 2), dy = OY + VH / 2 - (c.y + c.h / 2); c.face = Math.abs(dx) / VW > Math.abs(dy) / VH ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'bottom' : 'top'); }
   const icz = deskIc.map(r => grow(r, 12)), holes = HOLES.map(([hx, hy]) => ({ x: hx - 28, y: hy - 28, w: 56, h: 56 })), blocks = icz.concat(holes);
   // each chip's name: the first clear corner
   for (const c of livec) {
     const label = `${c.ref}  ${nameOf(c)}`, lw = label.length * 6.6 + 6, others = alive.filter(o => o !== c).map(o => grow(o, BLK));
     const spots = [[c.x - 6, c.y - BLK - 4, 'right'], [c.x + c.w + 6, c.y - BLK - 4, 'left'], [c.x - 6, c.y + c.h + BLK + 6, 'right'], [c.x + c.w + 6, c.y + c.h + BLK + 6, 'left']];
     c.spots = spots.map(([lx, ly, al]) => ({ lx, ly, al, label, box: { x: al === 'right' ? lx - lw : lx, y: ly - 7, w: lw, h: 14 } }));
-    const li = c.spots.findIndex(s => s.box.x > OX + 20 && s.box.y > OY + 20 && s.box.x + s.box.w < OX + VW - 20 && s.box.y + s.box.h < OY + VH - 20 && !others.some(o => rectsOverlap(s.box, o)) && !blocks.some(z => rectsOverlap(s.box, z)));
+    const li = c.sm ? -1 : c.spots.findIndex(s => s.box.x > OX + 20 && s.box.y > OY + 20 && s.box.x + s.box.w < OX + VW - 20 && s.box.y + s.box.h < OY + VH - 20 && !others.some(o => rectsOverlap(s.box, o)) && !blocks.some(z => rectsOverlap(s.box, z)));
     c.li = li; c.labelBox = li >= 0 ? c.spots[li].box : null;
   }
+  // your desktop icons: a pin header beside them, on the side facing the board, wired like any part
+  const heads = deskIc.map(z => { const key = `J:${Math.round(z.x)}:${Math.round(z.y)}:${Math.round(z.w)}:${Math.round(z.h)}`; let M = icoCache.get(key); if (!M) { M = iconHeader(key, z); icoCache.set(key, M); } M.a = 1; return M; }).filter(M => M.pads.length);
   // the board's own parts: the largest free cell everywhere, keeping clear of windows by a routing margin
-  const zones = alive.map(c => grow(c, BLK + 2 * G)).concat(blocks, alive.filter(c => c.labelBox).map(c => grow(c.labelBox, 8)));
+  // and a clear lane between windows that face each other (a card and its stage, near neighbours): their bus goes there
+  const lanesZ = [];
+  for (const a of alive) for (const [, b] of alive.filter(b => b !== a && !b.sm).map(b => [Math.hypot(Math.max(a.x - b.x - b.w, b.x - a.x - a.w, 0), Math.max(a.y - b.y - b.h, b.y - a.y - a.h, 0)), b]).sort((u, v) => u[0] - v[0]).slice(0, a.sm ? 1 : 3)) {
+    const gx = Math.max(a.x - b.x - b.w, b.x - a.x - a.w), gy = Math.max(a.y - b.y - b.h, b.y - a.y - a.h); if ((gx < 0 && gy < 0) || Math.max(gx, gy) > 700) continue;
+    if (gx >= gy) { const lo = Math.max(a.y, b.y) + 4 * PITCH, hi = Math.min(a.y + a.h, b.y + b.h) - 4 * PITCH, x0 = b.x > a.x ? a.x + a.w : b.x + b.w, x1 = b.x > a.x ? b.x : a.x; if (hi - lo >= 3 * PITCH) lanesZ.push({ x: x0, y: lo - 6, w: x1 - x0, h: hi - lo + 12 }); }
+    else { const lo = Math.max(a.x, b.x) + 4 * PITCH, hi = Math.min(a.x + a.w, b.x + b.w) - 4 * PITCH, y0 = b.y > a.y ? a.y + a.h : b.y + b.h, y1 = b.y > a.y ? b.y : a.y; if (hi - lo >= 3 * PITCH) lanesZ.push({ x: lo - 6, y: y0, w: hi - lo + 12, h: y1 - y0 }); }
+  }
+  const zones = alive.map(c => grow(c, BLK + 4 * G)).concat(blocks, lanesZ, alive.filter(c => c.labelBox).map(c => grow(c.labelBox, 8)), heads.map(M => grow(M.box, 16)));
   if (live || !settled) {
     const fc = new Map(), isFree = (lv, i, j) => { const k = lv + ':' + i + ':' + j; if (fc.has(k)) return fc.get(k); const r = qRect(lv, i, j);
       const f = r.x + r.w <= OX + VW - 24 && r.y + r.h <= OY + VH - 24 && !zones.some(z => rectsOverlap(r, z)); fc.set(k, f); return f; };
@@ -738,19 +781,22 @@ function render(dt) {
     const a = eased('Q' + k, shownQ.has(k) ? 1 : 0, dt); if (a < .01) continue;
     const M = qMod(k); M.a = a; mods.push(M);
   }
+  for (const M of heads) if (!alive.some(c => rectsOverlap(M.box, c, TIP))) mods.push(M);
 
   // re-route whenever the layout changed
-  if (needSolve) {
-    if (settleNow) for (const M of mods) M.hide = new Set();
-    routed = layoutRoute(alive, mods, blocks, live); needSolve = false;
-    if (settleNow && judge(mods, routed)) routed = layoutRoute(alive, mods, blocks, live);
+  if (needSolve) {                                     // (parts on their way out don't count: they'd block the grid)
+    const rmods = mods.filter(M => M.key[0] === 'J' || shownQ.has(M.key));
+    if (settleNow) for (const M of rmods) M.hide = new Set();
+    routed = layoutRoute(alive, rmods, blocks, live); needSolve = false;
+    if (settleNow && judge(rmods, routed)) routed = layoutRoute(alive, rmods, blocks, live);
     settleNow = false;
   }
   // traces: shadow, copper, highlight (the mask over raised copper)
   const strokes = [], alphaOf = n => Math.min(n.owner ? n.owner.a : 1, n.owner2 ? n.owner2.a : 1, ...[routed.term.get(n.a), routed.term.get(n.b)].map(t => t && t.chip ? t.chip.life : 1));
   for (const n of routed.nets) if (n.ok) strokes.push([n.pts, n.wide ? 5.5 : TW, alphaOf(n)]);
   for (const f of routed.fills) { strokes.push([f.pts, TW, f.chip.life]); if (f.pts2) strokes.push([f.pts2, TW, f.chip.life]); }
-  for (const t of routed.stubs || []) if (!t.owner.hide.size || true) strokes.push([t.pts, TW, t.owner.a]);
+  for (const t of routed.stubs || []) strokes.push([t.pts, TW, t.owner.a]);
+  for (const b of routed.bridges || []) strokes.push([b.pts, TW, Math.min(b.a.life, b.b.life)]);
   drawTraces(x, strokes);
   // vias at the fan-outs, then the board's parts, then the chips
   x.globalAlpha = 1; for (const f of routed.fills) { x.globalAlpha = f.chip.life; drawVia(x, f.via[0], f.via[1]);
@@ -801,6 +847,7 @@ function drawChip(x, c, alive, dt, icz) {
   // every pin: a pad and the lead resting on it (hidden where another window crowds this one)
   x.fillStyle = C.mask; x.beginPath(); const pads = [], leads = [];
   for (const side of SIDES) {
+    if (c.sm && side !== c.face) continue;
     const along = side === 'top' || side === 'bottom', len = along ? c.w : c.h, n = Math.max(0, Math.floor((len - 2 * PITCH) / PITCH)), off = (len - (n - 1) * PITCH) / 2;
     for (let i = 0; i < n; i++) {
       const t = off + i * PITCH; let pad, lead;
@@ -809,6 +856,7 @@ function drawChip(x, c, alive, dt, icz) {
       else if (side === 'left') { pad = [c.x - RING - PAD1, c.y + t - PADW / 2, PAD1 - PAD0, PADW]; lead = [c.x - RING - LEADL, c.y + t - LEADW / 2, LEADL, LEADW]; }
       else { pad = [c.x + c.w + RING + PAD0, c.y + t - PADW / 2, PAD1 - PAD0, PADW]; lead = [c.x + c.w + RING, c.y + t - LEADW / 2, LEADL, LEADW]; }
       const mx = pad[0] + pad[2] / 2, my = pad[1] + pad[3] / 2;
+      if (mx < OX + 14 || my < OY + 14 || mx > OX + VW - 14 || my > OY + VH - 14 || HOLES.some(([hx, hy]) => Math.hypot(mx - hx, my - hy) < 30)) continue;
       if (others.some(o => mx > o.x && mx < o.x + o.w && my > o.y && my < o.y + o.h)) continue;
       pads.push(pad); leads.push(lead);
     }
@@ -855,7 +903,7 @@ const handle = m => {
     Span.desk(m); SEED = m.i | 0; build(); if (lastWinMsg) handle(lastWinMsg); return; }
   if (m.t === 'dicons') { const k = devicePixelRatio; deskIc = (m.c || []).map(([l, t, r, b]) => ({ x: l / k + OX, y: t / k + OY, w: (r - l) / k, h: (b - t) / k })); settled = false; wake(); return; }
   if (m.t === 'windows') { lastWinMsg = m; const k = devicePixelRatio; if (m.live) liveUntil = performance.now() + 260; settled = false;
-    setTargets(m.r.map(([l, t, r, b], i) => ({ x: l / k + OX, y: t / k + OY, w: (r - l) / k, h: (b - t) / k, owner: (m.n || [])[i] || '?' })).filter(t => t.w >= 80 && t.h >= 60)); }
+    setTargets(m.r.map(([l, t, r, b], i) => ({ x: l / k + OX, y: t / k + OY, w: (r - l) / k, h: (b - t) / k, owner: (m.n || [])[i] || '?', sm: !!(m.sm && m.sm[i]) })).filter(t => t.w >= 80 && t.h >= 60)); }
 };
 build();
 addEventListener('resize', () => { clearTimeout(window.__rz); window.__rz = setTimeout(build, 200); });
