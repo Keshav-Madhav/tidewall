@@ -1,0 +1,750 @@
+<!doctype html>
+<!--
+  Marble Run — a Tidewall theme. Your desktop is an engineer's drawing of a working marble machine: white line work
+  on blueprint paper, with its title block, parts list and notes.
+
+  Every free part of the screen holds a module of the machine. A screw lift carries marbles up one side; a
+  distributor rail runs along the top, and a hinged gate over each lane opens for the marble meant for it; the lane
+  takes it down switchback tubes (a funnel opens out of one bend in some), or round a helix where the room is narrow;
+  at the bottom a tube turns down and merges into the trough, which brings the marbles back to the lift's foot.
+
+  The track is all joined tube. A marble only ever leaves it from an open end into an open funnel, on a gravity arc.
+  Marbles roll under gravity (faster down the drops and bends, slow along the shallow rails), keep their distance on
+  shared track, wait their turn to merge, and queue at the lift, which takes them up one screw slot at a time.
+
+  The free space is cut into rectangles round your windows and icons, and each rectangle is a module. Move a window
+  and the modules round it stretch, fold up or open out; lanes grow along their own track (the tube down to the
+  trough slides along with the end) and retract the same way; lanes part to make room for a new one. Nothing pops.
+
+  The paper is drawn once; the line work only while something changes; the marbles and gates are small sprites the
+  compositor moves.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Marble Run</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #174a80; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+  #balls { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  #balls i { position: absolute; left: 0; top: 0; width: 14px; height: 14px; background-size: 14px 14px; will-change: transform; }
+  #balls b { position: absolute; left: 0; top: 0; width: 12px; height: 1.6px; margin-top: -.8px; background: rgba(234,242,255,.95); transform-origin: 0 50%; will-change: transform; border-radius: 1px; }
+</style>
+</head>
+<body>
+<canvas id="paper"></canvas>
+<canvas id="cv"></canvas>
+<div id="balls"></div>
+<script src="span.js"></script>
+<script>
+'use strict';
+let W = innerWidth, H = innerHeight, K = devicePixelRatio, paused = false, fpsEMA = 0, fieldMs = 0, planMs = 0;
+const P = { quality: 1 };                                              // read by the host's bench probe
+let FB = null; function commit() { } function refresh() { }          // hooks the host calls on every theme
+const post = s => { try { webkit.messageHandlers.host.postMessage(s); } catch (_) { try { window.chrome.webview.postMessage(s); } catch (__) { console.log(s); } } };
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const PI = Math.PI;
+let OX = 0, OY = 0, VW = innerWidth, VH = innerHeight, SEED = 0;
+const cv = document.getElementById('cv'), paperCv = document.getElementById('paper'), ballsEl = document.getElementById('balls');
+const ctx = cv.getContext('2d'), pctx = paperCv.getContext('2d');
+const off = document.createElement('canvas'), octx = off.getContext('2d');
+
+/* ---------- the drawing: cyanotype paper, white ink in four weights ---------- */
+const PAPER = '#174a80', INKC = '#eaf2ff';
+const INK = 'rgba(234,242,255,.92)', INK2 = 'rgba(234,242,255,.62)', INK3 = 'rgba(234,242,255,.32)', INK4 = 'rgba(234,242,255,.14)';
+const MONO = 'Menlo, "SF Mono", ui-monospace, monospace';
+
+/* ---------- sizes (CSS px) ---------- */
+const BORDER = 12, ZONE = 11;            // the sheet's border and the zone strip inside it
+const INSET = 30, TOPIN = 40;            // modules keep this far in from the sheet's edges (the menu bar at the top)
+const RB = 4.6;                          // a marble's radius
+const TUBE = 13, BORE = 10.6;            // a tube's outside and bore (a marble rolls along the inside)
+const SP = 2 * RB + .8;                  // marbles on one track keep at least this far apart, centre to centre
+const MW = 16, MSM = 9, MI = 7;          // clearance round windows, Stage Manager cards, icons
+const GAP = 4;                           // between neighbouring modules
+const SL_R = .06, SL_D = .03, SL_T = .03;  // slopes: ramps (3.4°), distributor and trough (1.7°)
+const LANE = 210;                        // a lane's width, roughly
+const LIFT_IN = 12;                      // the lift's centre line, in from the module's edge
+const LANE_IN = 26;                      // lanes start this far from the lift's centre line
+const PITCH = 36;                        // rows of ramps, centre to centre (at least)
+const CHUTE = 22;                        // from the distributor down to a lane's first ramp, at most
+const BEND = 6, RE = 7, RM = 7;          // tube bends: corners, a lane's exit turning down, its merge into the trough
+const EXIT_ROOM = RE + RM + 10;          // what a lane's last row leaves for its way down to the trough
+/* ---------- physics (px, s): a solid glass ball rolling in a tube ---------- */
+const GRAV = 700, G57 = GRAV * 5 / 7;    // gravity (a little slow-motion, for a calm wallpaper); rolling takes 5/7 of it
+const KDRAG = .15, CDRAG = .0012;        // rolling resistance and air, so marbles settle to a speed on each slope
+const MU = .22;                          // friction against the tube's wall in a bend: it grows with v²/r
+const VMIN = 16;                         // nothing quite stops on the shallow rails
+const VLIFT = 62, LIFT_P = 25;           // the screw lift: its speed, and the spacing it takes marbles at (every other slot)
+
+/* ======================= the desk: windows, icons ======================= */
+let wins = [], winSeq = 0, icons = [], liveUntil = 0;
+const isLive = () => performance.now() < liveUntil;
+function setWindows(list) {
+  const prev = wins, used = new Set();
+  wins = list.map(w => {
+    let best = null, bd = 1e9;
+    for (const p of prev) if (!used.has(p) && p.name === w.name) { const d = Math.hypot((p.x0 + p.x1) / 2 - (w.x0 + w.x1) / 2, (p.y0 + p.y1) / 2 - (w.y0 + w.y1) / 2); if (d < bd) { bd = d; best = p; } }
+    if (best) used.add(best);
+    return Object.assign(w, { id: best ? best.id : ++winSeq });
+  });
+  planDirty = true; inkDirty = true; wake();
+}
+const hit = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+const area = () => ({ x0: INSET, y0: TOPIN, x1: VW - INSET, y1: VH - INSET });
+
+/* ======================= plan: free space → rectangles → modules ======================= */
+// the free space is cut at every obstacle's left and right edge into vertical slabs; each slab's free stretches are
+// rectangles, and side-by-side rectangles with the same top and bottom are joined. As a window moves, the cuts move
+// with it, so every rectangle changes continuously (a slab that vanishes has shrunk to nothing first)
+function freeRects(A, obs) {
+  const xs = [A.x0, A.x1];
+  for (const o of obs) if (o.x1 > A.x0 && o.x0 < A.x1 && o.y1 > A.y0 && o.y0 < A.y1) xs.push(clamp(o.x0, A.x0, A.x1), clamp(o.x1, A.x0, A.x1));
+  xs.sort((a, b) => a - b);
+  const ux = []; for (const x of xs) if (!ux.length || x - ux[ux.length - 1] > .5) ux.push(x);
+  const out = [];
+  for (let i = 0; i + 1 < ux.length; i++) {
+    const a = ux[i], b = ux[i + 1], mid = (a + b) / 2;
+    const ys = obs.filter(o => o.x0 < mid && o.x1 > mid).map(o => [Math.max(A.y0, o.y0), Math.min(A.y1, o.y1)]).filter(([p, q]) => q > p).sort((u, v) => u[0] - v[0]);
+    let y = A.y0;
+    for (const [p, q] of ys) { if (p > y) out.push({ x0: a, x1: b, y0: y, y1: p }); y = Math.max(y, q); }
+    if (A.y1 > y) out.push({ x0: a, x1: b, y0: y, y1: A.y1 });
+  }
+  out.sort((u, v) => u.x0 - v.x0);
+  const merged = [];
+  for (const r of out) { const m = merged.find(z => Math.abs(z.y0 - r.y0) < .5 && Math.abs(z.y1 - r.y1) < .5 && Math.abs(z.x1 - r.x0) < .5); if (m) m.x1 = r.x1; else merged.push(Object.assign({}, r)); }
+  return merged;
+}
+const TBW = 238, TBH = 138;              // the title block with the parts list on it
+let mods = [], modSeq = 0, fillers = [], tb = null;
+function iou(a, b) {
+  const ix = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)), iy = Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)), I = ix * iy;
+  const U = (a.x1 - a.x0) * (a.y1 - a.y0) + (b.x1 - b.x0) * (b.y1 - b.y0) - I; return U > 0 ? I / U : 0;
+}
+function laneTargets(m, w) {               // a module's lanes, as fractions of the run from the lift to the far end
+  const span = w - LIFT_IN - LANE_IN - 6, f = span / LANE, hh = m.t.y1 - m.t.y0;
+  let n = Math.max(1, Math.round(f)); if (m.n && Math.abs(f - m.n) < .62) n = Math.max(1, m.n);
+  if (hh < (m.n === 1 ? 160 : 140)) n = 1;                // a short module: one long lane
+  m.n = n;
+  const t = []; for (let i = 0; i < n; i++) t.push([i / n, (i + 1) / n]); return t;
+}
+const kindFor = (F, fa, fb) => (fb - fa) * F.span < 150 ? 'helix' : 'zig';   // narrow lanes are a helix
+function plan() {
+  const t0 = performance.now(), A = area(), obs = [];
+  for (const w of wins) { const g = w.sm ? MSM : MW; obs.push({ x0: w.x0 - g, y0: w.y0 - g, x1: w.x1 + g, y1: w.y1 + g }); }
+  for (const c of icons) obs.push({ x0: c.x0 - MI, y0: c.y0 - MI, x1: c.x1 + MI, y1: c.y1 + MI });
+  // the title block takes the first free corner
+  let tr = null;
+  for (const [x, y] of [[A.x1 - TBW, A.y1 - TBH], [A.x0, A.y1 - TBH], [A.x1 - TBW, A.y0], [A.x0, A.y0]]) { const r = { x0: x, y0: y, x1: x + TBW, y1: y + TBH }; if (!obs.some(o => hit(o, r))) { tr = r; break; } }
+  if (tr) { obs.push({ x0: tr.x0 - 8, y0: tr.y0 - 8, x1: tr.x1 + 8, y1: tr.y1 + 8 });
+    if (!tb) tb = { x: tr.x0, y: tr.y0 + 30, tx: tr.x0, ty: tr.y0, life: 0, tlife: 1 }; else { tb.tx = tr.x0; tb.ty = tr.y0; tb.tlife = 1; } }
+  else if (tb) tb.tlife = 0;
+  const rects = freeRects(A, obs).map(r => ({ x0: r.x0 + GAP, y0: r.y0 + GAP, x1: r.x1 - GAP, y1: r.y1 - GAP }));
+  const big = r => r.x1 - r.x0 >= 70 && r.y1 - r.y0 >= 58;
+  const want = rects.filter(big);
+  fillers = rects.filter(r => !big(r) && r.x1 - r.x0 >= 150 && r.y1 - r.y0 >= 40);
+  // match each wanted rectangle to the module that was there (by overlap), so it eases from where it was
+  const pairs = [];
+  want.forEach((r, i) => mods.forEach(m => { if (m.tlife > 0) { const s = iou(r, m.t); if (s > .12) pairs.push([s, i, m]); } }));
+  pairs.sort((a, b) => b[0] - a[0]);
+  const gotR = new Set(), gotM = new Set();
+  for (const [, i, m] of pairs) if (!gotR.has(i) && !gotM.has(m)) { gotR.add(i); gotM.add(m); m.t = want[i]; }
+  for (const m of mods) if (!gotM.has(m) && m.tlife > 0) {         // its room has gone: it folds up into its lift's top corner
+    m.tlife = 0; const cx = m.side ? m.t.x1 : m.t.x0; m.t = { x0: cx, x1: cx, y0: m.t.y0, y1: m.t.y0 }; }
+  want.forEach((r, i) => { if (gotR.has(i)) return;
+    mods.push({ id: ++modSeq, t: r, side: 0, tside: 0, lanes: [], life: 0, tlife: 1, balls: [], rr: 0, seed: (SEED * 31 + modSeq * 17) >>> 0 }); });
+  const live = isLive();
+  for (const m of mods) if (m.tlife > 0) {
+    // the lift goes on the side against the sheet's edge, if one is, else on the left; a module keeps its side for
+    // good (a lift that changed sides would flip the whole module over at once)
+    if (!m.d) { const touchL = m.t.x0 <= A.x0 + GAP + 1, touchR = m.t.x1 >= A.x1 - GAP - 1; m.tside = m.side = touchR && !touchL ? 1 : 0;
+      // it opens out of a small machine at its lift's top corner (a lift, a stub of rail, a trough)
+      const x0 = m.side ? m.t.x1 - 26 : m.t.x0; m.d = { x0, x1: x0 + 26, y0: m.t.y0, y1: m.t.y0 + 40 }; }
+    // lanes beyond the count retract (rows first, then, once empty, the tube down from the gate) and only then narrow
+    // away: until then they keep their slot at the far end, so no two lanes ever overlap
+    const n = laneTargets(m, m.t.x1 - m.t.x0).length, F = frameOf(m.t, m.tside);
+    for (let i = m.lanes.length; i < n; i++)
+      m.lanes.push({ a: 1, b: 1, ta: 1, tb: 1, fun: 0, tfun: 0, p: 0, tp: 0, g: 0, kf: 2 + ((m.seed >> i) & 1), wantsF: ((m.seed >> (i % 7)) + i) % 3 === 0, kind: null, flap: 0 });
+    const nT = Math.max(n, m.lanes.filter(L => !L.collapse).length);
+    m.lanes.forEach((L, i) => { L.dying = i >= n; if (!L.collapse) { L.ta = i / nT; L.tb = (i + 1) / nT; } if (!L.kind) L.kind = kindFor(F, L.ta, L.tb); });
+    m.lanes.forEach((L, i) => {
+      if (L.dying || L.collapse) { L.tp = 0; L.tfun = 0; return; }
+      // a lane that has become the wrong kind for its width (a helix in a wide lane, switchbacks in a narrow one)
+      // folds back to its gate at rest and grows again as the other kind
+      const want2 = kindFor(F, L.ta, L.tb), w = (L.tb - L.ta) * F.span;
+      if (!live && want2 !== L.kind && (L.kind === 'helix' ? w > 190 : w < 120)) L.swap = want2;
+      if (L.swap) { L.tp = 0; L.tfun = 0; return; }
+      const Ln = laneOf(F, L.ta, L.tb, i, L.kind);
+      // a funnel in some switchback lanes wide and tall enough (with some give either way, so it doesn't flicker)
+      L.tfun = L.kind === 'zig' && L.wantsF && Ln.full > (L.tfun ? 120 : 140) && Ln.yLim - Ln.yc > (L.tfun ? 5 : 6) * Ln.pmin ? 1 : 0;
+      L.tp = fitLane(F, Ln, L);
+    });
+    m.nb = clamp(Math.round((m.t.x1 - m.t.x0) * (m.t.y1 - m.t.y0) / 9000), 3, 90);
+  }
+  planMs = performance.now() - t0;
+}
+
+/* ======================= easing: everything moves to its new place ======================= */
+function ease(dt) {
+  // eased towards the target, but never faster than VMAX: a big change (a module folding away, a new one opening, a
+  // lane taking over its neighbour's room) plays out as a quick visible fold or slide, never a snap
+  const live = isLive(), k = 1 - Math.exp(-dt / (live ? .07 : .16)), kl = 1 - Math.exp(-dt / .22), vmax = (live ? 1600 : 1000) * dt;
+  let moving = false;
+  const go = (o, key, t, kk, eps, mx = Infinity) => { const v = o[key]; if (Math.abs(t - v) > eps) { o[key] = v + clamp((t - v) * kk, -mx, mx); moving = true; } else o[key] = t; };
+  for (const m of mods) {
+    for (const key of ['x0', 'y0', 'x1', 'y1']) go(m.d, key, m.t[key], k, .08, vmax);
+    const span = Math.max(40, m.d.x1 - m.d.x0 - LIFT_IN - LANE_IN - 6);
+    go(m, 'life', m.tlife, kl, .002);
+    for (const L of m.lanes) {
+      go(L, 'a', L.ta, k, .0004, vmax / span); go(L, 'b', L.tb, k, .0004, vmax / span); go(L, 'fun', L.tfun, kl, .002);
+      // a lane grows its tube down from the gate first (g), then its rows (p); it folds back the other way: rows first,
+      // then, once no marble is left in it, the tube back up into the gate
+      const ready = !L.dying && !L.swap && !L.collapse, busy = m.balls.some(b => b.L === L && b.trk === 'lane');
+      go(L, 'g', ready ? 1 : L.p < .002 && !busy ? 0 : L.g, kl, .002, dt * 3);
+      go(L, 'p', ready && L.g > .995 ? L.tp : 0, kl, .001, dt * 4);
+      if (!ready && L.g < .005 && !busy) {
+        if (L.swap) { L.kind = L.swap; L.swap = null; L.fun = 0; planDirty = true; }
+        else if (L.dying && !L.collapse) { L.collapse = true; L.ta = L.tb = 1; planDirty = true; }
+      }
+    }
+    m.lanes = m.lanes.filter(L => { const gone = L.collapse && L.a > .999; if (gone && L.el) L.el.remove(); if (gone) planDirty = true; return !gone; });
+  }
+  for (const m of mods) if (m.tlife === 0 && m.life < .01 && m.d.x1 - m.d.x0 < 1) { for (const b of m.balls) b.el.remove(); for (const L of m.lanes) if (L.el) L.el.remove(); }
+  mods = mods.filter(m => !(m.tlife === 0 && m.life < .01 && m.d.x1 - m.d.x0 < 1));
+  if (tb) { go(tb, 'x', tb.tx, k, .05); go(tb, 'y', tb.ty, k, .05); go(tb, 'life', tb.tlife, kl, .002); }
+  return moving;
+}
+
+/* ======================= track: segments, and where along one a marble is ======================= */
+// L a line, A a circular arc, Q a polyline (a helix, a funnel's spiral, a flight); each knows its length
+function segL(x0, y0, x1, y1, kind) { return { k: 'L', x0, y0, x1, y1, len: Math.hypot(x1 - x0, y1 - y0), kind }; }
+function segA(cx, cy, r, a0, a1, kind) { return { k: 'A', cx, cy, r, a0, a1, len: Math.abs(a1 - a0) * r, kind }; }
+function segQ(pts, kind, extra) {
+  const d3 = pts[0].length > 3, cum = [0];
+  for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i]; cum.push(cum[i - 1] + (d3 ? Math.hypot(b[0] - a[0], b[4] - a[4], b[3] - a[3]) : Math.hypot(b[0] - a[0], b[1] - a[1]))); }
+  return Object.assign({ k: 'Q', pts, cum, len: cum[cum.length - 1], kind, d3 }, extra || {});
+}
+// an arc from (x, y) heading ph0 that turns to heading ph1 (sgn: +1 clockwise on screen, -1 anticlockwise)
+function turn(x, y, ph0, ph1, r, kind, sgn) {
+  let d = ph1 - ph0; while (d > PI) d -= 2 * PI; while (d < -PI) d += 2 * PI;
+  if (sgn && Math.sign(d) !== sgn && Math.abs(d) > 1e-6) d += sgn * 2 * PI;
+  const s = d >= 0 ? 1 : -1, cx = x + r * Math.cos(ph0 + s * PI / 2), cy = y + r * Math.sin(ph0 + s * PI / 2), a0 = ph0 - s * PI / 2;
+  return segA(cx, cy, r, a0, a0 + d, kind);
+}
+function trim(s, len) {                   // a segment cut short at a length along it
+  len = clamp(len, 0, s.len); const u = s.len ? len / s.len : 0;
+  if (s.k === 'L') return segL(s.x0, s.y0, s.x0 + (s.x1 - s.x0) * u, s.y0 + (s.y1 - s.y0) * u, s.kind);
+  if (s.k === 'A') return segA(s.cx, s.cy, s.r, s.a0, s.a0 + (s.a1 - s.a0) * u, s.kind);
+  let i = 1; while (i < s.pts.length - 1 && s.cum[i] < len) i++;
+  const a = s.pts[i - 1], b = s.pts[i], f = (len - s.cum[i - 1]) / ((s.cum[i] - s.cum[i - 1]) || 1);
+  const q = a.map((v, j) => j === 2 ? b[2] : v + (b[j] - v) * f);
+  return segQ(s.pts.slice(0, i).concat([q]), s.kind, { fall: s.fall, rc: s.rc });
+}
+function at(s, d) {                       // the point a distance d along a segment: x, y, unit tangent, behind?
+  if (s.k === 'L') { const u = s.len ? d / s.len : 0, tx = s.len ? (s.x1 - s.x0) / s.len : 1, ty = s.len ? (s.y1 - s.y0) / s.len : 0; return [s.x0 + (s.x1 - s.x0) * u, s.y0 + (s.y1 - s.y0) * u, tx, ty, false]; }
+  if (s.k === 'A') { const u = s.len ? d / s.len : 0, a = s.a0 + (s.a1 - s.a0) * u, sg = s.a1 >= s.a0 ? 1 : -1; return [s.cx + s.r * Math.cos(a), s.cy + s.r * Math.sin(a), -Math.sin(a) * sg, Math.cos(a) * sg, false]; }
+  let lo = 0, hi = s.pts.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (s.cum[m] <= d) lo = m; else hi = m; }
+  const a = s.pts[lo], b = s.pts[hi], L = (s.cum[hi] - s.cum[lo]) || 1, f = clamp((d - s.cum[lo]) / L, 0, 1);
+  if (s.d3) return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, (b[0] - a[0]) / L, (b[4] - a[4]) / L, f < .5 ? a[2] : b[2], a[3] + (b[3] - a[3]) * f, a[4] + (b[4] - a[4]) * f];
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, (b[0] - a[0]) / L, (b[1] - a[1]) / L, f < .5 ? a[2] : b[2]];
+}
+const endOf = s => at(s, s.len);
+function track(segs) { const cum = []; let L = 0; for (const s of segs) { cum.push(L); L += s.len; } return { segs, cum, L }; }
+function onTrack(T, d) {
+  d = clamp(d, 0, T.L); let lo = 0, hi = T.segs.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (T.cum[m] <= d) lo = m; else hi = m - 1; }
+  return [T.segs[lo], d - T.cum[lo]];
+}
+
+/* ======================= a module's frame and its lanes ======================= */
+function frameOf(b, side) {
+  const w = b.x1 - b.x0, left = side < .5, dir = left ? 1 : -1, lx = left ? b.x0 + LIFT_IN : b.x1 - LIFT_IN;
+  const far = w - LIFT_IN - 6, yTop = b.y0 + 11, yFoot = b.y1 - 10;
+  return { w, dir, lx, far, yTop, yFoot, span: far - LANE_IN, X: d => lx + dir * d,
+    yD: d => yTop + SL_D * Math.max(0, d - BEND), yT: d => yFoot - SL_T * Math.max(0, d - BEND),
+    hD: dir > 0 ? Math.atan(SL_D) : PI - Math.atan(SL_D),          // heading along the distributor, away from the lift
+    hT: dir > 0 ? PI - Math.atan(SL_T) : Math.atan(SL_T) };          // heading along the trough, back to it
+}
+function laneOf(F, fa, fb, li, kind) {
+  const la = LANE_IN + fa * F.span + (li ? 6 : 0), lb = LANE_IN + fb * F.span - 6, w = lb - la;
+  const Ln = { la, lb, w, kind };
+  if (kind === 'helix') {
+    const R = clamp(w / 2 - 12, 6, 70), dc = (la + lb) / 2;
+    Object.assign(Ln, { R, ry: R * .3, dc, dg: dc + R, ph: Math.max(30, R * .62 + 22) });
+  } else {
+    let m = 22, full = 0, d0 = 0, pmin = PITCH;
+    for (let it = 0; it < 2; it++) { full = w - 2 * m; d0 = SL_R * Math.max(0, full); pmin = Math.max(PITCH, d0 + 26); m = (pmin - d0) / 2 + TUBE / 2 + 1; }
+    const dA = la + m, dB = lb - m; full = Math.max(0, dB - dA);
+    Object.assign(Ln, { dA, dB, full, d0: SL_R * full, pmin, dg: dB + BEND });
+  }
+  const room = F.yT(lb) - F.yD(Ln.dg);
+  Ln.chute = clamp(room - EXIT_ROOM - 14, 0, CHUTE);
+  Ln.yc = F.yD(Ln.dg - BEND) + BEND + Ln.chute;                    // the chute's foot
+  Ln.yLim = F.yT(lb) - EXIT_ROOM;                                    // the lowest a row may reach
+  return Ln;
+}
+// switchback rows: row k runs to a side, then a bend (or, at slot kf, a funnel) brings the marble round and down
+// into row k+1. A lane's growth L.p counts steps (a row and its bend). Steps are handed to `each` as they lie, so the
+// plan can see how many fit and the drawing can build them
+function zigSteps(F, Ln, L, f, each) {
+  const { X, dir } = F; let s = Ln.dB, y = Ln.yc + BEND, t = -1;
+  for (let k = 0; k < 80; k++) {
+    const sEnd = t > 0 ? Ln.dB : Ln.dA, rowLen = Math.abs(sEnd - s), d = SL_R * rowLen;
+    const hx = t * dir, ph = hx > 0 ? Math.atan(SL_R) : PI - Math.atan(SL_R);
+    const gap = Math.max(10, Ln.pmin - d), r = gap / (2 * Math.cos(Math.atan(SL_R)));      // the bend down to the next row
+    const funnel = f > .001 && k + 1 === L.kf;
+    const step = { k, s, y, t, sEnd, rowLen, d, ph, r, gap, funnel, nominal: rowLen + PI * r };
+    if (funnel) {
+      const fx = (Ln.dA + Ln.dB) / 2, fr = Math.min(Ln.full / 2 + 8, 58), rx = fr * f, ry = rx * .27, depth = f * (2 * Ln.pmin - 8);
+      // the bend stays whole: the marble comes round it heading back in, leaves its open end, and lands on the funnel's
+      // near rim about 20 px on (at f = 0 this is just the bend, so a funnel opens out of it smoothly)
+      const yR = y + d + gap, c = sEnd - t * f * (20 + rx), cy = yR + f * (ry + TUBE / 2 + 5);
+      Object.assign(step, { rU: r, yR, c, cx: X(c), cy, rx, ry, depth });
+    }
+    if (each(step) === false) return;
+    if (funnel) { s = step.c - t * BEND * f; y = step.cy + step.depth + BEND * f; t = -t; }
+    else { s = sEnd; y += d + gap; t = -t; }
+  }
+}
+function fitLane(F, Ln, L) {               // how far a lane grows: to the end of the last row (or half turn) that fits
+  if (Ln.kind === 'helix') return Math.max(0, Math.floor(2 * (Ln.yLim - Ln.yc - Ln.ry) / Ln.ph));
+  if (Ln.full < 14 || Ln.yLim - Ln.yc < 4) return 0;
+  let best = 0;
+  zigSteps(F, Ln, L, L.tfun, st => { if (st.y + st.d > Ln.yLim) return false; best = st.k + (st.rowLen / st.nominal) * .9995; });
+  return best;
+}
+// a flight from an open tube end: under gravity from rest vertically, drifting sideways to where it lands
+function flight(x0, y0, x1, y1) {
+  const pts = []; for (let i = 0; i <= 14; i++) { const u = i / 14; pts.push([x0 + (x1 - x0) * u, y0 + (y1 - y0) * u * u, false]); }
+  const T = Math.sqrt(2 * Math.max(1, y1 - y0) / GRAV);
+  return segQ(pts, 'fall', { fall: { y0, vx: (x1 - x0) / T } });
+}
+// a lane's whole track, from its gate on the distributor to the trough: gate, chute, its rows (or helix) as far as
+// L.p reaches, then a bend down, a tube down to the trough, and a bend into it heading for the lift
+function laneTrack(G, F, Ln, L, li, push) {
+  const { X, dir } = F, segs = [];
+  const put = (s, key) => { s.id = key; segs.push(s); if (key) push(s, `L${li}${key}`); return s; };
+  const gy = F.yD(Ln.dg - BEND);
+  let last = put(turn(X(Ln.dg - BEND), gy, F.hD, PI / 2, BEND, 'bend'), 'g');        // the gate: off the distributor, down
+  const [gx2, gy2] = endOf(last);
+  if (Ln.yc - gy2 > .3) last = put(segL(gx2, gy2, gx2, Ln.yc, 'chute'), 'c');
+  if (L.kind === 'helix') {
+    const cx = X(Ln.dc), sg = dir > 0 ? 1 : -1, th0 = dir > 0 ? 0 : PI, yb = Ln.yc, phiEnd = Math.min(L.p, Math.max(0, 2 * (Ln.yLim - Ln.yc - Ln.ry) / Ln.ph)) * PI;
+    if (phiEnd > .01) {
+      const pts = [], n = Math.max(2, Math.ceil(phiEnd / (PI / 24)));
+      for (let i = 0; i <= n; i++) { const phi = phiEnd * i / n, th = th0 + sg * phi, yt = yb + Ln.ph * phi / (2 * PI); pts.push([cx + Ln.R * Math.cos(th), yt + Ln.ry * Math.sin(th), Math.sin(th) < -1e-6, Ln.R * Math.sin(th), yt]); }
+      last = Object.assign(segQ(pts, 'helix'), { rc: Ln.R, id: 'hx' }); segs.push(last);
+      // drawn: the near half of each turn as tube, the far half as a hidden line, round a central column
+      let run = [pts[0]], nrun = 0;
+      const flush = back => { if (run.length > 1) { if (back) G.hidden.push({ pts: run }); else push(segQ(run, 'helix'), `L${li}h${nrun++}`); } };
+      for (let i = 1; i < pts.length; i++) { run.push(pts[i]); if (i === pts.length - 1 || pts[i][2] !== pts[i + 1][2]) { flush(pts[i][2] && pts[i - 1][2]); run = [pts[i]]; } }
+      G.columns.push({ x: cx, y0: yb - 4, y1: yb + Ln.ph * phiEnd / (2 * PI) + Ln.ry + 4, R: Ln.R });
+    }
+  } else {
+    const cbf = clamp(L.p / .15, 0, 1);                                                // the chute's foot turns back towards the lift,
+    if (cbf > .01) { const cb = turn(gx2, Ln.yc, PI / 2, dir > 0 ? PI : 0, BEND, 'bend'); last = put(cbf < 1 ? trim(cb, cb.len * cbf) : cb, 'cb'); }   // drawn round as the lane starts
+    // never past the room the lane has on screen right now (counted continuously, so a shrinking module draws its rows
+    // back with it rather than letting them hang through the trough)
+    // (each step, a row and its bend, gives way evenly as the bottom edge rises across its height)
+    const ys = []; zigSteps(F, Ln, L, L.fun, st => { ys.push(st.y); if (st.y > Ln.yLim) return false; });
+    let room = 0;
+    for (let k = 0; k < ys.length; k++) { const span = (k + 1 < ys.length ? ys[k + 1] : ys[k] + Ln.pmin) - ys[k];
+      if (ys[k] + span <= Ln.yLim) { room = k + 1; continue; } room = k + clamp((Ln.yLim - ys[k]) / Math.max(1, span), 0, 1); break; }
+    const p = Math.min(L.p, Math.max(0, room));
+    zigSteps(F, Ln, L, L.fun, st => {
+      if (p <= st.k) return false;
+      const pos = Math.min(1, p - st.k) * st.nominal, rl = Math.min(st.rowLen, pos);
+      const [x0, y0] = endOf(last);
+      if (rl > .05) { last = put(segL(x0, y0, x0 + st.t * dir * rl, y0 + SL_R * rl, 'ramp'), `r${st.k}`);
+        if (st.k === 0 && li === 0 && st.rowLen > 90) G.labels.push({ x: X(st.s + st.t * st.rowLen * .7), y: st.y + st.d * .7 - 9, deg: Math.atan(SL_R) * 180 / PI }); }
+      if (pos <= st.rowLen) return false;
+      const whole = p - st.k >= 1, beta = whole ? 1 : (pos - st.rowLen) / (PI * st.r), sgn = st.t * dir > 0 ? 1 : -1;
+      const [x1, y1] = endOf(last);
+      if (!st.funnel) {                                         // the bend round and down to the next row, drawn round as it grows
+        const full = turn(x1, y1, st.ph, PI - st.ph, st.r, 'bend', sgn);
+        last = put(whole ? full : trim(full, full.len * beta), `b${st.k}`);
+        return whole;
+      }
+      // the funnel's step: the bend draws round (first half), then opens into a funnel (second half). The marble flies
+      // off the bend's open end into the funnel, circles it, drops out of the spout and turns into the next row
+      if (beta < .5) { const full = turn(x1, y1, st.ph, PI - st.ph, st.r, 'bend', sgn); last = put(trim(full, full.len * 2 * beta), `b${st.k}`); return false; }
+      const f = Math.max(.002, L.fun * Math.min(1, 2 * beta - 1));
+      let s2 = null; zigSteps(F, Ln, L, f, q => { if (q.k === st.k) { s2 = q; return false; } });
+      if (s2.rU > .3) last = put(turn(x1, y1, st.ph, PI - st.ph, s2.rU, 'bend', sgn), `b${st.k}`);
+      const [ex, ey] = endOf(last), edge = s2.cx + st.t * dir * s2.rx;
+      if (s2.rx > .5) {
+        const fall = flight(ex, ey, edge, s2.cy); fall.id = `fl${st.k}`; segs.push(fall); G.falls.push(fall);
+        const a0 = st.t * dir > 0 ? 0 : PI, dn = -st.t * dir, pts = [];
+        for (let i = 0; i <= 60; i++) { const u = i / 60, a = a0 + dn * u * 2.25 * 2 * PI, rr = 1 - u * .88, yt = s2.cy + s2.depth * .82 * u; pts.push([s2.cx + s2.rx * rr * Math.cos(a), yt + s2.ry * rr * Math.sin(a), Math.sin(a) < 0, s2.rx * rr * Math.sin(a), yt]); }
+        const sp = Object.assign(segQ(pts, 'spiral'), { rc: s2.rx * .55, id: `spi${st.k}` }); segs.push(sp);
+        G.funnels.push({ cx: s2.cx, y: s2.cy, rx: s2.rx, ry: s2.ry, depth: s2.depth, f });
+        const [qx, qy] = endOf(sp);
+        last = put(segL(qx, qy, s2.cx, s2.cy + s2.depth, 'spout'), `sp${st.k}`);
+      } else { const d0 = segL(ex, ey, s2.cx, s2.cy + s2.depth, 'spout'); if (d0.len > .2) last = put(d0, `sp${st.k}`); }
+      if (BEND * f > .2) { const [sx, sy] = endOf(last); last = put(turn(sx, sy, PI / 2, -st.t * dir > 0 ? Math.atan(SL_R) : PI - Math.atan(SL_R), BEND * f, 'bend'), `sb${st.k}`); }
+      return whole;
+    });
+  }
+  // the way out: turn down, a tube down to the trough, and a bend into it heading for the lift
+  const [x, y, tx, ty] = endOf(last), ph = Math.atan2(ty, tx);
+  let out = last;
+  let dd = PI / 2 - ph; while (dd > PI) dd -= 2 * PI; while (dd < -PI) dd += 2 * PI;
+  if (Math.abs(dd) > .02) out = put(turn(x, y, ph, PI / 2, RE, 'exit'), 'x');
+  const [x2, y2] = endOf(out), mg = turn(0, 0, PI / 2, F.hT, RM, 'merge'), [mdx, mdy] = endOf(mg);
+  const yv = Math.max(y2, F.yT((x2 + mdx - F.lx) * dir) - mdy);
+  if (yv - y2 > .3) put(segL(x2, y2, x2, yv, 'drop'), 'd');
+  put(turn(x2, yv, PI / 2, F.hT, RM, 'merge'), 'm');
+  let T = track(segs);
+  if (L.g < .999) {                                             // still growing down from the gate: cut the track (and its tubes)
+    const keep = segs[0].len + (T.L - segs[0].len) * L.g, cut = [];
+    for (let i = 0; i < segs.length; i++) { if (T.cum[i] >= keep) break; cut.push(T.cum[i] + segs[i].len > keep ? Object.assign(trim(segs[i], keep - T.cum[i]), { id: segs[i].id, key: segs[i].key }) : segs[i]); }
+    const keys = new Set(segs.map(q => q.key).filter(Boolean)); G.tubes = G.tubes.filter(t => !keys.has(t.key)); for (const q of cut) if (q.key) G.tubes.push(q);
+    T = track(cut);
+  }
+  T.merge = Math.abs((x2 + mdx) - X(F.far)); T.gate = Ln.dg - 2 * BEND; T.L0 = L; T.ready = L.g > .995 && !L.dying && !L.swap && !L.collapse;
+  T.g0 = T.segs[0].len; const mi = T.segs.findIndex(q => q.id === 'm'); T.mAt = mi >= 0 ? T.cum[mi] : T.L;
+  const fi = segs.findIndex(q => q.kind === 'fall'), si = segs.findIndex(q => q.kind === 'spiral');
+  if (fi >= 0 && si >= 0) { T.fun0 = T.cum[fi]; T.fun1 = T.cum[si] + segs[si].len + (segs[si + 1] ? segs[si + 1].len : 0); }
+  return T;
+}
+function geom(m) {
+  const G = { tubes: [], hidden: [], falls: [], funnels: [], columns: [], labels: [], caps: [], lanes: [], gates: [], laneMap: new Map() };
+  const b = m.d, w = b.x1 - b.x0, h = b.y1 - b.y0;
+  if (w < 24 || h < 36) return G;
+  const F = frameOf(b, m.side), { dir, lx, far, yTop, yFoot, X } = F;
+  const push = (s, key) => { s.key = key; if (!s.id) s.id = key; G.tubes.push(s); };
+  // the lift: from the trough's end round its foot, up, and over onto the distributor
+  const foot = turn(X(BEND), yFoot, F.hT, -PI / 2, BEND, 'lift'), [fx, fy] = endOf(foot);
+  const up = segL(fx, fy, fx, yTop + BEND, 'lift');
+  const top = turn(fx, yTop + BEND, -PI / 2, F.hD, BEND, 'lift');
+  push(foot, 'fb'); push(up, 'up'); push(top, 'tb');
+  G.lift = track([foot, up, top]); G.liftX = lx; G.liftY = [yTop, yFoot];
+  const [dx0, dy0] = endOf(top);
+  // the lanes, each off a gate on the distributor
+  let lastGate = BEND + 10;
+  if (F.span > 24) m.lanes.forEach((L, li) => {
+    const Ln = laneOf(F, L.a, L.b, li, L.kind);
+    if (Ln.lb - Ln.la < 8 || (L.g < .01 && (Ln.lb - Ln.la < 20 || (L.kind === 'helix' && Ln.R < 7)))) return;
+    lastGate = Math.max(lastGate, lerp(lastGate, Ln.dg, clamp(L.g * 4, 0, 1)));
+    const T = laneTrack(G, F, Ln, L, li, push); G.lanes.push(T); G.laneMap.set(L, T);
+    if (L.g > .05) G.gates.push({ L, x: X(Ln.dg - BEND) - dir * (BEND + 3), y: F.yD(Ln.dg - BEND) + TUBE / 2 - .9, dir, at: Ln.dg - 2 * BEND });
+  });
+  const dEnd = clamp(lastGate + 16, BEND + 10, Math.max(BEND + 10, far));
+  const dist = segL(dx0, dy0, X(dEnd), F.yD(dEnd), 'dist'); push(dist, 'dist'); G.dist = track([dist]);
+  const trough = segL(X(far), F.yT(far), X(BEND), yFoot, 'trough'); push(trough, 'tr'); G.trough = track([trough]);
+  G.caps.push([X(dEnd), F.yD(dEnd)], [X(far), F.yT(far)]);
+  G.box = b;
+  return G;
+}
+
+/* ======================= marbles: rolling under gravity, queueing, sprites the compositor moves ======================= */
+let ballURL = '';
+function makeBall() {
+  const c = document.createElement('canvas'), S = 14, k = Math.max(2, Math.ceil(K)); c.width = c.height = S * k; const x = c.getContext('2d'); x.scale(k, k);
+  x.beginPath(); x.arc(7, 7, RB, 0, 7); x.fillStyle = PAPER; x.fill();
+  x.save(); x.clip(); x.strokeStyle = INK2; x.lineWidth = .75; for (let i = -14; i < 14; i += 2.2) { x.beginPath(); x.moveTo(i, 14); x.lineTo(i + 14, 0); x.stroke(); } x.restore();
+  x.beginPath(); x.arc(7, 7, RB, 0, 7); x.strokeStyle = INKC; x.lineWidth = 1.15; x.stroke();
+  x.beginPath(); x.moveTo(7, 7 - RB + 1.2); x.lineTo(7, 7 + RB - 1.2); x.strokeStyle = INK; x.lineWidth = .7; x.stroke();
+  ballURL = `url(${c.toDataURL()})`;
+}
+function newBall() { const el = document.createElement('i'); el.style.backgroundImage = ballURL; el.style.opacity = '0'; ballsEl.appendChild(el); return { el, trk: 'trough', L: null, s: 0, v: 0, ang: 0, x: 0, y: 0, sc: 0 }; }
+const trackOf = (G, b) => b.trk === 'lift' ? G.lift : b.trk === 'dist' ? G.dist : b.trk === 'trough' ? G.trough : G.laneMap.get(b.L);
+function stepBalls(m, G, dt) {
+  if (!G.lift) { for (const b of m.balls) if (b.el.style.opacity !== '0') b.el.style.opacity = '0'; for (const L of m.lanes) if (L.el) L.el.style.opacity = '0'; return; }
+  const R = G.lanes.filter(T => T.ready), pick = () => R.length ? R[(m.rr++) % R.length].L0 : null;
+  // a new module starts running: its marbles in the lift's slots and along the distributor. Later additions come out of
+  // the trough's far end one at a time; ones too many leave by the lift's foot
+  if (!m.started) { m.started = true;
+    for (let s = G.lift.L - LIFT_P; s > LIFT_P && m.balls.length < m.nb; s -= 2 * LIFT_P) { const b = newBall(); b.trk = 'lift'; b.s = s; b.v = VLIFT; m.balls.push(b); }
+    if (R.length) for (let s = G.dist.L - 40; s > 10 && m.balls.length < m.nb; s -= 34) { const b = newBall(); b.trk = 'dist'; b.s = s; b.v = 50; b.L = pick(); m.balls.push(b); } }
+  if (m.balls.length < m.nb && !m.balls.some(b => b.trk === 'trough' && b.s < SP * 1.2)) { const b = newBall(); b.trk = 'trough'; b.s = 0; b.v = 30; m.balls.push(b); }
+  const steps = dt > 1 / 45 ? 2 : 1, h = dt / steps;
+  for (let n = 0; n < steps; n++) {
+    for (const b of m.balls) {
+      if (b.trk === 'lane' && !G.laneMap.get(b.L)) { b.trk = 'trough'; b.s = G.trough.L * .5; }
+      const T = trackOf(G, b); if (!T) continue;
+      if (b.trk === 'lift') b.s += VLIFT * h;
+      else if (!b.wait) {
+        const [sg, d] = onTrack(T, b.s), [, py, , ty] = at(sg, d);
+        if (sg.fall) b.v = Math.sqrt(sg.fall.vx * sg.fall.vx + 2 * GRAV * Math.max(0, py - sg.fall.y0)) + 6;
+        else { const rr = sg.k === 'A' ? sg.r : sg.rc || 0, wall = rr > 2 ? MU * b.v * b.v / rr : 0;
+          const nv = b.v + (G57 * ty - KDRAG * b.v - CDRAG * b.v * b.v - wall) * h; b.v = nv > VMIN ? nv : VMIN; }
+        let ns = b.s + b.v * h;
+        const wAt = T.mAt - SP;
+        if (b.trk === 'lane' && b.s < wAt && ns >= wAt && m.balls.some(o => o.trk === 'trough' && o.s > T.merge - SP * 1.8 && o.s < T.merge + SP * 1.2)) { ns = wAt - .01; b.v = 0; }
+        if (b.trk === 'lane' && T.fun0 !== undefined && b.s < T.fun0 && ns >= T.fun0 && m.balls.some(o => o !== b && o.trk === 'lane' && o.L === b.L && o.s >= T.fun0 - .01 && o.s < T.fun1)) { ns = T.fun0 - .01; b.v = 0; }
+        b.s = ns;
+      }
+      // from one track to the next
+      if (b.trk === 'lift' && b.s >= G.lift.L) {
+        const L = pick(); if (L) { b.trk = 'dist'; b.s -= G.lift.L; b.v = 40; b.L = L; } else b.s = G.lift.L;   // no lane ready: the lift waits
+      } else if (b.trk === 'dist') {
+        let LT = G.laneMap.get(b.L);
+        if (!LT || !LT.ready) {                                 // its lane is folding away: the next ready gate ahead, if any
+          LT = R.filter(q => q.gate > b.s + 1).sort((p1, p2) => p1.gate - p2.gate)[0]; b.L = LT ? LT.L0 : b.L; }
+        if (LT && LT.ready && b.s >= LT.gate) {
+          const inside = m.balls.reduce((a, o) => o.trk === 'lane' && o.L === LT.L0 ? Math.min(a, o.s) : a, 1e9);
+          if (inside >= SP) { b.trk = 'lane'; b.s -= LT.gate; } else { b.s = LT.gate - .01; b.v = Math.min(b.v, 20); } }
+        else if (b.s > G.dist.L - RB) b.s = G.dist.L - RB;
+      } else if (b.trk === 'lane' && b.s >= T.L) { b.wait = false; b.trk = 'trough'; b.s = T.merge;
+      } else if (b.trk === 'trough' && b.s >= G.trough.L) { b.s = G.trough.L; b.v = 0; }   // at the lift's foot
+    }
+    // the lift takes the marble at its foot when the slot below the last one it took is free
+    const lowest = m.balls.reduce((a, b) => b.trk === 'lift' ? Math.min(a, b.s) : a, 1e9);
+    if (lowest >= LIFT_P) {
+      let lead = null; for (const b of m.balls) if (b.trk === 'trough' && b.s >= G.trough.L - .5 && (!lead || b.s > lead.s)) lead = b;
+      if (lead) {
+        if (m.balls.length > m.nb) { lead.el.remove(); m.balls.splice(m.balls.indexOf(lead), 1); }   // one too many goes back in the bin
+        else { lead.trk = 'lift'; lead.s = 0; lead.v = VLIFT; }
+      }
+    }
+    // nose to tail: on each track no marble comes closer than SP to the one ahead
+    const groups = new Map();
+    for (const b of m.balls) { const key = b.trk === 'lane' ? b.L : b.trk; if (!groups.has(key)) groups.set(key, []); groups.get(key).push(b); }
+    // (the lift's lowest marble counts as just past the trough's end, so the next one waits a marble's length back)
+    const low = m.balls.reduce((a, b) => b.trk === 'lift' ? Math.min(a, b.s) : a, 1e9);
+    if (low < SP && groups.has('trough')) groups.get('trough').push({ s: G.trough.L + low, v: VLIFT, ghost: true });
+    for (const b of m.balls) if (b.trk === 'dist' && b.s < SP && groups.has('lift')) groups.get('lift').push({ s: G.lift.L + b.s, v: b.v, ghost: true });
+    const proxies = [];
+    for (const b of m.balls) if (b.trk === 'lane') { const T = trackOf(G, b); if (!T) continue;
+      if (b.s < T.g0 + SP && groups.has('dist')) groups.get('dist').push({ s: T.gate + b.s, v: b.v, ghost: true });
+      if (b.s > T.mAt - SP - .5) { const px = { s: T.merge - (T.L - b.s), v: b.v, ref: b, T }; proxies.push(px); if (!groups.has('trough')) groups.set('trough', []); groups.get('trough').push(px); } }
+    for (const [, g] of groups) { g.sort((a, c) => c.s - a.s); for (let i = 1; i < g.length; i++) if (g[i - 1].s - g[i].s < SP && !g[i].ghost) { g[i].s = g[i - 1].s - SP; g[i].v = Math.min(g[i].v, g[i - 1].v); } }
+    for (const px of proxies) { px.ref.s = Math.max(px.T.mAt - SP - .5, px.T.L - (px.T.merge - px.s)); px.ref.v = px.v; }   // (a merging marble held back)
+    for (const b of m.balls) if (b.wait) b.wait = b.trk === 'lane' && b.s >= trackOf(G, b).L - .01;
+    // a trough or distributor that has shrunk under more marbles than it holds: the ones pushed past its closed end
+    // go back in the bin
+    for (const b of m.balls) if ((b.trk === 'trough' || b.trk === 'dist') && b.s < 0) b.dead = true;
+  }
+  for (const b of m.balls) if (b.dead && b.sc < .02) b.el.remove();
+  m.balls = m.balls.filter(b => !(b.dead && b.sc < .02));
+  for (const b of m.balls) {
+    const T = trackOf(G, b); if (!T) continue;
+    const [sg, d] = onTrack(T, b.s), [x, y, tx, , behind, z, yt] = at(sg, d); b.z = z || 0; b.y3 = yt === undefined ? y : yt;
+    const moved = Math.hypot(x - b.x, y - b.y); if (moved < 40) b.ang += (tx >= 0 ? 1 : -1) * moved / RB;
+    b.x = x; b.y = y;
+    b.sc = b.dead ? Math.max(0, b.sc - dt * 5) : Math.min(1, b.sc + dt * 4);
+    const sc = b.sc * clamp(m.life, 0, 1);
+    b.el.style.transform = `translate3d(${(x - 7).toFixed(2)}px,${(y - 7).toFixed(2)}px,0) rotate(${b.ang.toFixed(3)}rad) scale(${sc.toFixed(3)})`;
+    const op = sc < .02 ? '0' : behind ? '.4' : '1'; if (b.el.style.opacity !== op) b.el.style.opacity = op;
+  }
+  // gates: each opens for the next marble coming along the distributor that is meant for its lane
+  const next = new Map();
+  for (const b of m.balls) if (b.trk === 'dist') for (const gt of G.gates) if (b.s < gt.at + 2 && (!next.has(gt) || b.s > next.get(gt).s)) next.set(gt, b);
+  for (const L of m.lanes) if (L.el && !G.gates.some(gt => gt.L === L)) L.el.style.opacity = '0';
+  for (const gt of G.gates) {
+    const L = gt.L, nb = next.get(gt), open = nb && nb.L === L && gt.at - nb.s < 46 ? 1 : 0;
+    L.flap += (open - L.flap) * (1 - Math.exp(-dt / .07));
+    if (!L.el) { L.el = document.createElement('b'); ballsEl.appendChild(L.el); }
+    const a = (gt.dir > 0 ? Math.atan(SL_D) : PI - Math.atan(SL_D)) + gt.dir * L.flap * .95;
+    L.el.style.opacity = '1';
+    L.el.style.transform = `translate3d(${gt.x.toFixed(2)}px,${gt.y.toFixed(2)}px,0) rotate(${a.toFixed(3)}rad) scale(${clamp(m.life, 0, 1).toFixed(3)})`;
+  }
+}
+
+/* ======================= drawing ======================= */
+function segPath(x, s) {
+  if (s.k === 'L') { x.moveTo(s.x0, s.y0); x.lineTo(s.x1, s.y1); }
+  else if (s.k === 'A') { x.moveTo(s.cx + s.r * Math.cos(s.a0), s.cy + s.r * Math.sin(s.a0)); x.arc(s.cx, s.cy, s.r, s.a0, s.a1, s.a1 < s.a0); }
+  else { x.moveTo(s.pts[0][0], s.pts[0][1]); for (let i = 1; i < s.pts.length; i++) x.lineTo(s.pts[i][0], s.pts[i][1]); }
+}
+function drawPaper() {
+  paperCv.width = Math.round(VW * K); paperCv.height = Math.round(VH * K);
+  const x = pctx; x.setTransform(K, 0, 0, K, 0, 0);
+  x.fillStyle = PAPER; x.fillRect(0, 0, VW, VH);
+  // cyanotype: uneven, a little lighter in the middle
+  const n = document.createElement('canvas'), nw = 96, nh = Math.max(8, Math.round(96 * VH / VW)); n.width = nw; n.height = nh; const nx = n.getContext('2d'), id = nx.createImageData(nw, nh);
+  let s = (SEED * 2654435761 + 12345) >>> 0; const R = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  for (let i = 0; i < nw * nh; i++) { const v = R(); id.data[i * 4] = 255; id.data[i * 4 + 1] = 255; id.data[i * 4 + 2] = 255; id.data[i * 4 + 3] = Math.round(v * 12); }
+  nx.putImageData(id, 0, 0); x.imageSmoothingEnabled = true; x.globalAlpha = .6; x.drawImage(n, 0, 0, VW, VH); x.globalAlpha = 1;
+  const g = x.createRadialGradient(VW * .5, VH * .45, Math.min(VW, VH) * .2, VW * .5, VH * .5, Math.max(VW, VH) * .75);
+  g.addColorStop(0, 'rgba(60,120,190,.18)'); g.addColorStop(1, 'rgba(5,20,45,.32)'); x.fillStyle = g; x.fillRect(0, 0, VW, VH);
+  // the grid
+  x.lineWidth = 1 / K;
+  for (let gx = BORDER + ZONE; gx < VW - BORDER - ZONE; gx += 10) { x.strokeStyle = ((gx - BORDER - ZONE) % 50) ? 'rgba(234,242,255,.035)' : 'rgba(234,242,255,.075)'; x.beginPath(); x.moveTo(gx, BORDER + ZONE); x.lineTo(gx, VH - BORDER - ZONE); x.stroke(); }
+  for (let gy = BORDER + ZONE; gy < VH - BORDER - ZONE; gy += 10) { x.strokeStyle = ((gy - BORDER - ZONE) % 50) ? 'rgba(234,242,255,.035)' : 'rgba(234,242,255,.075)'; x.beginPath(); x.moveTo(BORDER + ZONE, gy); x.lineTo(VW - BORDER - ZONE, gy); x.stroke(); }
+  // the border, its zone strip with letters and numbers, centring marks
+  x.strokeStyle = INK2; x.lineWidth = 1.4; x.strokeRect(BORDER, BORDER, VW - 2 * BORDER, VH - 2 * BORDER);
+  x.lineWidth = .8; x.strokeRect(BORDER + ZONE, BORDER + ZONE, VW - 2 * (BORDER + ZONE), VH - 2 * (BORDER + ZONE));
+  x.font = `8px ${MONO}`; x.fillStyle = INK2; x.textAlign = 'center'; x.textBaseline = 'middle';
+  const nxz = Math.max(4, Math.round(VW / 190)), nyz = Math.max(3, Math.round(VH / 190));
+  for (let i = 0; i < nxz; i++) { const a = BORDER + (VW - 2 * BORDER) * i / nxz, b = BORDER + (VW - 2 * BORDER) * (i + 1) / nxz;
+    if (i) for (const yy of [BORDER, VH - BORDER - ZONE]) { x.beginPath(); x.moveTo(a, yy); x.lineTo(a, yy + ZONE); x.stroke(); }
+    x.fillText(String(nxz - i), (a + b) / 2, BORDER + ZONE / 2); x.fillText(String(nxz - i), (a + b) / 2, VH - BORDER - ZONE / 2); }
+  for (let i = 0; i < nyz; i++) { const a = BORDER + (VH - 2 * BORDER) * i / nyz, b = BORDER + (VH - 2 * BORDER) * (i + 1) / nyz;
+    if (i) for (const xx of [BORDER, VW - BORDER - ZONE]) { x.beginPath(); x.moveTo(xx, a); x.lineTo(xx + ZONE, a); x.stroke(); }
+    const L = String.fromCharCode(65 + nyz - 1 - i); x.fillText(L, BORDER + ZONE / 2, (a + b) / 2); x.fillText(L, VW - BORDER - ZONE / 2, (a + b) / 2); }
+  x.fillStyle = INK2; const tri = (px, py, a) => { x.save(); x.translate(px, py); x.rotate(a); x.beginPath(); x.moveTo(0, 0); x.lineTo(-4, -6); x.lineTo(4, -6); x.closePath(); x.fill(); x.restore(); };
+  tri(VW / 2, BORDER + ZONE + 7, PI); tri(VW / 2, VH - BORDER - ZONE - 7, 0); tri(BORDER + ZONE + 7, VH / 2, PI / 2); tri(VW - BORDER - ZONE - 7, VH / 2, -PI / 2);
+}
+let geoms = [];
+function drawInk() {
+  const t0 = performance.now(), x = ctx;
+  x.setTransform(K, 0, 0, K, 0, 0); x.clearRect(0, 0, VW, VH);
+  // module frames: the machine's frame members, faint
+  x.lineWidth = .8; x.strokeStyle = INK4;
+  for (const G of geoms) if (G.box) { const b = G.box; x.globalAlpha = clamp(G.m.life, 0, 1); x.strokeRect(b.x0 + .5, b.y0 + .5, b.x1 - b.x0 - 1, b.y1 - b.y0 - 1); }
+  x.globalAlpha = 1;
+  // one layer: hidden lines first (a helix's far side, its column), then every tube at once (so junctions open into
+  // each other): the walls stroked wide, the bore cut out, which also takes away whatever hidden line it passes over
+  off.width = cv.width; off.height = cv.height; const o = octx; o.setTransform(K, 0, 0, K, 0, 0); o.lineCap = 'butt'; o.lineJoin = 'round';
+  o.strokeStyle = INK3; o.lineWidth = .9; o.setLineDash([3, 2.5]); o.beginPath();
+  for (const G of geoms) for (const hd of G.hidden) { o.moveTo(hd.pts[0][0], hd.pts[0][1]); for (let i = 1; i < hd.pts.length; i++) o.lineTo(hd.pts[i][0], hd.pts[i][1]); }
+  o.stroke(); o.setLineDash([]);
+  o.strokeStyle = INK2; o.lineWidth = 1; o.beginPath();
+  for (const G of geoms) for (const c of G.columns) for (const dx of [-3, 3]) { o.moveTo(c.x + dx, c.y0); o.lineTo(c.x + dx, c.y1); }
+  o.stroke();
+  o.beginPath(); for (const G of geoms) for (const s of G.tubes) segPath(o, s);
+  o.strokeStyle = INKC; o.lineWidth = TUBE; o.stroke();
+  o.globalCompositeOperation = 'destination-out'; o.strokeStyle = '#000'; o.lineWidth = BORE; o.stroke(); o.globalCompositeOperation = 'source-over';
+  o.strokeStyle = INKC; o.lineWidth = 1.4; o.beginPath();                 // the closed ends: the distributor's and the trough's
+  for (const G of geoms) for (const [ex, ey] of G.caps) { o.moveTo(ex, ey - TUBE / 2); o.lineTo(ex, ey + TUBE / 2); } o.stroke();
+  x.globalAlpha = .86; x.setTransform(1, 0, 0, 1, 0, 0); x.drawImage(off, 0, 0); x.setTransform(K, 0, 0, K, 0, 0); x.globalAlpha = 1;
+  // lifts: the screw inside, the centre line
+  for (const G of geoms) if (G.lift) {
+    const lx = G.liftX, [y0, y1] = G.liftY; x.globalAlpha = clamp(G.m.life, 0, 1);
+    x.strokeStyle = INK3; x.lineWidth = .8; x.beginPath();
+    for (let y = y0 + 9; y <= y1 - 9; y += 1.5) { const xx = lx + 3.4 * Math.sin(y * .5); y === y0 + 9 ? x.moveTo(xx, y) : x.lineTo(xx, y); } x.stroke();
+    x.setLineDash([10, 3, 2, 3]); x.beginPath(); x.moveTo(lx, y0 - 8); x.lineTo(lx, y1 + 6); x.stroke(); x.setLineDash([]);
+  }
+  x.globalAlpha = 1;
+  // flights: the marble's path through the air, dashed, as a drawing shows motion
+  x.setLineDash([3, 3]); x.strokeStyle = INK3; x.lineWidth = .8; x.beginPath();
+  for (const G of geoms) for (const s of G.falls) segPath(x, s); x.stroke(); x.setLineDash([]);
+  // funnels: rim, cone down to the spout, centre line, a diameter
+  for (const G of geoms) for (const f of G.funnels) {
+    x.globalAlpha = clamp(f.f * 1.4, 0, 1) * clamp(G.m.life, 0, 1); const sy = f.y + f.depth * .82;
+    x.strokeStyle = INKC; x.lineWidth = 1.2; x.beginPath(); x.ellipse(f.cx, f.y, f.rx, f.ry, 0, 0, PI * 2);
+    x.moveTo(f.cx - f.rx, f.y); x.lineTo(f.cx - TUBE / 2, sy); x.moveTo(f.cx + f.rx, f.y); x.lineTo(f.cx + TUBE / 2, sy); x.stroke();
+    x.setLineDash([10, 3, 2, 3]); x.strokeStyle = INK3; x.lineWidth = .8; x.beginPath(); x.moveTo(f.cx, f.y - f.ry - 8); x.lineTo(f.cx, f.y + f.depth + 6); x.stroke(); x.setLineDash([]);
+    if (f.rx > 30) { x.font = `8px ${MONO}`; x.fillStyle = INK2; x.textAlign = 'left'; x.textBaseline = 'bottom'; x.fillText(`Ø${Math.round(f.rx * 2)}`, f.cx + f.rx * .45, f.y - f.ry - 2); }
+  }
+  x.globalAlpha = 1;
+  x.font = `8px ${MONO}`; x.fillStyle = INK2; x.textBaseline = 'bottom'; x.textAlign = 'center';
+  for (const G of geoms) for (const c of G.columns) if (c.R > 22 && c.y1 - c.y0 > 80) { x.globalAlpha = clamp(G.m.life, 0, 1); x.fillText(`HELIX Ø${Math.round(c.R * 2)}`, c.x, c.y0 - 4); }
+  for (const G of geoms) for (const l of G.labels) { x.globalAlpha = clamp(G.m.life, 0, 1); x.fillText(`${l.deg.toFixed(1)}°`, l.x, l.y); }
+  x.globalAlpha = 1;
+  // windows: a thin clearance line round each, with its name; icons: locating corners
+  x.strokeStyle = INK3; x.lineWidth = .8;
+  for (const w of wins) { const g = w.sm ? 5 : 8; x.strokeRect(w.x0 - g + .5, w.y0 - g + .5, w.x1 - w.x0 + 2 * g - 1, w.y1 - w.y0 + 2 * g - 1);
+    if (!w.sm && w.name && w.x1 - w.x0 > 160) { x.font = `8px ${MONO}`; x.fillStyle = INK2; x.textAlign = 'left'; x.textBaseline = 'bottom'; x.fillText(w.name.toUpperCase().slice(0, 24), w.x0 - g, w.y0 - g - 2); } }
+  x.strokeStyle = INK3; x.beginPath();
+  for (const c of icons) { const g = 4, L = 6; for (const [px, py, sx, sy] of [[c.x0 - g, c.y0 - g, 1, 1], [c.x1 + g, c.y0 - g, -1, 1], [c.x0 - g, c.y1 + g, 1, -1], [c.x1 + g, c.y1 + g, -1, -1]]) { x.moveTo(px + sx * L, py); x.lineTo(px, py); x.lineTo(px, py + sy * L); } }
+  x.stroke();
+  drawTitle(x); drawNotes(x);
+  fieldMs = performance.now() - t0;
+}
+function drawTitle(x) {
+  if (!tb || tb.life < .01) return;
+  const X0 = tb.x, Y0 = tb.y, w = TBW, h = TBH; x.globalAlpha = clamp(tb.life, 0, 1);
+  x.fillStyle = PAPER; x.fillRect(X0, Y0, w, h);
+  x.strokeStyle = INK2; x.lineWidth = 1.2; x.strokeRect(X0 + .5, Y0 + .5, w - 1, h - 1);
+  const rows = [['ITEM', 'DESCRIPTION', 'QTY']], cnt = { lift: 0, gate: 0, ramp: 0, helix: 0, fun: 0, ball: 0 };
+  for (const G of geoms) { if (!G.lift) continue; cnt.lift++; cnt.gate += G.gates.length; for (const s of G.tubes) if (s.kind === 'ramp') cnt.ramp++; cnt.helix += G.columns.length; cnt.fun += G.funnels.filter(f => f.f > .5).length; cnt.ball += G.m.balls.length; }
+  rows.push(['1', 'SCREW LIFT, 18 RPM', cnt.lift], ['2', 'GATE, HINGED', cnt.gate], ['3', 'RAMP 3.4°', cnt.ramp], ['4', 'HELIX', cnt.helix], ['5', 'FUNNEL', cnt.fun], ['6', 'MARBLE Ø9.2, GLASS', cnt.ball]);
+  const rh = 11, c1 = 28, c3 = 36; x.font = `8px ${MONO}`; x.textBaseline = 'middle';
+  x.lineWidth = .7; x.strokeStyle = INK3; x.beginPath();
+  for (let i = 1; i <= rows.length; i++) { x.moveTo(X0, Y0 + i * rh); x.lineTo(X0 + w, Y0 + i * rh); }
+  x.moveTo(X0 + c1, Y0); x.lineTo(X0 + c1, Y0 + rows.length * rh); x.moveTo(X0 + w - c3, Y0); x.lineTo(X0 + w - c3, Y0 + rows.length * rh); x.stroke();
+  rows.forEach((r, i) => { x.fillStyle = i ? INK : INK2; const yy = Y0 + i * rh + rh / 2 + .5; x.textAlign = 'center'; x.fillText(String(r[0]), X0 + c1 / 2, yy); x.textAlign = 'left'; x.fillText(r[1], X0 + c1 + 6, yy); x.textAlign = 'right'; x.fillText(String(r[2]), X0 + w - 6, yy); });
+  const yb = Y0 + rows.length * rh; x.strokeStyle = INK2; x.lineWidth = 1; x.beginPath(); x.moveTo(X0, yb); x.lineTo(X0 + w, yb); x.stroke();
+  x.fillStyle = INK; x.textAlign = 'left'; x.font = `bold 10px ${MONO}`; x.fillText('MARBLE RUN', X0 + 8, yb + 13);
+  x.font = `8px ${MONO}`; x.fillStyle = INK2; x.fillText('GENERAL ARRANGEMENT', X0 + 8, yb + 25);
+  x.strokeStyle = INK3; x.lineWidth = .7; x.beginPath(); x.moveTo(X0, yb + 33); x.lineTo(X0 + w, yb + 33);
+  const cols = [0, 78, 140, 190, w]; for (let i = 1; i < cols.length - 1; i++) { x.moveTo(X0 + cols[i], yb + 33); x.lineTo(X0 + cols[i], Y0 + h); } x.stroke();
+  const today = new Date(), mon = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][today.getMonth()];
+  const cells = [['DRAWN', `${String(today.getDate()).padStart(2, '0')} ${mon} ${today.getFullYear()}`], ['SCALE', '1 : 1'], ['SHEET', '1 / 1'], ['REV', 'B']];
+  cells.forEach(([k, v], i) => { const cx = X0 + cols[i] + 5; x.fillStyle = INK3; x.font = `6.5px ${MONO}`; x.fillText(k, cx, yb + 40); x.fillStyle = INK; x.font = `8px ${MONO}`; x.fillText(v, cx, yb + 51); });
+  x.font = `bold 8px ${MONO}`; x.fillStyle = INK2; x.textAlign = 'right'; x.fillText('TIDEWALL WORKS', X0 + w - 8, yb + 13);
+  x.globalAlpha = 1;
+}
+const NOTES = ['NOTES', '1. ALL RAMPS 3.4° UNLESS NOTED.', '2. MARBLES Ø9.2 GLASS, SHOWN HATCHED.', '3. LIFTS: ARCHIMEDES SCREW, 18 RPM.', '4. GATES OPEN IN TURN, LANE BY LANE.', '5. KEEP 16 CLEAR OF WINDOWS.'];
+function drawNotes(x) {
+  x.font = `8px ${MONO}`; x.textAlign = 'left'; x.textBaseline = 'top';
+  for (const f of fillers) {
+    const n = Math.min(NOTES.length, Math.floor((f.y1 - f.y0 - 6) / 11)); if (n < 2) continue;
+    for (let i = 0; i < n; i++) { const s = NOTES[i]; let t = s; while (t.length > 4 && x.measureText(t).width > f.x1 - f.x0 - 12) t = t.slice(0, -1); x.fillStyle = i ? INK2 : INK; x.fillText(t, f.x0 + 6, f.y0 + 4 + i * 11); }
+  }
+}
+
+/* ======================= loop ======================= */
+let running = false, lastT = 0, planDirty = true, inkDirty = true, errs = 0;
+function wake() { if (!running && !paused) { running = true; lastT = 0; requestAnimationFrame(loop); } }
+function loop(now) { try { loop0(now); } catch (e) { running = false; post('JSERR loop ' + e.message + ' ' + (e.stack || '').split('\n')[1]); if (++errs < 5) setTimeout(wake, 1000); } }
+function loop0(now) {
+  if (paused) { running = false; return; }
+  const dt = lastT ? Math.min((now - lastT) / 1000, .1) : 1 / 60; lastT = now; fpsEMA = fpsEMA ? fpsEMA * .95 + .05 / dt : 1 / dt;
+  if (planDirty) { planDirty = false; plan(); inkDirty = true; }
+  if (ease(dt)) inkDirty = true;
+  if (inkDirty) { inkDirty = false;
+    // where each marble is, as a piece of track and how far along it, before the track changes under it ...
+    for (const G of geoms) for (const b of G.m.balls) { const T = trackOf(G, b); if (!T) continue; const [sg, d] = onTrack(T, b.s); b.sid = sg.id; b.sf = sg.len ? d / sg.len : 0; b.sL = T.L; }
+    geoms = mods.map(m => Object.assign(geom(m), { m }));
+    // ... and the same place on the moved track, so marbles ride along with it
+    for (const G of geoms) for (const b of G.m.balls) { const T = trackOf(G, b); if (!T || b.sid === undefined) continue; const i = T.segs.findIndex(q => q.id === b.sid); b.s = i >= 0 ? T.cum[i] + b.sf * T.segs[i].len : b.s * T.L / (b.sL || T.L); } if (window.__popCheck) popCheck(); drawInk(); window.__twSettle && window.__twSettle(150); }
+  for (const G of geoms) stepBalls(G.m, G, dt);
+  if (window.__physCheck) physCheck();
+  requestAnimationFrame(loop);
+}
+// (debug) per module, its tubes this frame against last frame's, by name: the biggest jump of a tube's end, and the
+// longest tube that appeared all at once. Geometry should only ever move a little per frame
+const popLast = new Map(); window.__pops = { jump: 0, appear: 0, frames: 0, worst: '', big: 0 };
+function popCheck() {
+  const P2 = window.__pops; P2.frames++;
+  const ends = s => { const a = at(s, 0), b = at(s, s.len); return [a[0], a[1], b[0], b[1]]; };
+  for (const G of geoms) { const prev = popLast.get(G.m.id), cur = new Map(G.tubes.map(t => [t.key, ends(t)]));
+    if (prev) for (const t of G.tubes) { const c = cur.get(t.key), q = prev.get(t.key);
+      if (q) { const j = Math.max(Math.hypot(c[0] - q[0], c[1] - q[1]), Math.hypot(c[2] - q[2], c[3] - q[3])); if (j > P2.jump) { P2.jump = j; P2.worst = `jump m${G.m.id} ${t.key} ${j.toFixed(0)}`; } if (j > 45) { P2.big++; if ((P2.js = P2.js || []).length < 10) { const L = G.m.lanes[+((t.key.match(/^L(\d+)/) || [])[1])]; P2.js.push(`f${P2.frames} m${G.m.id} ${t.key} ${j.toFixed(0)} (${q[2].toFixed(0)},${q[3].toFixed(0)})->(${c[2].toFixed(0)},${c[3].toFixed(0)})` + (L ? ` p=${L.p.toFixed(2)} tp=${L.tp.toFixed(2)} g=${L.g.toFixed(2)} ${L.kind}${L.dying ? ' dying' : ''}${L.swap ? ' swap' : ''}` : '')); } } }
+      else if (t.len > P2.appear) { P2.appear = t.len; P2.worstA = `appear m${G.m.id} ${t.key} ${t.len.toFixed(0)}`; } }
+    if (!P2.dump && prev) { for (const [kk, c] of cur) { const q = prev.get(kk); if (q && kk.endsWith('x') && Math.hypot(c[2] - q[2], c[3] - q[3]) > 150) { P2.dump = { prev: [...prev.keys()].join(' '), cur: [...cur.keys()].join(' '), lanes: G.m.lanes.map(L => `p=${L.p.toFixed(3)} fun=${L.fun.toFixed(3)} tfun=${L.tfun} kf=${L.kf} g=${L.g.toFixed(2)} a=${L.a.toFixed(3)} b=${L.b.toFixed(3)} ${L.kind}`).join(' | '), box: JSON.stringify(G.box) }; break; } } }
+    popLast.set(G.m.id, cur); }
+}
+
+// (debug) speed by kind of track, marbles overlapping, and marbles away from any drawn tube (not in flight or a funnel)
+window.__phys = { speed: {}, overlap: 0, offTrack: 0, frames: 0, samples: [] };
+function physCheck() {
+  const Q = window.__phys; Q.frames++;
+  for (const G of geoms) {
+    const bs = G.m.balls.filter(b => b.sc > .9 && !b.dead && b.el.style.opacity !== '0');
+    for (const b of bs) {
+      const T = trackOf(G, b); if (!T) continue; const [sg, d] = onTrack(T, b.s), k = b.trk === 'lift' ? 'lift' : sg.kind;
+      const e = Q.speed[k] || (Q.speed[k] = { n: 0, sum: 0, max: 0 }); e.n++; e.sum += b.v; e.max = Math.max(e.max, b.v);
+      if (!sg.fall && sg.kind !== 'spiral' && sg.kind !== 'helix') {
+        let best = 1e9; for (const t of G.tubes) { if (t.k === 'L') { const vx = t.x1 - t.x0, vy = t.y1 - t.y0, L2 = vx * vx + vy * vy || 1, u = clamp(((b.x - t.x0) * vx + (b.y - t.y0) * vy) / L2, 0, 1); best = Math.min(best, Math.hypot(t.x0 + vx * u - b.x, t.y0 + vy * u - b.y)); } else if (t.k === 'A') best = Math.min(best, Math.abs(Math.hypot(b.x - t.cx, b.y - t.cy) - t.r)); }
+        if (best > 1.5) { Q.offTrack++; if (Q.samples.length < 8) Q.samples.push(`off ${b.trk}/${sg.kind} ${best.toFixed(1)}`); }
+      }
+    }
+    for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++) { const a = bs[i], c = bs[j];
+      if (Math.hypot(a.x - c.x, a.y3 - c.y3, a.z - c.z) < 2 * RB - 1.2) { Q.overlap++;
+        const kd = b => { const T = trackOf(G, b); return T ? onTrack(T, b.s)[0].kind : '?'; };
+        const T0 = trackOf(G, a), fun = T0 && T0.fun0 !== undefined ? ` fun0=${T0.fun0.toFixed(0)} fun1=${T0.fun1.toFixed(0)}` : '';
+        if (Q.samples.length < 16) Q.samples.push(`overlap ${a.trk}:${kd(a)} s=${a.s.toFixed(1)} (${a.x.toFixed(0)},${a.y.toFixed(0)}) / ${c.trk}:${kd(c)} s=${c.s.toFixed(1)} (${c.x.toFixed(0)},${c.y.toFixed(0)})${fun}`); } }
+  }
+}
+
+/* ======================= boot + host protocol ======================= */
+function build() {
+  VW = innerWidth; VH = innerHeight; W = Span.uw || VW; H = Span.uh || VH; OX = Span.x || 0; OY = Span.y || 0; K = devicePixelRatio;
+  cv.width = Math.round(VW * K); cv.height = Math.round(VH * K);
+  makeBall(); for (const m of mods) for (const b of m.balls) b.el.style.backgroundImage = ballURL;
+  drawPaper(); planDirty = true; inkDirty = true; wake();
+}
+let deskKey = '', lastWinMsg = null;
+const handle = m => {
+  if (m.t === 'pause') { paused = !!m.v; Span.paused(paused); if (!paused) wake(); return; }
+  if (m.t === 'desk') { const k = [m.i, m.x, m.y, m.w, m.h, JSON.stringify(m.fr || [])].join('|'); if (k === deskKey) return; deskKey = k;
+    Span.desk(m); SEED = m.i | 0; build(); if (lastWinMsg) handle(lastWinMsg); return; }
+  if (m.t === 'dicons') { const k = devicePixelRatio; icons = (m.r || []).map(([l, t, r, b]) => ({ x0: l / k, y0: t / k, x1: r / k, y1: b / k })).filter(z => z.x1 - z.x0 > 4 && z.y1 - z.y0 > 4); planDirty = true; inkDirty = true; wake(); return; }
+  if (m.t === 'windows') { lastWinMsg = m; const k = devicePixelRatio; if (m.live) liveUntil = performance.now() + 260;
+    setWindows(m.r.map(([l, t, r, b], i) => ({ x0: l / k, y0: t / k, x1: r / k, y1: b / k, name: (m.n || [])[i] || '', sm: !!(m.sm && m.sm[i]) })).filter(t => t.x1 - t.x0 >= 60 && t.y1 - t.y0 >= 40)); }
+};
+build();
+addEventListener('resize', () => { clearTimeout(window.__rz); window.__rz = setTimeout(build, 200); });
+window.__dbg = () => `mods=${mods.length} lanes=${mods.reduce((a, m) => a + m.lanes.length, 0)} balls=${mods.reduce((a, m) => a + m.balls.length, 0)} funnels=${geoms.reduce((a, G) => a + G.funnels.length, 0)} helices=${geoms.reduce((a, G) => a + G.columns.length, 0)} plan=${planMs.toFixed(1)}ms draw=${fieldMs.toFixed(1)}ms fps=${fpsEMA.toFixed(0)}`;
+const host = window.chrome && window.chrome.webview;
+if (host) { host.addEventListener('message', ev => handle(JSON.parse(ev.data))); host.postMessage('ready'); host.postMessage('nocursor'); }
+else handle({ t: 'windows', r: [[VW * .14 * K, VH * .2 * K, VW * .44 * K, VH * .6 * K], [VW * .62 * K, VH * .34 * K, VW * .86 * K, VH * .66 * K]], n: ['Safari', 'Notes'] });
+</script>
+</body>
+</html>
