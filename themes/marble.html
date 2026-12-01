@@ -86,6 +86,7 @@ const WHEEL_W = 1.5, WHEEL_N = 6, WHEEL_R = 21;   // a pocket wheel's turning sp
 const CH_N = 8, CH_SP = 13, CH_L0 = 34, CH_L1 = 15, CH_X = 24, CH_FOOT = 16;   // (CH_FOOT: how far below a row's room its chimes may hang, over the exit)   // chime tubes: how many, their spacing, longest and shortest, the room they need below
 const PIN_H = 17, PIN_T = .27;               // a pin cascade: the drop from pin to pin, and each hop's time in the air
 const COLL_E = .85, COLL_V = 6, SHELF_Q = 4;  // marbles knocking: restitution, the least closing speed that counts, a knock-on shelf's queue
+const TEST_ALL = /[?&]v=all(&|$)/.test(location.search);   // (testing: every spiral lane gets its loops)
 const WL_MAX = 40;                         // a wheel lift's largest radius (a taller lift is two sprockets and a chain)
 const SCREW_P = 12;                        // the screw's pitch: a marble rides between two flights
 const GROW = 480;                        // lanes grow (or fold back) this many px of track a second, at most
@@ -160,9 +161,9 @@ function plan() {
   if (ci !== null) { const [x, y] = corners[ci]; obs.push({ x0: x - 8, y0: y - 8, x1: x + TBW + 8, y1: y + TBH + 8 }); }
   const rects = freeRects(A, obs).map(r => ({ x0: r.x0 + GAP, y0: r.y0 + GAP, x1: r.x1 - GAP, y1: r.y1 - GAP }));
   const big = r => (r.x1 - r.x0 >= 112 && r.y1 - r.y0 >= 58) || (r.x1 - r.x0 >= 78 && r.y1 - r.y0 >= 170);   // (narrow and tall: a pin cascade)
-  const want = rects.filter(big);
+  const want = rects.filter(r => big(r) && fitsMachine(r));
   // (each eases in and out; a strip that changes shape keeps its drawing while the drawing still fits)
-  const cand = rects.filter(r => !big(r)).map(fillerFor).filter(Boolean), keep = new Set();
+  const cand = rects.filter(r => !want.includes(r)).map(fillerFor).filter(Boolean), keep = new Set();
   for (const c of cand) { let best = null, bs = .3;
     for (const f of fillers) if (!keep.has(f) && f.tlife > 0 && f.kind === c.kind && f.sig === c.sig) { const q = iou(c, f); if (q > bs) { bs = q; best = f; } }
     if (best) { Object.assign(best, { x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 }); keep.add(best); } else { c.life = 0; c.tlife = 1; c.seq = ++fillSeq; fillers.push(c); keep.add(c); } }
@@ -179,7 +180,7 @@ function plan() {
     { const seed = (SEED * 31 + modSeq * 17 + 17) >>> 0; mods.push({ id: ++modSeq, t: r, side: 0, tside: 0, lanes: [], life: 0, tlife: 1, balls: [], rr: 0, seed, wl: r.x1 - r.x0 >= 230 && ((seed >>> 5) & 3) < 2 }); } });
   const live = isLive();
   for (const m of mods) if (m.tlife > 0) {
-    m.wl = m.t.x1 - m.t.x0 >= (m.wl ? 190 : 230) && ((m.seed >>> 5) & 3) < 2;   // (a wheel lift only in a wide module; a narrowed one's wheel shrinks back into a plain corner)
+    m.wl = m.t.x1 - m.t.x0 >= (m.wl ? 190 : 230) && m.t.y1 - m.t.y0 >= (m.wl ? 100 : 110) && ((m.seed >>> 5) & 3) < 2;   // (a wheel lift only in a wide module; a narrowed one's wheel shrinks back into a plain corner)
     // the lift goes on the side against the sheet's edge, if one is, else on the left; a module keeps its side for
     // good (a lift that changed sides would flip the whole module over at once)
     if (!m.d) { const touchL = m.t.x0 <= A.x0 + GAP + 1, touchR = m.t.x1 >= A.x1 - GAP - 1; m.tside = m.side = touchR && !touchL ? 1 : 0;
@@ -192,7 +193,7 @@ function plan() {
       m.lanes.push({ a: 1, b: 1, ta: 1, tb: 1, fun: 0, tfun: 0, p: 0, tp: 0, g: 0, kf: 2 + ((m.seed >> i) & 1), wantsF: ((m.seed >> (i % 7)) + i) % 3 === 0, kind: null, flap: 0,
         near: m.t.y1 - m.t.y0 < 150, seg: 6 + 2 * ((m.seed >> (i + 3)) % 3), jf: 0, wf: 0, wPhase: 0 });
       { const L = m.lanes[i], hsh = ((m.seed >>> (i * 3 + 1)) ^ (m.seed >>> 11)) & 7;   // (its mechanisms, from the seed)
-        L.jPick = [-1, 0, 1, 2, 0, 1, 2, 3][hsh]; L.wPick = [1, -1, 0, 2, 0, 1, -1, 3][(hsh + 5) & 7]; L.cPick = [1, -1, 0, 2, 1, -1, 2, 0][(hsh + 3) & 7]; L.vPick = [0, 1, -1, 2, 0, 1, 2, -1][(hsh + 1) & 7]; L.qPick = [2, 0, -1, 1, 0, 2, 1, 0][(hsh + 6) & 7]; L.qk = -1; L.qf = 0; L.jk = L.wk = L.ck = L.vk = -1; L.cf = L.vf = 0; L.loopy = ((m.seed >>> (i + 5)) & 3) !== 0; } }   // (in a short module the gate is by the lift and the ramp runs out the whole way)
+        L.jPick = [-1, 0, 1, 2, 0, 1, 2, 3][hsh]; L.wPick = [1, -1, 0, 2, 0, 1, -1, 3][(hsh + 5) & 7]; L.cPick = [1, -1, 0, 2, 1, -1, 2, 0][(hsh + 3) & 7]; L.vPick = [0, 1, -1, 2, 0, 1, 2, -1][(hsh + 1) & 7]; L.qPick = [2, 0, -1, 1, 0, 2, 1, 0][(hsh + 6) & 7]; L.qk = -1; L.qf = 0; L.jk = L.wk = L.ck = L.vk = -1; L.cf = L.vf = 0; L.loopy = TEST_ALL || ((m.seed >>> (i + 5)) & 3) !== 0; } }   // (in a short module the gate is by the lift and the ramp runs out the whole way)
     const nT = Math.max(n, m.lanes.filter(L => !L.collapse).length);
     m.lanes.forEach((L, i) => { L.dying = i >= n; if (!L.collapse) { L.ta = i / nT; L.tb = (i + 1) / nT; } if (!L.kind) L.kind = kindFor(F, L.ta, L.tb); });
     m.lanes.forEach((L, i) => {
@@ -355,7 +356,7 @@ function laneOf(F, fa, fb, li, kind, near) {
   } else if (kind === 'helix') {
     const R = clamp(w / 2 - 8, 10, 72), Rm = R - RB - 3, dc = (la + lb) / 2;
     Object.assign(Ln, { R, Rm, Ri: Math.max(7, R * .3), ry: KPROJ * R, dc, dg: dc + Rm, ph: Math.max(36, R * .55 + 26) });
-    Ln.RLw = Math.min(24, Rm - TUBE - 5); Ln.RL = Math.max(8, Ln.RLw);           // (a loop-the-loop between the spirals' drops)
+    Ln.RLw = Math.min(24, Rm - TUBE - 4 - LOOP_DX / 2); Ln.RL = Math.max(8, Ln.RLw);           // (a loop-the-loop between the spirals' drops)
     Ln.HS = 2 * KPROJ * R + 2 * Ln.RL + 1.5 * TUBE + 22;
     Ln.SU = 2 * Math.max(1, Math.round((Ln.HS + 2 * Rm + 2 * PI * Ln.RL) / (2 * PI * Rm)));
   } else {
@@ -456,23 +457,28 @@ function helixFit(Ln, SEGH, yb, L) {
 // a loop-the-loop stage between two spirals: down from the spiral's end, round onto a run across the column, once
 // round the loop at its middle (energy carries it over the top), and down the far side into the next spiral, which
 // starts on that side. side: which edge the spiral ended on
+const LOOP_DX = TUBE, LOOP_N = 72;          // a loop's sideways shift (its way out passes in front of its way in), its points
+const fallTo = (x, y0, y1, v) => segQ([[x, y0, false], [x, y1, false]], 'fall', { fall: { y0: y0 - v * v / (2 * GRAV), vx: 1 } });
 function loopStage(Ln, cx, side, yEnd, ybEnd) {
-  const Rm = Ln.Rm, RL = Ln.RL, xA = cx + side * Rm, xB = cx - side * Rm, hx = -side, sl = SL_R;
-  const ph = hx > 0 ? Math.atan(sl) : PI - Math.atan(sl), runY = x => yRun + sl * (x - cx) * hx;
+  const Rm = Ln.Rm, RL = Ln.RL, xA = cx + side * Rm, xB = cx - side * Rm, hx = -side, sl = SL_R, a = Math.atan(sl);
+  const ph = hx > 0 ? a : PI - a, runY = x => yRun + sl * (x - cx) * hx;
   const yRun = ybEnd + KPROJ * Ln.R + 10 + 2 * RL + TUBE;          // (the run at the loop's foot, clear of the spiral's bottom)
   const [b1x, b1y] = endOf(turn(0, 0, PI / 2, ph, BEND, 'bend')), xb1 = xA + b1x, ys = runY(xb1) - b1y;
-  const drop1 = segL(xA, yEnd, xA, ys, 'drop'), bend1 = turn(xA, ys, PI / 2, ph, BEND, 'bend');
-  const run1 = segL(xb1, runY(xb1), cx, yRun, 'run');
-  const sgn = hx > 0 ? -1 : 1, ccx = cx + RL * Math.cos(ph + sgn * PI / 2), ccy = yRun + RL * Math.sin(ph + sgn * PI / 2), a0 = ph - sgn * PI / 2;
-  const loop = segA(ccx, ccy, RL, a0, a0 + sgn * 2 * PI, 'loop');
-  const [b2x] = endOf(turn(0, 0, ph, PI / 2, BEND, 'bend')), xr2 = xB - b2x;
-  const run2 = segL(cx, yRun, xr2, runY(xr2), 'run'), bend2 = turn(xr2, runY(xr2), ph, PI / 2, BEND, 'bend');
-  const [dx, dy] = endOf(bend2), ybNext = yRun + TUBE / 2 + 12 + KPROJ * Ln.R;
-  const drop2 = segL(dx, dy, dx, Math.max(dy + .5, ybNext - RB - 1), 'drop');
+  const yMouth = Math.min(ys - 2, yEnd + 11);                     // (off the slide's end, a short fall into a bell-mouthed tube)
+  const f1 = fallTo(xA, yEnd, yMouth, 120), drop1 = segL(xA, yMouth, xA, ys, 'drop'), bend1 = turn(xA, ys, PI / 2, ph, BEND, 'bend');
+  const bx = cx - hx * LOOP_DX / 2, run1 = segL(xb1, runY(xb1), bx, runY(bx), 'run');
+  // the loop: round from its foot, over the top, and down a tube's width further on, so its way out crosses in front
+  const t = [hx * Math.cos(a), Math.sin(a)], n = [hx * Math.sin(a), -Math.cos(a)], B = [bx, runY(bx)], pts = [];
+  for (let i = 0; i <= LOOP_N; i++) { const th = 2 * PI * i / LOOP_N, u = RL * Math.sin(th) + LOOP_DX * th / (2 * PI), w = RL * (1 - Math.cos(th)); pts.push([B[0] + t[0] * u + n[0] * w, B[1] + t[1] * u + n[1] * w, false]); }
+  const loop = Object.assign(segQ(pts, 'loop'), { loop: true, sep: true });
+  const [ex, ey] = pts[LOOP_N], [b2x] = endOf(turn(0, 0, ph, PI / 2, BEND, 'bend')), xr2 = xB - b2x;
+  const run2 = segL(ex, ey, xr2, runY(xr2), 'run'), bend2 = turn(xr2, runY(xr2), ph, PI / 2, BEND, 'bend');
+  const [dx, dy] = endOf(bend2), ybNext = yRun + TUBE / 2 + 12 + KPROJ * Ln.R, yOpen = Math.max(dy + .5, ybNext - RB - 9);
+  const drop2 = segL(dx, dy, dx, yOpen, 'drop'), f2 = fallTo(dx, yOpen, Math.max(yOpen + .5, ybNext - RB - 1), 160);   // (onto the next slide from just above it)
   const vIn = Math.max(Math.sqrt(130 * 130 + 2 * G57 * Math.max(0, yRun - yEnd)), Math.sqrt(GRAV * RL * 1.3 + 4 * G57 * RL));
-  run1.kick = loop.kick = { vL: vIn, ly: yRun, hard: false }; loop.kick = { vL: vIn, ly: yRun, hard: true };
-  const pieces = [[drop1, 'd1'], [bend1, 'b1'], [run1, 'r1'], [loop, 'lp'], [run2, 'r2'], [bend2, 'b2'], [drop2, 'd2']];
-  return { pieces, len: pieces.reduce((a, [q]) => a + q.len, 0), ybNext, ccx, ccy };
+  run1.kick = { vL: vIn, ly: B[1], hard: false }; loop.kick = { vL: vIn, ly: B[1], hard: true };
+  const pieces = [[f1, 'f1'], [drop1, 'd1'], [bend1, 'b1'], [run1, 'r1'], [loop, 'lp'], [run2, 'r2'], [bend2, 'b2'], [drop2, 'd2'], [f2, 'f2']];
+  return { pieces, len: pieces.reduce((s2, [q]) => s2 + q.len, 0), ybNext, ccx: B[0] + t[0] * LOOP_DX / 2 + n[0] * RL, ccy: B[1] + t[1] * LOOP_DX / 2 + n[1] * RL, mouth: [xA, yMouth, PI / 2] };
 }
 function fitLane(F, Ln, L, o) {               // how far a lane grows: to the end of the last row (or half turn) that fits
   if (Ln.kind === 'helix') return 2 * Math.floor(helixFit(Ln, L.seg || 8, Ln.yc + RB + 1, L) / 2);
@@ -512,21 +518,25 @@ function laneTrack(G, F, Ln, L, li, push) {
       if (si > 0 && L.loopOn) {                                 // a loop-the-loop stage, drawn along as it grows
         const S = loopStage(Ln, cx, Math.cos(thS) > 0 ? 1 : -1, endOf(last)[1], yb), u = Math.min(1, (pEnd - done) / Ln.SU);
         let keep = S.len * u;
-        for (const [q, key] of S.pieces) { if (keep <= .05) break; last = put(keep >= q.len ? q : Object.assign(trim(q, keep), { kick: q.kick }), `ls${si}${key}`); keep -= q.len; }
+        for (const [q, key] of S.pieces) { if (keep <= .05) break; const qq = keep >= q.len ? q : Object.assign(trim(q, keep), { kick: q.kick, loop: q.loop, sep: q.sep, fall: q.fall });
+          if (q.kind === 'fall') { qq.id = `ls${si}${key}`; segs.push(qq); G.falls.push(qq); last = qq; } else last = put(qq, `ls${si}${key}`);
+          if (key === 'd1') G.bells.push({ mouth: S.mouth, f: 1 }); keep -= q.len; }
         if (u > .55) G.loops.push({ cx: S.ccx, cy: S.ccy, r: Ln.RL, f: Math.min(1, (u - .55) / .45) });
         if (u < 1) break;
         done += Ln.SU; yb = S.ybNext; thS += PI; part = Math.min(SEGH, pEnd - done); if (part < .003) break;
       } else if (si > 0) {                                      // the drop between two spirals grows in first (a third of a half-turn)
         const dl = HDROP * Math.min(1, part * 3), [qx, qy] = endOf(last);
-        if (dl > .2) last = put(segL(qx, qy, qx, qy + dl, 'drop'), `hd${si}`);
+        if (dl > .2) { const f = fallTo(qx, qy, qy + dl, 120); f.id = `hd${si}`; segs.push(f); G.falls.push(f); last = f; }   // (a short fall from one slide's end onto the next)
         yb += dl; part = part <= 1 ? Math.max(0, part - 1 / 3) * 1.5 : part; if (part < .003) break;
       }
       const sg = si % 2 ? -sg0 : sg0, phiEnd = part * PI, pts = [], n = Math.max(2, Math.ceil(phiEnd / (PI / 24)));
       for (let i = 0; i <= n; i++) { const phi = phiEnd * i / n, th = thS + sg * phi, yt = yb + Ln.ph * phi / (2 * PI) - RB - 1, z = Ln.Rm * Math.sin(th); pts.push([cx + Ln.Rm * Math.cos(th), yt + KPROJ * z, z < -1e-6, z, yt]); }
       last = Object.assign(segQ(pts, 'helix'), { rc: Ln.Rm, id: `hx${si}` }); segs.push(last);
-      G.ribbons.push({ cx, yb, R: Ln.R, Ri: Ln.Ri, ph: Ln.ph, th0: thS, sg, phiEnd, L, top: si ? yb - 8 : F.yD(Ln.dc) + TUBE / 2 });
+      G.ribbons.push({ hang: si === 0, cx, yb, R: Ln.R, Ri: Ln.Ri, ph: Ln.ph, th0: thS, sg, phiEnd, L, top: si ? yb - 8 : F.yD(Ln.dc) + TUBE / 2 });
       yb += Ln.ph * phiEnd / (2 * PI); done += Math.min(SEGH, pEnd - done); si++;
     }
+    if (last.kind === 'helix') { const e = at(last, last.len), fl = 11 * clamp(1 - Math.abs(e[5] || 0) / 3, 0, 1);   // (only once a turn ends at the column's edge)
+      if (fl > .3) { const f = fallTo(e[0], e[1], e[1] + fl, 140); f.id = 'hxo'; segs.push(f); G.falls.push(f); last = f; if (fl > 8) G.bells.push({ mouth: [e[0], e[1] + fl, PI / 2], f: 1 }); } }
     L.stepLen = PI * Ln.Rm;
   } else if (L.kind === 'pins') {
     // the marble leaves the chute's open end onto the first pin and hops from pin to pin, side to side, bouncing back
@@ -676,7 +686,9 @@ function geom(m) {
   const top = turn(fx, yTop + RL, -PI / 2, F.hD, RL, 'lift');
   if (m.wl || RL > BEND + .3) G.lw = { cx: X(RL), yb: fy, yt: yTop + RL, R: RL, dir, up: up.len, foot: foot.len, f: m.wl ? 1 : clamp((RL - BEND) / 5, 0, 1) };   // (the sprockets' centres; one wheel when they meet)
   else { push(foot, 'fb'); push(up, 'up'); push(top, 'tb'); }
-  G.lift = track([foot, up, top]); G.liftX = lx; G.liftY = [yTop, yFoot];
+  const feedD = G.lw ? RL + RB + 3 : 0, feed = feedD ? segL(X(RL + feedD), F.yT(RL + feedD), X(RL), yFoot, 'lift') : null;   // (a wheel lift's queue waits clear of the wheel)
+  if (feed) push(feed, 'fd');
+  G.lift = track(feed ? [feed, foot, up, top] : [foot, up, top]); G.liftOff = (feed ? feed.len : 0) + foot.len; G.liftX = lx; G.liftY = [yTop, yFoot];
   const [dx0, dy0] = endOf(top);
   // the lanes, each off a gate on the distributor
   // the distributor runs to the last lane's gate and turns down into it (an elbow: the last lane needs no gate); it
@@ -704,14 +716,15 @@ function geom(m) {
   const dist = segL(dx0, dy0, X(dEnd), F.yD(dEnd), 'dist'); push(dist, 'dist'); G.dist = track([dist]);
   // the trough starts at the farthest drop into it: it reaches out to a drop as fast as modules move (so a drop always
   // lands on it), and draws back at the growth pace
-  const tWant = clamp(G.lanes.reduce((a, T) => Math.max(a, T.mergeD + 10), RL + 24), RL + 24, far);
+  const dF = RL + feedD, tLo = dF + 14, mFar = G.lanes.reduce((a, T) => Math.max(a, T.mergeD), 0);
+  const tWant = clamp(Math.max(mFar, tLo), tLo, far);
   if (m.trE === undefined) m.trE = tWant;
   m.trE += clamp(tWant - m.trE, -GROW * frameDt, 2400 * frameDt); if (Math.abs(tWant - m.trE) > .3) m.distMoving = true;
-  const tFar = clamp(m.trE, RL + 24, far);
-  const trough = segL(X(tFar), F.yT(tFar), X(RL), yFoot, 'trough'); push(trough, 'tr'); G.trough = track([trough]);
+  const tFar = clamp(m.trE, tLo, far);
+  const trough = segL(X(tFar), F.yT(tFar), X(dF), F.yT(dF), 'trough'); push(trough, 'tr'); G.trough = track([trough]);
   const sec = Math.hypot(1, SL_T); for (const T of G.lanes) T.merge = Math.max(0, (tFar - T.mergeD) * sec);
   if (!joined) G.caps.push([X(dEnd), F.yD(dEnd)]);
-  G.caps.push([X(tFar), F.yT(tFar)]);
+  if (tFar > mFar + .5) G.caps.push([X(tFar), F.yT(tFar)]);
   for (const gt of G.gates) gt.last = Math.abs(gt.dg - lastD) < .5;
   G.box = b;
   return G;
@@ -832,7 +845,7 @@ function stepBalls(m, G, dt) {
   // a new module starts running: its marbles in the lift's slots and along the distributor. Later additions come out of
   // the trough's far end one at a time; ones too many leave by the lift's foot
   if (!m.started) { m.started = true;
-    m.scPh = 0; const LP = liftPitch(m, G), s0 = ((G.lift.segs[0].len + LP / 2) % LP), st = LP * Math.max(1, Math.round(2 * SCREW_P * 2 / LP));
+    m.scPh = 0; const LP = liftPitch(m, G), s0 = ((G.liftOff + LP / 2) % LP), st = LP * Math.max(1, Math.round(2 * SCREW_P * 2 / LP));
     for (let s = s0 + LP * Math.floor((G.lift.L - LIFT_P - s0) / LP); s > LIFT_P && m.balls.length < m.nb; s -= st) { const b = newBall(); b.trk = 'lift'; b.s = s; b.v = VLIFT; m.balls.push(b); }
     if (R.length) for (let s = G.dist.L - 40; s > 10 && m.balls.length < m.nb; s -= 34) { const b = newBall(); b.trk = 'dist'; b.s = s; b.v = 50; b.L = pick(); m.balls.push(b); } }
   if (m.balls.filter(q => !q.dead).length < m.nb && !m.balls.some(b => b.trk === 'trough' && b.s < SP * 1.2 + RB)) { const b = newBall(); b.trk = 'trough'; b.s = RB + 1; b.v = 30; m.balls.push(b); }
@@ -891,7 +904,7 @@ function stepBalls(m, G, dt) {
     const loopT = G.lift.L / VLIFT + G.dist.L / 50 + G.lanes.reduce((a, T) => a + T.L, 0) / Math.max(1, G.lanes.length) / 110 + G.trough.L / 60;
     const liftP = clamp(loopT * VLIFT / Math.max(1, m.nb), LIFT_P, 160);
     const lowest = m.balls.reduce((a, b) => b.trk === 'lift' ? Math.min(a, b.s) : a, 1e9);
-    const LP = liftPitch(m, G), sStar = (G.lift.segs[0].len + (m.scPh || 0) + LP / 2) % LP;   // (where a marble would sit in the pitch, or a pocket, at the foot)
+    const LP = liftPitch(m, G), sStar = (G.liftOff + (m.scPh || 0) + LP / 2) % LP;   // (where a marble would sit in the pitch, or a pocket, at the foot)
     if (lowest >= liftP && !hold && sStar < VLIFT * h + 1e-6) {
       let lead = null; for (const b of m.balls) if (b.trk === 'trough' && !b.dead && b.s >= G.trough.L - .5 && (!lead || b.s > lead.s)) lead = b;
       if (lead) {
@@ -1014,7 +1027,7 @@ function drawRibbon(o, rb) {
   const w2 = Math.max(4, Ri - 2), bot = yb + ph * phiEnd / (2 * PI) + KPROJ * Ri + 6, t0 = Math.min(top, yb - 6);
   o.globalCompositeOperation = 'destination-out'; o.fillRect(cx - w2, t0, 2 * w2, bot - t0); o.globalCompositeOperation = 'source-over';
   o.strokeStyle = INK2; o.lineWidth = 1; o.beginPath(); o.moveTo(cx - w2, t0); o.lineTo(cx - w2, bot); o.moveTo(cx + w2, t0); o.lineTo(cx + w2, bot); o.stroke();
-  o.strokeStyle = INKC; o.lineWidth = 1; o.strokeRect(cx - w2 - 2.5, t0 - 1, 2 * w2 + 5, 3); o.strokeRect(cx - w2 - 2.5, bot, 2 * w2 + 5, 3);
+  o.strokeStyle = INKC; o.lineWidth = 1; o.strokeRect(cx - w2 - 2.5, rb.hang ? t0 + 1.5 : t0 - 1, 2 * w2 + 5, 3); o.strokeRect(cx - w2 - 2.5, bot, 2 * w2 + 5, 3);
   half(near);
   o.strokeStyle = INKC; o.lineWidth = 1.15; o.beginPath();                  // the slide's two ends
   for (const ph0 of [0, phiEnd]) { const a = P(Ri, ph0), b = P(R, ph0), b2 = P(R, ph0, RAIL); o.moveTo(a[0], a[1]); o.lineTo(b[0], b[1]); o.lineTo(b2[0], b2[1]); }
@@ -1051,7 +1064,7 @@ function drawInk() {
   // one layer: hidden lines first (a helix's far side, its column), then every tube at once (so junctions open into
   // each other): the walls stroked wide, the bore cut out, which also takes away whatever hidden line it passes over
   off.width = cv.width; off.height = cv.height; const o = octx; o.setTransform(K, 0, 0, K, 0, 0); o.lineCap = 'butt'; o.lineJoin = 'round';
-  o.beginPath(); for (const G of geoms) for (const s of G.tubes) segPath(o, s);
+  o.beginPath(); for (const G of geoms) for (const s of G.tubes) if (!s.sep) segPath(o, s);
   o.strokeStyle = INKC; o.lineWidth = TUBE; o.stroke();
   o.globalCompositeOperation = 'destination-out'; o.strokeStyle = '#000'; o.lineWidth = BORE; o.stroke(); o.globalCompositeOperation = 'source-over';
   o.strokeStyle = INKC; o.lineWidth = 1.4; o.beginPath();                 // the closed ends: the distributor's and the trough's
@@ -1061,10 +1074,20 @@ function drawInk() {
   for (const G of geoms) for (const w of G.wheels) { const rg = w.r + (TUBE + BORE) / 4; o.moveTo(w.cx + rg * Math.cos(w.a0), w.cy + rg * Math.sin(w.a0)); o.arc(w.cx, w.cy, rg, w.a0, w.a1, w.a1 < w.a0); }
   o.stroke();
   o.lineWidth = 1.1; o.beginPath();                                       // a catcher's bell mouth
-  for (const G of geoms) for (const j of G.bells) { const [mx, my, ph] = j.mouth, c = Math.cos(ph), s2 = Math.sin(ph), fl = 4.5 * j.f, bk = 8 * j.f;
+  for (const G of geoms) for (const j of G.bells) { const [mx, my, ph] = j.mouth, c = Math.cos(ph), s2 = Math.sin(ph), fl = 3.6 * j.f, bk = 4.5 * j.f;
     for (const sd of [-1, 1]) { const ex = mx - s2 * sd * TUBE / 2, ey = my + c * sd * TUBE / 2; o.moveTo(ex, ey);
       o.quadraticCurveTo(ex - c * bk * .6, ey - s2 * bk * .6, ex - c * bk - s2 * sd * fl, ey - s2 * bk + c * sd * fl); } }
   o.stroke();
+  for (const G of geoms) for (const q of G.tubes) if (q.loop) {
+    // (the front half runs on a couple of pixels into what it joins at each end, so no seam shows where it was cut)
+    const P = q.pts, hb = Math.min(P.length - 1, LOOP_N / 2), ext = (A, B2, d) => { const L2 = Math.hypot(A[0] - B2[0], A[1] - B2[1]) || 1; return [A[0] + (A[0] - B2[0]) / L2 * d, A[1] + (A[1] - B2[1]) / L2 * d]; };
+    // (strokes run on past a cut so they cover its anti-aliased edge; a clearing stops short of the stroke laid over it)
+    const line = (i0, i1, e0, e1) => { o.beginPath(); const a0 = e0 ? ext(P[i0], P[i0 + 1], e0) : P[i0]; o.moveTo(a0[0], a0[1]); for (let i = i0 + 1; i <= i1; i++) o.lineTo(P[i][0], P[i][1]); if (e1) { const e = ext(P[i1], P[i1 - 1], e1); o.lineTo(e[0], e[1]); } };
+    const tube = (i0, i1, e0, e1) => { line(i0, i1, e0, e1); o.strokeStyle = INKC; o.lineWidth = TUBE; o.stroke();
+      line(i0, i1, e0 && e0 + 2, e1 && e1 + 2); o.globalCompositeOperation = 'destination-out'; o.lineWidth = BORE; o.stroke(); o.globalCompositeOperation = 'source-over'; };   // (the bore cut runs on further still)
+    tube(0, hb, 2, 0);
+    if (P.length - 1 > hb + 1) { line(hb, P.length - 1, 0, 0); o.globalCompositeOperation = 'destination-out'; o.lineWidth = TUBE + 1; o.stroke(); o.globalCompositeOperation = 'source-over'; tube(hb, P.length - 1, 1.5, 2); }
+  }
   for (const G of geoms) for (const rb of G.ribbons) drawRibbon(o, rb);
   x.globalAlpha = .86; x.setTransform(1, 0, 0, 1, 0, 0); x.drawImage(off, 0, 0); x.setTransform(K, 0, 0, K, 0, 0); x.globalAlpha = 1;
   // gates: a small actuator housing on the rail over each one that chooses (the hinged flap is the moving part)
@@ -1186,6 +1209,16 @@ function drawTitle(x) {
 const NOTES = ['NOTES', '1. ALL RAMPS 3.4° UNLESS NOTED.', '2. MARBLES Ø9.2 GLASS, SHOWN HATCHED.', '3. LIFTS: ARCHIMEDES SCREW, 18 RPM.', '4. GATES OPEN IN TURN, LANE BY LANE.', '5. KEEP 16 CLEAR OF WINDOWS.'];
 const REVS = [['A', 'FIRST ISSUE'], ['B', 'SPIRAL SLIDES, FUNNELS'], ['C', 'JUMPS, WHEELS, LOOPS'], ['D', 'CHIMES, WAVE TRACK, PINS'], ['E', 'KNOCK-ON SHELVES']];
 // what a strip with no room for a machine shows, by its shape: notes, the revisions, a scale bar, or section views
+// whether a rectangle can hold a machine worth having: at least a row of ramp, a couple of spiral turns or a few pins
+// (else the lift, rail and trough would just make a ring with nothing on it)
+function fitsMachine(r) {
+  const F = frameOf(r, 0, BEND), kind = kindFor(F, 0, 1), Ln = laneOf(F, 0, 1, 0, kind, r.y1 - r.y0 < 150);
+  if (Ln.lb - Ln.la < 20) return false;
+  if (kind === 'helix') return helixFit(Ln, 8, Ln.yc + RB + 1, null) >= 2;
+  if (kind === 'pins') return (Ln.yLim - Ln.yc - 10) / PIN_H >= 3;
+  if (!(Ln.full >= 60)) return false;
+  return fitLane(F, Ln, { tfun: 0, kf: 99, jk: -1, wk: -1, ck: -1, vk: -1, qk: -1 }, { jf: 0, wf: 0 }) >= .5;
+}
 function fillerFor(r) {
   const w = r.x1 - r.x0, h = r.y1 - r.y0, f = { x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1 };
   if (w >= 150 && h >= 40) return Object.assign(f, { kind: 'notes', sig: Math.min(NOTES.length, Math.floor((h - 6) / 11)) });
