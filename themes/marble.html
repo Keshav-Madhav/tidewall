@@ -202,7 +202,7 @@ function plan() {
       // folds back to its gate at rest and grows again as the other kind
       const want2 = kindFor(F, L.ta, L.tb), w = (L.tb - L.ta) * F.span;
       if (!live && want2 !== L.kind && (L.kind === 'pins' || want2 === 'pins' || (L.kind === 'helix' ? w > 190 : w < 120))) L.swap = want2;
-      if (L.kind === 'helix' && !L.swap) { const LnH = laneOf(F, L.ta, L.tb, i, 'helix', L.near), want = L.loopy && LnH.RLw >= (L.loopOn ? 10 : 12);
+      if (L.kind === 'helix' && !L.swap) { const LnH = laneOf(F, L.ta, L.tb, i, 'helix', L.near), want = L.loopy && LnH.RLw >= (L.loopOn ? 14 : 16);   // (a smaller loop is all crossing, a pig's tail)
         if (L.p < .002 && L.g < .002) L.loopOn = want; else if (!live && want !== !!L.loopOn) L.swap = 'helix'; }
       if (L.swap) { L.tp = 0; L.tfun = 0; L.tj = L.tw = L.tc = L.tv = L.tq = 0; return; }
       const Ln = laneOf(F, L.ta, L.tb, i, L.kind, L.near);
@@ -1120,10 +1120,11 @@ function drawInk() {
   x.setLineDash([3, 3]); x.strokeStyle = INK3; x.lineWidth = .8; x.beginPath();
   for (const G of geoms) for (const s of G.falls) segPath(x, s); x.stroke(); x.setLineDash([]);
   // knock-on shelves: a stop across the bottom of the bore at the row's end
-  x.strokeStyle = INKC; x.lineWidth = 1.6; x.beginPath();
-  for (const G of geoms) for (const q of G.shelves) { const c = Math.cos(q.ph), s2 = Math.sin(q.ph), nx = -s2, ny = c, sd = ny > 0 ? 1 : -1, e = BORE / 2 - .2;
-    x.moveTo(q.x + nx * sd * e, q.y + ny * sd * e); x.lineTo(q.x + nx * sd * (e - 5.5 * q.f), q.y + ny * sd * (e - 5.5 * q.f)); }
-  x.stroke();
+  x.fillStyle = INKC; x.beginPath();                            // (a stop block on the bore's floor, sloped back to the line)
+  for (const G of geoms) for (const q of G.shelves) { const c = Math.cos(q.ph), s2 = Math.sin(q.ph), nx = -s2, ny = c, sd = ny > 0 ? 1 : -1, e = BORE / 2, hgt = 4.6 * q.f, bk = 4.5 * q.f;
+    const fx = q.x + nx * sd * e, fy = q.y + ny * sd * e;
+    x.moveTo(fx + c * 1.2, fy + s2 * 1.2); x.lineTo(fx + c * 1.2 - nx * sd * hgt, fy + s2 * 1.2 - ny * sd * hgt); x.lineTo(fx - c * bk, fy - s2 * bk); x.closePath(); }
+  x.fill();
   // pin cascades: each pin a small boss
   x.strokeStyle = INKC; x.lineWidth = 1; x.fillStyle = PAPER;
   for (const G of geoms) for (const [px, py] of G.pins) { x.globalAlpha = clamp(G.m.life, 0, 1); x.beginPath(); x.arc(px, py, 2.2, 0, 2 * PI); x.fill(); x.stroke(); }
