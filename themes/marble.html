@@ -33,6 +33,7 @@
   #balls s em { position: absolute; left: 0; top: 0; width: 100%; background-repeat: repeat-y; will-change: transform; }
   #balls q { position: absolute; left: 0; top: 0; width: 5px; box-sizing: border-box; border: 1.1px solid; border-radius: 1px; transform-origin: 50% 0; will-change: transform; quotes: none; }
   #balls q::before, #balls q::after { content: none; }
+  #balls var { position: absolute; left: 0; top: 0; z-index: 2; background-repeat: no-repeat; transform-origin: 50% 50%; will-change: transform; }
   #balls b { position: absolute; left: 0; top: 0; width: 22px; height: 8px; background-size: 22px 8px; transform-origin: 3px 4px; will-change: transform; }
 </style>
 </head>
@@ -94,6 +95,7 @@ const VLIFT = 62, LIFT_P = 25;           // the screw lift: its speed, and the s
 
 /* ======================= the desk: windows, icons ======================= */
 let wins = [], winSeq = 0, icons = [], liveUntil = 0;
+function planLater(ms) { clearTimeout(window.__planLater); window.__planLater = setTimeout(() => { planDirty = true; inkDirty = true; wake(); }, ms); }
 const isLive = () => performance.now() < liveUntil;
 function setWindows(list) {
   const prev = wins, used = new Set();
@@ -181,7 +183,10 @@ function plan() {
     { const seed = (SEED * 31 + modSeq * 17 + 17) >>> 0; mods.push({ id: ++modSeq, t: r, side: 0, tside: 0, lanes: [], life: 0, tlife: 1, balls: [], rr: 0, seed, wait: true, wl: r.x1 - r.x0 >= 230 && ((seed >>> 5) & 3) < 2 }); } });
   const live = isLive();
   for (const m of mods) if (m.tlife > 0) {
-    m.wl = m.t.x1 - m.t.x0 >= (m.wl ? 190 : 230) && m.t.y1 - m.t.y0 >= (m.wl ? 100 : 110) && ((m.seed >>> 5) & 3) < 2;   // (a wheel lift only in a wide module; a narrowed one's wheel shrinks back into a plain corner)
+    { const want = m.t.x1 - m.t.x0 >= (m.wl ? 190 : 230) && m.t.y1 - m.t.y0 >= (m.wl ? 100 : 110) && ((m.seed >>> 5) & 3) < 2;
+      if (m.wl === undefined || m.life < .3) m.wl = want;               // (as it opens)
+      else if (want !== m.wl) { if (isLive()) m.wlT = 0; else if (!m.wlT) { m.wlT = performance.now(); planLater(1100); } else if (performance.now() - m.wlT > 1000) { m.wl = want; m.wlT = 0; } }
+      else m.wlT = 0; }   // (a wheel lift only in a wide module; a narrowed one's wheel shrinks back into a plain corner)
     // the lift goes on the side against the sheet's edge, if one is, else on the left; a module keeps its side for
     // good (a lift that changed sides would flip the whole module over at once)
     if (!m.d) { const touchL = m.t.x0 <= A.x0 + GAP + 1, touchR = m.t.x1 >= A.x1 - GAP - 1; m.tside = m.side = touchR && !touchL ? 1 : 0;
@@ -249,13 +254,13 @@ function plan() {
 function ease(dt) {
   // eased towards the target, but never faster than VMAX: a big change (a module folding away, a new one opening, a
   // lane taking over its neighbour's room) plays out as a quick visible fold or slide, never a snap
-  const live = isLive(), k = 1 - Math.exp(-dt / (live ? .07 : .16)), kl = 1 - Math.exp(-dt / .22), vmax = (live ? 1600 : 1000) * dt;
+  const live = isLive(), k = 1 - Math.exp(-dt / (live ? .07 : .16)), kl = 1 - Math.exp(-dt / .22), vmax = (live ? 1100 : 1000) * dt;
   let moving = false;
   const go = (o, key, t, kk, eps, mx = Infinity) => { const v = o[key]; if (Math.abs(t - v) > eps) { o[key] = v + clamp((t - v) * kk, -mx, mx); moving = true; } else o[key] = t; };
   for (const m of mods) {
-    if (m.wait && !mods.some(o => o !== m && o.tlife === 0 && o.life > .01 && hit(o.d, m.t))) m.wait = false;   // (its room is clear)
+    if (m.wait && !mods.some(o => o !== m && o.tlife === 0 && o.life > .01 && hit(o.d, m.t)) && !(tb && tb.life > .03 && tb.corner !== tb.want && hit({ x0: tb.x - 6, y0: tb.y - 6, x1: tb.x + TBW + 6, y1: tb.y + TBH + 6 }, m.t))) m.wait = false;   // (its room is clear)
     if (m.fold === .5) { m.foldT += dt;                       // (its lanes gone, or given long enough: then the box folds)
-      if (m.lanes.every(L => L.g < .005) || m.foldT > 6) { m.fold = 1; m.t = { x0: m.d.x0, x1: m.d.x1, y0: m.d.y0, y1: m.d.y0 + 40 }; } }
+      if ((m.lanes.every(L => L.g < .005) && !m.balls.some(b => !b.dead)) || m.foldT > 10) { m.fold = 1; m.t = { x0: m.d.x0, x1: m.d.x1, y0: m.d.y0, y1: m.d.y0 + 40 }; } }
     if (m.fold === 1 && m.d.y1 - m.t.y1 < 1) { m.fold = 2; const cx = m.side ? m.d.x1 : m.d.x0; m.t = { x0: cx, x1: cx, y0: m.d.y0, y1: m.d.y0 + 40 }; }   // (then its width)
     if (!m.wait) for (const key of ['x0', 'y0', 'x1', 'y1']) go(m.d, key, m.t[key], k, .08, m.tlife > 0 && m.life < .98 ? 520 * dt : vmax);   // (opening: at the growth pace)
     if (m.rl === undefined) m.rl = liftR(m, m.d); else go(m, 'rl', liftR(m, m.d), 1, .05, dt * 60);   // (a wheel lift's sprockets grow and shrink with the module)
@@ -268,14 +273,13 @@ function ease(dt) {
       // a lane grows its tube down from the gate first (g), then its rows (p); it folds back the other way: rows first,
       // then, once no marble is left in it, the tube back up into the gate
       const ready = !L.dying && !L.swap && !L.collapse, squeezed = !ready && (L.b - L.a) * span < 44;
-      if (squeezed) for (const b of m.balls) if (b.L === L && b.trk === 'lane') b.dead = true;
       let minS = Infinity; for (const b of m.balls) if (b.L === L && b.trk === 'lane' && !b.dead) minS = Math.min(minS, b.s);
       const busy = minS < Infinity, fast = squeezed ? 5 : 1, gr = m.built ? 900 : GROW;
       L.cutting = (!ready || L.cut > 0) && L.g > .05 && L.p > .002;   // (once begun, a take-up runs to the end; the lane regrows after)
       if (L.cutting) {                                          // (its track goes from the gate down, never past a marble but after a wait)
-        const urgent = m.fold >= 1, v = urgent ? 2500 : squeezed ? 1800 : 760, gap = busy ? minS - RB - 2 : Infinity;
+        const urgent = m.fold >= 1, v = urgent ? 2500 : squeezed ? 1400 : 760, gap = busy ? minS - RB - 2 : Infinity;
         L.cutW = gap < 1 ? (L.cutW || 0) + dt : 0;
-        const d = urgent || L.cutW > 2.5 ? v * dt : Math.min(v * dt, Math.max(0, gap));
+        const d = urgent || L.cutW > (squeezed ? 1.2 : 2.5) ? v * dt : Math.min(v * dt, Math.max(0, gap));
         if (d > gap) for (const b of m.balls) if (b.L === L && b.trk === 'lane' && b.s < d + RB) b.dead = true;   // (it waited long enough)
         L.cut = (L.cut || 0) + d; moving = true;
         if (L.fullL !== undefined && L.cut >= L.fullL - .5) { L.g = 0; L.p = 0; L.cut = 0; L.cutting = false; L.jf = L.wf = L.cf = L.vf = L.qf = 0; } }
@@ -286,13 +290,15 @@ function ease(dt) {
       if (L.ck >= 0 && L.cf > .001 && !squeezed) pT = Math.max(pT, L.cNeed);
       go(L, 'p', pT, squeezed ? 1 : kl, .001, fast * dt * gr / Math.max(40, L.stepLen || 200));   // (GROW px of track a second)
       // (a spiral's or pin cascade's way out grows once the lane is built, from its end down: it never swings round with a growing tip)
-      go(L, 'xg', L.kind !== 'helix' && L.kind !== 'pins' || (ready && L.g > .995 && L.p >= Math.min(L.tp, L.room === undefined ? L.tp : L.room) - .01) || L.cutting ? 1 : 0, 1, .001, dt * gr / Math.max(40, L.xLen || 120));
+      { const still = performance.now() - (L.hMoveT || 0) > 350, xt = L.kind !== 'helix' && L.kind !== 'pins' || (ready && still && L.g > .995 && L.p >= Math.min(L.tp, L.room === undefined ? L.tp : L.room) - .01) || L.cutting ? 1 : 0;
+        go(L, 'xg', xt, 1, .001, dt * gr * (xt ? 1 : 3) / Math.max(40, L.xLen || 120)); }
       // (they open once their row or bend is built, and shut first when the lane is to fold back past them)
+      if (!L.cutting) {
       go(L, 'jf', L.tj && L.jRoom !== false && ready && L.tp >= L.jNeed && L.p >= L.jNeed - 1e-3 ? 1 : 0, 1, .001, dt * (squeezed ? 6 : L.jRoom === false ? 12 : 1.2));
       go(L, 'vf', L.tv && ready ? 1 : 0, 1, .001, dt * (squeezed ? 6 : 1));
       go(L, 'qf', L.tq && ready ? 1 : 0, 1, .001, dt * 2);
       go(L, 'cf', L.tc && L.cRoom !== false && ready && L.tp >= L.cNeed && L.p >= L.cNeed - 1e-3 ? 1 : 0, 1, .001, dt * (squeezed ? 6 : L.cRoom === false ? 12 : 1.2));
-      go(L, 'wf', L.tw && L.wRoom !== false && ready && L.tp >= L.wk + 1 && L.p >= L.wk + 1 - 1e-3 ? 1 : 0, 1, .001, dt * (squeezed ? 6 : L.wRoom === false ? 12 : 1.2));
+      go(L, 'wf', L.tw && L.wRoom !== false && ready && L.tp >= L.wk + 1 && L.p >= L.wk + 1 - 1e-3 ? 1 : 0, 1, .001, dt * (squeezed ? 6 : L.wRoom === false ? 12 : 1.2)); }
       if (!ready && L.g < .005 && !busy) {
         if (L.swap) { L.kind = L.swap; L.swap = null; L.fun = 0; L.xg = 0; planDirty = true; }
         else if (L.dying && !L.collapse) { L.collapse = true; L.ta = L.tb = 1; planDirty = true; }
@@ -301,7 +307,7 @@ function ease(dt) {
     m.lanes = m.lanes.filter(L => { const gone = L.collapse && L.a > .999; if (gone && L.el) L.el.remove(); if (gone && L.wel) L.wel.remove(); if (gone && L.chEl) for (const e of L.chEl) e.remove(); if (gone) planDirty = true; return !gone; });
   }
   const gone = m => m.tlife === 0 && m.fold === 2 && m.d.x1 - m.d.x0 < 1 && m.balls.every(b => b.sc < .02);
-  for (const m of mods) if (gone(m)) { for (const b of m.balls) b.el.remove(); for (const L of m.lanes) { if (L.el) L.el.remove(); if (L.wel) L.wel.remove(); if (L.chEl) for (const e of L.chEl) e.remove(); } if (m.scEl) m.scEl.remove(); if (m.lwEls) for (const e of m.lwEls) e.remove(); if (m.cupEl) m.cupEl.remove(); if (m.escEl) m.escEl.remove(); }
+  for (const m of mods) if (gone(m)) { for (const b of m.balls) b.el.remove(); for (const L of m.lanes) { if (L.el) L.el.remove(); if (L.wel) L.wel.remove(); if (L.chEl) for (const e of L.chEl) e.remove(); } if (m.scEl) m.scEl.remove(); if (m.lwEls) for (const e of m.lwEls) e.remove(); if (m.cupEl) m.cupEl.remove(); if (m.escEl) m.escEl.remove(); if (m.bootEl) m.bootEl.remove(); }
   mods = mods.filter(m => !gone(m));
   for (const f of fillers) { const blk = mods.some(m => m.life > .02 && !m.wait && hit({ x0: m.d.x0 + 2, y0: m.d.y0 + 2, x1: m.d.x1 - 2, y1: m.d.y1 - 2 }, f)); go(f, 'life', f.tlife && !blk ? 1 : 0, 1, .01, dt * 4); }   // (never over a machine still there)
   fillers = fillers.filter(f => f.tlife > 0 || f.life > .01);
@@ -528,6 +534,7 @@ function flight(x0, y0, x1, y1) {
 function laneTrack(G, F, Ln, L, li, push) {
   const { X, dir } = F, segs = [];
   const put = (s, key) => { s.id = key; segs.push(s); if (key) push(s, `L${li}${key}`); return s; };
+  const sNow = () => { let a = 0; for (const q of segs) a += q.len; return a; };   // (how far along the lane's track so far)
   const gy = F.yD(Ln.dg - BEND);
   let last = put(turn(X(Ln.dg - BEND), gy, F.hD, PI / 2, BEND, 'bend'), 'g');        // the gate: off the distributor, down
   const [gx2, gy2] = endOf(last);
@@ -540,18 +547,18 @@ function laneTrack(G, F, Ln, L, li, push) {
     // wound alternately one way and the other, each joined to the next by a drop tube down the outside
     const cx = X(Ln.dc), sg0 = dir > 0 ? 1 : -1, th0 = dir > 0 ? 0 : PI, yb0 = Ln.yc + RB + 1, SEGH = L.seg || 8;
     const roomH = helixFit(Ln, SEGH, yb0, L);
-    L.room = L.room === undefined ? roomH : L.room + clamp(roomH - L.room, -.25, .25);
-    const pEnd = Math.min(L.p, L.room);
+    L.room = L.room === undefined ? roomH : L.room + clamp(roomH - L.room, -5 * frameDt, 9 * frameDt);
+    const pEnd = Math.min(L.p, L.room); if (Math.abs(pEnd - (L.hEnd === undefined ? pEnd : L.hEnd)) > .002) L.hMoveT = performance.now(); L.hEnd = pEnd;
     let yb = yb0, done = 0, si = 0, thS = th0;
     while (pEnd - done > .003 && si < 40) {
       let part = Math.min(SEGH, pEnd - done);
       if (si > 0 && L.loopOn) {                                 // a loop-the-loop stage, drawn along as it grows
         const S = loopStage(Ln, cx, Math.cos(thS) > 0 ? 1 : -1, endOf(last)[1], yb), u = Math.min(1, (pEnd - done) / Ln.SU);
-        let keep = S.len * u;
+        let keep = S.len * u; const ls0 = sNow();
         for (const [q, key] of S.pieces) { if (keep <= .05) break; const qq = keep >= q.len ? q : Object.assign(trim(q, keep), { kick: q.kick, loop: q.loop, sep: q.sep, fall: q.fall });
           if (q.kind === 'fall') { qq.id = `ls${si}${key}`; segs.push(qq); G.falls.push(qq); last = qq; } else last = put(qq, `ls${si}${key}`);
-          if (key === 'd1') G.bells.push({ mouth: S.mouth, f: 1 }); keep -= q.len; }
-        if (u > .55) G.loops.push({ cx: S.ccx, cy: S.ccy, r: Ln.RL, f: Math.min(1, (u - .55) / .45) });
+          if (key === 'd1') { const bs = sNow(); G.bells.push({ mouth: S.mouth, f: 1, cL: L, cs0: bs, cs1: bs + 10 }); } keep -= q.len; }
+        if (u > .55) G.loops.push({ cx: S.ccx, cy: S.ccy, r: Ln.RL, f: Math.min(1, (u - .55) / .45), cL: L, cs0: ls0, cs1: sNow() });
         if (u < 1) break;
         done += Ln.SU; yb = S.ybNext; thS += PI; part = Math.min(SEGH, pEnd - done); if (part < .003) break;
       } else if (si > 0) {                                      // the drop between two spirals grows in first (a third of a half-turn)
@@ -561,22 +568,23 @@ function laneTrack(G, F, Ln, L, li, push) {
       }
       const sg = si % 2 ? -sg0 : sg0, phiEnd = part * PI, pts = [], n = Math.max(2, Math.ceil(phiEnd / (PI / 24)));
       for (let i = 0; i <= n; i++) { const phi = phiEnd * i / n, th = thS + sg * phi, yt = yb + Ln.ph * phi / (2 * PI) - RB - 1, z = Ln.Rm * Math.sin(th); pts.push([cx + Ln.Rm * Math.cos(th), yt + KPROJ * z, z < -1e-6, z, yt]); }
+      const s0h = segs.reduce((a, q) => a + q.len, 0);
       last = Object.assign(segQ(pts, 'helix'), { rc: Ln.Rm, id: `hx${si}` }); segs.push(last);
-      G.ribbons.push({ hang: si === 0, cx, yb, R: Ln.R, Ri: Ln.Ri, ph: Ln.ph, th0: thS, sg, phiEnd, L, top: si ? yb - 8 : F.yD(Ln.dc) + TUBE / 2 });
+      G.ribbons.push({ s0: s0h, sl: last.len, hang: si === 0, cx, yb, R: Ln.R, Ri: Ln.Ri, ph: Ln.ph, th0: thS, sg, phiEnd, L, top: si ? yb - 8 : F.yD(Ln.dc) + TUBE / 2 });
       yb += Ln.ph * phiEnd / (2 * PI); done += Math.min(SEGH, pEnd - done); si++;
     }
-    if (last.kind === 'helix') { const e = at(last, last.len), fl = 11 * clamp(1 - Math.abs(e[5] || 0) / 3, 0, 1);   // (only once a turn ends at the column's edge)
-      if (fl > .3) { const f = fallTo(e[0], e[1], e[1] + fl, 140); f.id = 'hxo'; segs.push(f); G.falls.push(f); last = f; if (fl > 8) G.bells.push({ mouth: [e[0], e[1] + fl, PI / 2], f: 1 }); } }
+    if (last.kind === 'helix') { const e = at(last, last.len), fl = Math.max(11, KPROJ * Ln.R + 9) * clamp(1 - Math.abs(e[5] || 0) / 3, 0, 1);   // (only once a turn ends at the column's edge)
+      if (fl > .3) { const f = fallTo(e[0], e[1], e[1] + fl, 140); f.id = 'hxo'; segs.push(f); G.falls.push(f); last = f; if (fl > 8) { const bs = sNow(); G.bells.push({ mouth: [e[0], e[1] + fl, PI / 2], f: 1, cL: L, cs0: bs, cs1: bs + 10 }); } } }
     L.stepLen = PI * Ln.Rm;
   } else if (L.kind === 'pins') {
     // the marble leaves the chute's open end onto the first pin and hops from pin to pin, side to side, bouncing back
     // off each one: every hop a real flight (up off the pin a little, then falling), losing speed at each bounce
     const cx = X(Ln.dc), [x0, y0] = endOf(last), room = Math.max(0, Math.floor((Ln.yLim - Ln.yc - 10) / PIN_H));
-    L.room = L.room === undefined ? room : L.room + clamp(room - L.room, -.25, .25);
-    const pEnd = Math.min(L.p, Math.max(0, L.room));
+    L.room = L.room === undefined ? room : L.room + clamp(room - L.room, -5 * frameDt, 9 * frameDt);
+    const pEnd = Math.min(L.p, Math.max(0, L.room)); if (Math.abs(pEnd - (L.hEnd === undefined ? pEnd : L.hEnd)) > .002) L.hMoveT = performance.now(); L.hEnd = pEnd;
     const f0 = segQ([[x0, y0, false], [x0, y0 + 8, false]], 'fall', { fall: { y0: y0 - 10, vx: 1 } }); f0.id = 'pf0'; segs.push(f0); last = f0;
     let cxk = x0, cyk = y0 + 8;
-    const pin = (px, py) => { const o = Math.sign(px - cx) || 1; G.pins.push([px + o * (RB + 2.2) * .62, py + (RB + 2.2) * .78]); };
+    const pin = (px, py) => { const o = Math.sign(px - cx) || 1; G.pins.push([px + o * (RB + 2.2) * .62, py + (RB + 2.2) * .78, segs.reduce((a, q) => a + q.len, 0), L]); };
     pin(cxk, cyk);
     for (let k = 0; k < 60 && pEnd - k > .002; k++) {
       const part = Math.min(1, pEnd - k), side = cxk > cx ? -1 : 1, nx = cx + side * Ln.pdx, ny = cyk + PIN_H;
@@ -588,7 +596,7 @@ function laneTrack(G, F, Ln, L, li, push) {
       if (part < 1) break;
       cxk = nx; cyk = ny; if (pEnd - k - 1 > .3) pin(cxk, cyk);
     }
-    if (pEnd >= 1) { const [ex, ey, tx, ty] = endOf(last); G.bells.push({ mouth: [ex, ey, Math.atan2(ty, tx)], f: 1 }); }
+    if (pEnd >= 1) { const [ex, ey, tx, ty] = endOf(last), bs = sNow(); G.bells.push({ mouth: [ex, ey, Math.atan2(ty, tx)], f: 1, cL: L, cs0: bs, cs1: bs + 10 }); }
     L.stepLen = 34;
   } else {
     const cbf = clamp(L.p / .15, 0, 1);                                                // the chute's foot turns back towards the lift,
@@ -605,7 +613,7 @@ function laneTrack(G, F, Ln, L, li, push) {
       if (rowEnd + below > Ln.yLim) { room = st.k + (st.rowLen + clamp((Ln.yLim - rowEnd) / below, 0, 1) * PI * st.r) / st.nominal; return false; }
       room = st.k + 1;
     });
-    L.room = L.room === undefined ? room : L.room + clamp(room - L.room, -.14, .14);
+    L.room = L.room === undefined ? room : L.room + clamp(room - L.room, -4 * frameDt, 8 * frameDt);
     // a jump's row and a wheel's bend are never drawn cut: while one is open its row (or bend) stays whole, and if the
     // lane has no room left for it at full size, it shuts (quickly) first
     L.jRoom = L.wRoom = L.cRoom = true;
@@ -627,31 +635,32 @@ function laneTrack(G, F, Ln, L, li, push) {
       if (st.J) {                                               // the row with its jump (whole while it's open)
         const J = jumpGeom(x0, y0, st.t * dir, Ln.sl, st.rowLen, L.jf);
         const nm = ['', 'jk1.', 'jks.', 'jk2.', 'jf.', 'jc.', 'j2.'];
-        J.segs.forEach((q, i) => { if (q.kind === 'fall') { q.id = `jf.${st.k}`; segs.push(q); if (L.jf > .05) G.falls.push(q); } else last = put(q, i ? `${nm[i]}${st.k}` : `r${st.k}`); });
-        if (L.jf > .05) { G.jumps.push({ lip: J.lipEnd, mouth: J.mouth, apex: J.apex, hx: st.t * dir, f: L.jf }); G.bells.push({ mouth: J.mouth, f: L.jf }); }
+        let jl = 0, jm = 0;
+        J.segs.forEach((q, i) => { if (q.kind === 'fall') { q.id = `jf.${st.k}`; jl = sNow(); segs.push(q); jm = sNow(); if (L.jf > .05) G.falls.push(q); } else last = put(q, i ? `${nm[i]}${st.k}` : `r${st.k}`); });
+        if (L.jf > .05) { G.jumps.push({ lip: J.lipEnd, mouth: J.mouth, apex: J.apex, hx: st.t * dir, f: L.jf, cL: L, cs0: jl, cs1: Math.max(jm, jl + 1) }); G.bells.push({ mouth: J.mouth, f: L.jf, cL: L, cs0: jm, cs1: jm + 10 }); }
       } else if (st.chime) {                                    // the chime row (whole while open): tube, open rail over the chimes, tube
         const hx = st.t * dir, cf = L.cf, sec = CH_N * CH_SP, tail = Math.max(12, (st.rowLen - sec) / 2), a = Math.max(0, st.rowLen - cf * (sec + tail));
         const t1 = put(segL(x0, y0, x0 + hx * a, y0 + Ln.sl * a, 'ramp'), `r${st.k}`);
-        const ra = segL(t1.x1, t1.y1, t1.x1 + hx * cf * sec, t1.y1 + Ln.sl * cf * sec, 'rail'); ra.id = `cr.${st.k}`; segs.push(ra);
+        const ra = segL(t1.x1, t1.y1, t1.x1 + hx * cf * sec, t1.y1 + Ln.sl * cf * sec, 'rail'); ra.id = `cr.${st.k}`; const cr0 = sNow(); segs.push(ra);
         last = put(segL(ra.x1, ra.y1, ra.x1 + hx * cf * tail, ra.y1 + Ln.sl * cf * tail, 'ramp'), `rc2.${st.k}`);
-        if (cf > .02) { G.chimes.push({ L, x0: ra.x0, y0: ra.y0, hx, sl: Ln.sl, cf }); G.bells.push({ mouth: [ra.x1, ra.y1, st.ph], f: cf }); }
+        if (cf > .02) { G.chimes.push({ L, x0: ra.x0, y0: ra.y0, hx, sl: Ln.sl, cf, cL: L, cs0: cr0, cs1: cr0 + ra.len }); G.bells.push({ mouth: [ra.x1, ra.y1, st.ph], f: cf, cL: L, cs0: cr0 + ra.len, cs1: cr0 + ra.len + 10 }); }
       } else if (st.k === L.vk && L.vf > .001 && rl > .05) {    // the wave row (drawn along as it grows)
         const A = (Ln.near ? 7 : clamp(st.gap - TUBE - 4, 3, 6)) * L.vf, w = segQ(wavePts(x0, y0, st.t * dir, Ln.sl, st.rowLen, A, L.vn), 'wave');
         last = put(rl >= st.rowLen - .5 ? w : Object.assign(trim(w, w.len * rl / st.rowLen), { kind: 'wave' }), `r${st.k}`);
-        if (L.vf > .5 && rl >= st.rowLen - .5) G.waves.push({ L, f: L.vf });
+        if (L.vf > .5 && rl >= st.rowLen - .5) G.waves.push({ L, f: L.vf, cL: L, cs0: sNow() - last.len, cs1: sNow() });
       } else if (rl > .05) { last = put(segL(x0, y0, x0 + st.t * dir * rl, y0 + Ln.sl * rl, 'ramp'), `r${st.k}`);
-        if (st.k === L.qk && L.qf > .02 && rl >= st.rowLen - .5) G.shelves.push({ L, x: last.x1, y: last.y1, ph: st.ph, f: L.qf, id: `r${st.k}` });
-        if (st.k === 0 && li === 0 && st.rowLen > 90 && rl >= st.rowLen - .5) G.labels.push({ x0, y0, hx: st.t * dir, deg: Math.atan(Ln.sl) * 180 / PI }); }
+        if (st.k === L.qk && L.qf > .02 && rl >= st.rowLen - .5) G.shelves.push({ L, x: last.x1, y: last.y1, ph: st.ph, f: L.qf, id: `r${st.k}`, cL: L, cs0: sNow() - 12, cs1: sNow() });
+        if (st.k === 0 && li === 0 && st.rowLen > 90 && rl >= st.rowLen - .5) { const ld = sNow() - last.len + 70 * Math.hypot(1, Ln.sl); G.labels.push({ x0, y0, hx: st.t * dir, deg: Math.atan(Ln.sl) * 180 / PI, cL: L, cs0: ld - 20, cs1: ld }); } }
       if (pos <= st.rowLen) return false;
       const whole = p - st.k >= 1, beta = whole ? 1 : (pos - st.rowLen) / (PI * st.r), sgn = st.t * dir > 0 ? 1 : -1;
       const [x1, y1] = endOf(last);
       if (!st.funnel) {                                         // the bend round and down to the next row, drawn round as it grows
         const full = turn(x1, y1, st.ph, PI - st.ph, st.r, st.wheel && whole && L.wf > .6 ? 'wheel' : 'bend', sgn);
         if (st.wheel && whole) {                                // a pocket wheel carries the marble round (a guard outside holds it in)
-          full.id = `b${st.k}`; segs.push(full); last = full;
+          full.id = `b${st.k}`; const w0 = sNow(); segs.push(full); last = full;
           const u = clamp((L.wf - .6) / .2, 0, 1), a = full.a0 + (full.a1 - full.a0) * u;   // (the tube gives way to it, top first)
           if (u < 1) push(Object.assign(segA(full.cx, full.cy, full.r, a, full.a1, 'bend'), { id: `b${st.k}` }), `L${li}b${st.k}`);
-          G.wheels.push({ L, cx: full.cx, cy: full.cy, r: st.r, sgn, a0: full.a0, a1: full.a1, f: L.wf });
+          G.wheels.push({ L, cx: full.cx, cy: full.cy, r: st.r, sgn, a0: full.a0, a1: full.a1, f: L.wf, cL: L, cs0: w0, cs1: w0 + full.len });
         } else last = put(whole ? full : trim(full, full.len * beta), `b${st.k}`);
         return whole;
       }
@@ -668,10 +677,10 @@ function laneTrack(G, F, Ln, L, li, push) {
         const a0 = st.t * dir > 0 ? 0 : PI, dn = -st.t * dir, pts = [], sr = 5, rr1 = Math.min(1, sr / s2.rx);
         for (let i = 0; i <= 72; i++) { const u = i / 72, a = a0 + dn * u * 1.6 * 2 * PI, rr = 1 - u * (1 - rr1), yt = s2.cy + s2.depth * .82 * u, z = s2.rx * rr * Math.sin(a);
           pts.push([s2.cx + s2.rx * rr * Math.cos(a), yt + KPROJ * z - RB * .6, z > 1e-6, z, yt]); }     // (behind the near wall when nearer)
-        const sp = Object.assign(segQ(pts, 'spiral'), { rc: s2.rx, id: `spi${st.k}` }); segs.push(sp);
-        G.funnels.push({ cx: s2.cx, y: s2.cy, rx: s2.rx, ry: s2.ry, depth: s2.depth, f, sr, feedLeft: ex < s2.cx });
+        const sp = Object.assign(segQ(pts, 'spiral'), { rc: s2.rx, id: `spi${st.k}` }), fs0 = sNow(); segs.push(sp);
+        const fo = { cx: s2.cx, y: s2.cy, rx: s2.rx, ry: s2.ry, depth: s2.depth, f, sr, feedLeft: ex < s2.cx, cL: L, cs0: fs0, cs1: fs0 + sp.len, rr1 }; G.funnels.push(fo);
         const [qx, qy] = endOf(sp);
-        last = put(segL(qx, qy, s2.cx, s2.cy + s2.depth, 'spout'), `sp${st.k}`);
+        last = put(segL(qx, qy, s2.cx, s2.cy + s2.depth, 'spout'), `sp${st.k}`); fo.cs2 = sNow();
       } else { const d0 = segL(ex, ey, s2.cx, s2.cy + s2.depth, 'spout'); if (d0.len > .2) last = put(d0, `sp${st.k}`); }
       if (BEND * f > .2) { const [sx, sy] = endOf(last); last = put(turn(sx, sy, PI / 2, -st.t * dir > 0 ? Math.atan(Ln.sl) : PI - Math.atan(Ln.sl), BEND * f, 'bend'), `sb${st.k}`); }
       return whole;
@@ -709,10 +718,33 @@ function laneTrack(G, F, Ln, L, li, push) {
       if (T.cum[i] < L.cut) { const r2 = Object.assign(trimFront(q, L.cut - T.cum[i]), { id: q.id, key: q.key, fromEnd: true }); if (q.key) drop.add(q.key); kept.push(r2); }
       else kept.push(q); }
     G.tubes = G.tubes.filter(t => !drop.has(t.key)); for (const q of kept) if (q.key && drop.has(q.key)) G.tubes.push(q);
+    const gone = new Set(T.segs.filter(q => !kept.includes(q))); G.falls = G.falls.filter(f => !gone.has(f)); for (const q of kept) if (q.kind === 'fall' && !G.falls.includes(q)) G.falls.push(q);
+    G.ribbons = G.ribbons.filter(rb => rb.L !== L || rb.s0 + rb.sl > L.cut); for (const rb of G.ribbons) if (rb.L === L && L.cut > rb.s0) rb.phiStart = rb.phiEnd * (L.cut - rb.s0) / rb.sl;
+    G.pins = G.pins.filter(pn => pn[3] !== L || pn[2] >= L.cut);
+    const mine = o => o.cL === L && o.cs1 !== undefined, kOf = o => clamp((o.cs1 - L.cut) / Math.max(1, o.cs1 - o.cs0), 0, 1);
+    for (const k2 of ['bells', 'shelves', 'loops', 'jumps', 'labels']) G[k2] = G[k2].filter(o => !mine(o) || L.cut < o.cs1);
+    for (const o of G.bells) if (mine(o)) o.f *= kOf(o);                  // (a bell mouth shrinks into its tube as that's taken up)
+    for (const o of G.shelves) if (mine(o)) o.f *= kOf(o);
+    for (const k2 of ['loops', 'jumps', 'labels']) for (const o of G[k2]) if (mine(o)) o.ka = kOf(o);   // (their call-outs go as the cut passes them)
+    G.waves = G.waves.filter(o => !mine(o) || L.cut < o.cs0);
+    for (const c of G.chimes) if (mine(c)) c.cut = L.cut - c.cs0;          // (each chime draws up into its rail as the cut passes it)
+    G.chimes = G.chimes.filter(c => !mine(c) || c.cut < CH_N * CH_SP * c.cf + 8);
+    // (a pocket wheel's guard goes with its bend; the wheel then shrinks back into its centre as the row after it goes)
+    G.wheels = G.wheels.filter(o => !mine(o) || L.cut < o.cs1 + 40);
+    for (const o of G.wheels) if (mine(o)) { o.aCut = clamp((L.cut - o.cs0) / Math.max(1, o.cs1 - o.cs0), 0, 1); o.k = clamp(1 - (L.cut - o.cs1) / 40, 0, 1); }
+    // (a funnel closes down round the marbles' path as it's taken up: its rim follows the cut down the spiral inside it,
+    // to the spout, which then shrinks away)
+    G.funnels = G.funnels.filter(o => !mine(o) || L.cut < (o.cs2 || o.cs1));
+    for (const o of G.funnels) if (mine(o) && L.cut > o.cs0) { o.rx0 = o.rx;
+      const sf = clamp((L.cut - o.cs0) / Math.max(1, o.cs1 - o.cs0), 0, 1), kk = 1 - o.rr1;
+      const u = kk > 1e-3 ? (1 - Math.sqrt(Math.max(0, 1 - 2 * kk * sf * (1 - kk / 2)))) / kk : sf, rr = 1 - kk * u;
+      o.y += o.depth * .82 * u; o.depth *= 1 - u; o.rx *= rr; o.ry *= rr; o.ka = 1 - sf;
+      if (L.cut > o.cs1 && o.cs2 > o.cs1) { const q2 = clamp(1 - (L.cut - o.cs1) / (o.cs2 - o.cs1), 0, 1); o.rx *= q2; o.ry *= q2; o.sr *= q2; } }
     T = track(kept.length ? kept : [segL(0, 0, 0, 0, 'ramp')]);
   }
   // (the gate: where it is along the rail, which starts at the lift's top)
   T.mergeD = (x2 + mdx - F.lx) * dir; T.gate = (Ln.dg - BEND - F.RL) * Math.hypot(1, SL_D); T.L0 = L; T.ready = L.g > .995 && !L.dying && !L.swap && !L.collapse && !(L.cut > 0) && (L.kind !== 'helix' && L.kind !== 'pins' || (L.xg || 0) > .995);
+  T.farD = Ln.lb + 6; T.done = L.g > .995 && L.p >= Math.min(L.tp, L.room === undefined ? L.tp : L.room) - .02 && (L.kind !== 'helix' && L.kind !== 'pins' || (L.xg || 0) > .001);
   T.g0 = T.segs[0].len; const mi = T.segs.findIndex(q => q.id === 'm'); T.mAt = mi >= 0 ? T.cum[mi] : T.L;
   const wi = T.segs.findIndex(q => q.kind === 'wheel'); if (wi >= 0) { T.wheelAt = T.cum[wi]; T.wheelSeg = T.segs[wi]; }
   const sh = G.shelves.find(q => q.L === L); if (sh && L.qf > .5 && T.ready) { const qi = T.segs.findIndex(q => q.id === sh.id); if (qi >= 0) T.qAt = T.cum[qi] + T.segs[qi].len - RB - 1; }
@@ -730,10 +762,13 @@ function geom(m) {
   const foot = turn(X(RL), yFoot, F.hT, -PI / 2, RL, 'lift'), [fx, fy] = endOf(foot);
   const up = segL(fx, fy, fx, yTop + RL, 'lift');
   const top = turn(fx, yTop + RL, -PI / 2, F.hD, RL, 'lift');
+  foot.id = 'fb'; up.id = 'up'; top.id = 'tb';
   if (m.wl || RL > BEND + .3) G.lw = { cx: X(RL), yb: fy, yt: yTop + RL, R: RL, dir, up: up.len, foot: foot.len, f: m.wl ? 1 : clamp((RL - BEND) / 5, 0, 1) };   // (the sprockets' centres; one wheel when they meet)
   else { push(foot, 'fb'); push(up, 'up'); push(top, 'tb'); }
-  const feedD = G.lw ? RL + RB + 3 : 0, feed = feedD ? segL(X(RL + feedD), F.yT(RL + feedD), X(RL), yFoot, 'lift') : null;   // (a wheel lift's queue waits clear of the wheel)
+  const feedD = G.lw ? RL + RB + 17 : 0, feed = feedD ? segL(X(RL + feedD), F.yT(RL + feedD), X(RL), yFoot, 'lift') : null;   // (a wheel lift's queue waits clear of the wheel)
   if (feed) push(feed, 'fd'); G.feedL = feed ? feed.len : 0;
+  { const bx = G.lw ? [RL + feedD - 11, RL + feedD + 8] : [-TUBE / 2 - 3, RL + 7], yb = G.lw ? F.yT(RL + feedD) : yFoot;
+    G.boot = { x0: Math.min(X(bx[0]), X(bx[1])), x1: Math.max(X(bx[0]), X(bx[1])), y0: G.lw ? yb - TUBE / 2 - 7 : yFoot - RL - 15, y1: yb + TUBE / 2 + 4, sIn: G.lw ? 3 : foot.len * .5 }; }
   G.lift = track(feed ? [feed, foot, up, top] : [foot, up, top]); G.liftOff = (feed ? feed.len : 0) + foot.len; G.liftX = lx; G.liftY = [yTop, yFoot];
   const [dx0, dy0] = endOf(top);
   // the lanes, each off a gate on the distributor
@@ -756,13 +791,13 @@ function geom(m) {
   const want = clamp(endD, RL + 10, Math.max(RL + 10, far));
   const firm = clamp(firmD, RL + 10, Math.max(RL + 10, far));
   if (m.distE === undefined) m.distE = firm;
-  { const catchUp = m.distE < firm - .5, t = catchUp ? firm : want, rate = catchUp ? 2400 : GROW;   // (built lanes: as fast as modules move)
+  { const catchUp = m.distE < firm - .5, t = catchUp ? firm : want, rate = catchUp ? 2400 : m.fold ? 190 : GROW;   // (built lanes: as fast as modules move)
     m.distE += clamp(t - m.distE, -rate * frameDt, rate * frameDt); m.distMoving = Math.abs(want - m.distE) > .3; }
   const dEnd = clamp(m.distE, RL + 10, Math.max(RL + 10, far)), joined = lastD > 0 && Math.abs(dEnd - (lastD - BEND)) < .5;
   const dist = segL(dx0, dy0, X(dEnd), F.yD(dEnd), 'dist'); push(dist, 'dist'); G.dist = track([dist]);
   // the trough starts at the farthest drop into it: it reaches out to a drop as fast as modules move (so a drop always
   // lands on it), and draws back at the growth pace
-  const dF = RL + feedD, tLo = dF + 14, mFar = G.lanes.reduce((a, T) => Math.max(a, T.mergeD), 0);
+  const dF = RL + feedD, tLo = dF + 14, mFar = G.lanes.reduce((a, T) => Math.max(a, T.done ? T.mergeD : Math.max(T.mergeD, T.farD || 0)), 0);
   const tWant = clamp(Math.max(mFar, tLo), tLo, far);
   if (m.trE === undefined) m.trE = tWant;
   m.trE += clamp(tWant - m.trE, -GROW * frameDt, 2400 * frameDt); if (Math.abs(tWant - m.trE) > .3) { m.distMoving = true; m.trMoveT = performance.now(); }
@@ -823,8 +858,8 @@ function pocketWheel(R, N, S) {
 }
 // chime tubes: each hangs from the rail and swings (a damped pendulum) when a marble rolls over its top
 const CH_NOTES = ['C', 'D', 'E', 'F', 'G', 'A', 'B', 'C'];
-const chimeAt = (c, j) => { const u = (j + .5) * CH_SP * c.cf, a = Math.atan(c.sl), n = [-c.hx * Math.sin(a), Math.cos(a)];
-  return [c.x0 + c.hx * u * Math.cos(a) + n[0] * (RB + 1), c.y0 + u * Math.sin(a) + n[1] * (RB + 1), lerp(CH_L0, CH_L1, j / (CH_N - 1)) * c.cf * (c.L.cs || 1)]; };
+const chimeAt = (c, j) => { const u = (j + .5) * CH_SP * c.cf, a = Math.atan(c.sl), n = [-c.hx * Math.sin(a), Math.cos(a)], kc = c.cut === undefined ? 1 : clamp((u - c.cut) / 8, 0, 1);
+  return [c.x0 + c.hx * u * Math.cos(a) + n[0] * (RB + 1), c.y0 + u * Math.sin(a) + n[1] * (RB + 1), lerp(CH_L0, CH_L1, j / (CH_N - 1)) * c.cf * (c.L.cs || 1) * kc, kc]; };
 function stepChimes(m, G, dt) {
   const seen = new Set();
   for (const c of G.chimes) { const L = c.L; seen.add(L);
@@ -855,13 +890,34 @@ function stepLiftWheel(m, G) {
   const rb = PI / 2 + dir * (c + ph) / R, rt = (dir > 0 ? PI : 0) + dir * (c + ph - R * PI / 2 - up) / R;
   const sc = R / m.wR0 * clamp(m.life, 0, 1) * G.lw.f, half = m.wImg.S / 2;
   const setW = (e, y, rot, on) => { e.style.transform = `translate3d(${(cx - half).toFixed(2)}px,${(y - half).toFixed(2)}px,0) rotate(${rot.toFixed(4)}rad) scale(${sc.toFixed(3)})`; e.style.opacity = on && m.life > .02 ? '1' : '0'; };
-  setW(m.lwEls[0], yb, rb, true); setW(m.lwEls[1], yt, rt, up > .5);
+  const sep = clamp((up - 2 * R - 4) / 18, 0, 1);              // (the top sprocket only once the two are clear of each other)
+  setW(m.lwEls[0], yb, rb, true); setW(m.lwEls[1], yt, rt, sep > 0); if (sep > 0 && sep < 1) m.lwEls[1].style.transform = m.lwEls[1].style.transform.replace(/scale\(([^)]*)\)/, (q, v) => `scale(${(+v * (.6 + .4 * sep)).toFixed(3)})`);
   // the chain's cups on the straight, climbing at the marbles' pace
   const H = Math.max(0, up), x0 = cx - dir * R, w = 16;
   if (H > 2) { m.cupEl.style.width = w + 'px'; m.cupEl.style.height = H.toFixed(1) + 'px'; m.cupIn.style.height = (H + P).toFixed(1) + 'px'; m.cupIn.style.backgroundSize = `16px ${P.toFixed(3)}px`;
     m.cupEl.style.transform = `translate3d(${(x0 - w / 2).toFixed(2)}px,${yt.toFixed(2)}px,0)` + (dir > 0 ? '' : ' scaleX(-1)');
     const ty = ((((yb - P / 2 - ph) - yt - P / 2) % P) + P) % P - P; m.cupIn.style.transform = `translate3d(0,${ty.toFixed(2)}px,0)`; m.cupEl.style.opacity = m.life > .02 && G.lw.f > .5 ? '1' : '0'; }
   else m.cupEl.style.opacity = '0';
+}
+const bootCache = {};
+function bootSprite(w, h) {
+  const key = w + 'x' + h; if (bootCache[key]) return bootCache[key];
+  const c = document.createElement('canvas'), k = Math.max(2, Math.ceil(K)); c.width = w * k; c.height = h * k; const x = c.getContext('2d'); x.scale(k, k);
+  x.fillStyle = PAPER; x.fillRect(.6, .6, w - 1.2, h - 1.2);
+  x.strokeStyle = INKC; x.lineWidth = 1.2; x.strokeRect(.6, .6, w - 1.2, h - 1.2);
+  x.strokeStyle = INK2; x.lineWidth = .7; x.beginPath(); x.moveTo(.6, 4.2); x.lineTo(w - .6, 4.2); x.stroke();   // (its flange)
+  x.beginPath(); for (const bx of [3.2, w - 3.2]) { x.moveTo(bx + 1, 2.4); x.arc(bx, 2.4, 1, 0, 7); } x.stroke();   // (bolts)
+  if (w > 14 && h > 16) { x.strokeStyle = INK3; x.strokeRect(w / 2 - 4.5, h / 2 - 1, 9, Math.min(8, h / 2 - 3)); }   // (a cleanout door)
+  return bootCache[key] = `url(${c.toDataURL()})`;
+}
+function stepBoot(m, G) {
+  if (!G.boot) { if (m.bootEl) m.bootEl.style.opacity = '0'; return; }
+  if (!m.bootEl) { m.bootEl = document.createElement('var'); ballsEl.appendChild(m.bootEl); }
+  const { x0, y0, x1, y1 } = G.boot, w = Math.max(4, Math.round(x1 - x0)), h = Math.max(4, Math.round(y1 - y0)), url = bootSprite(w, h), e = m.bootEl;
+  if (e.style.width !== w + 'px' || e.style.height !== h + 'px') { e.style.width = w + 'px'; e.style.height = h + 'px'; e.style.backgroundSize = `${w}px ${h}px`; }
+  if (e.dataset.u !== url) { e.style.backgroundImage = url; e.dataset.u = url; }
+  e.style.transform = `translate3d(${((x0 + x1) / 2 - w / 2).toFixed(2)}px,${((y0 + y1) / 2 - h / 2).toFixed(2)}px,0) scale(${clamp(m.life, 0, 1).toFixed(3)})`;
+  e.style.opacity = m.life > .02 ? '1' : '0';
 }
 function stepEsc(m, G, dt) {
   if (!G.esc) { if (m.escEl) m.escEl.style.opacity = '0'; return; }
@@ -890,7 +946,7 @@ function stepWheels(m, G) {
   const seen = new Set();
   for (const w of G.wheels) { const L = w.L; seen.add(L);
     if (!L.wel) { L.wel = document.createElement('u'); L.wel.style.backgroundImage = wheelURL; ballsEl.insertBefore(L.wel, ballsEl.firstChild); }
-    const sc = clamp(w.f / .6, 0, 1) * (w.r / WHEEL_R) * clamp(m.life, 0, 1);
+    const sc = clamp(w.f / .6, 0, 1) * (w.r / WHEEL_R) * clamp(m.life, 0, 1) * (w.k === undefined ? 1 : w.k);
     L.wel.style.transform = `translate3d(${(w.cx - 29).toFixed(2)}px,${(w.cy - 29).toFixed(2)}px,0) rotate(${L.wPhase.toFixed(4)}rad) scale(${sc.toFixed(3)})`;
     L.wel.style.opacity = sc > .01 ? '1' : '0'; }
   for (const L of m.lanes) if (L.wel && !seen.has(L)) L.wel.style.opacity = '0';
@@ -898,16 +954,12 @@ function stepWheels(m, G) {
 function newBall() { const el = document.createElement('i'); el.style.backgroundImage = ballURL; el.style.opacity = '0'; ballsEl.appendChild(el); return { el, trk: 'trough', L: null, s: 0, v: 0, ang: 0, x: 0, y: 0, sc: 0 }; }
 const trackOf = (G, b) => b.trk === 'lift' ? G.lift : b.trk === 'dist' ? G.dist : b.trk === 'trough' ? G.trough : G.laneMap.get(b.L);
 function stepBalls(m, G, dt) {
-  if (!G.lift) { for (const b of m.balls) { b.sc = Math.max(0, b.sc - dt * 5); b.el.style.transform = `translate3d(${(b.x - 7).toFixed(2)}px,${(b.y - 7).toFixed(2)}px,0) rotate(${b.ang.toFixed(3)}rad) scale(${b.sc.toFixed(3)})`; }
+  if (!G.lift) { const kx = m.side ? m.d.x1 - LIFT_IN : m.d.x0 + LIFT_IN, ky = m.d.y0 + 20; for (const b of m.balls) { b.x += (kx - b.x) * Math.min(1, dt * 10); b.y += (ky - b.y) * Math.min(1, dt * 10); b.sc = Math.max(0, b.sc - dt * 5); b.el.style.transform = `translate3d(${(b.x - 7).toFixed(2)}px,${(b.y - 7).toFixed(2)}px,0) rotate(${b.ang.toFixed(3)}rad) scale(${b.sc.toFixed(3)})`; }
     for (const L of m.lanes) if (L.el) { L.flapVis = Math.max(0, (L.flapVis || 0) - dt * 5); L.el.style.opacity = L.flapVis > .02 ? '1' : '0'; } return; }
   const R = G.lanes.filter(T => T.ready), pick = () => R.length ? R[(m.rr++) % R.length].L0 : null;
   // a new module starts running: its marbles in the lift's slots and along the distributor. Later additions come out of
   // the trough's far end one at a time; ones too many leave by the lift's foot
-  if (!m.started) { m.started = true;
-    m.scPh = 0; const LP = liftPitch(m, G), s0 = ((G.liftOff + LP / 2) % LP), st = LP * Math.max(1, Math.round(2 * SCREW_P * 2 / LP));
-    for (let s = s0 + LP * Math.floor((G.lift.L - LIFT_P - s0) / LP); s > LIFT_P && m.balls.length < m.nb; s -= st) { const b = newBall(); b.trk = 'lift'; b.s = s; b.v = VLIFT; m.balls.push(b); }
-    if (R.length) for (let s = G.dist.L - 40; s > 10 && m.balls.length < m.nb; s -= 34) { const b = newBall(); b.trk = 'dist'; b.s = s; b.v = 50; b.L = pick(); m.balls.push(b); } }
-  if (m.balls.filter(q => !q.dead).length < m.nb && !m.built && m.lanesDone && performance.now() / 1000 - (m.spawnT || 0) > (m.escH || 1) && performance.now() - (m.trMoveT || 0) > 600 && (m.balls.filter(q => q.trk === 'trough' && !q.dead).length + 1) * SP <= G.trough.L + SP * .6 && !m.balls.some(b => b.trk === 'trough' && b.s < SP * 1.2 + RB)) { const b = newBall(); b.trk = 'trough'; b.s = RB + 1; b.v = 30; m.balls.push(b); m.spawnT = performance.now() / 1000; }   // (they trickle in at the release gate's pace)
+  if (!m.started) { m.started = true; m.scPh = 0; }
   const steps = dt > 1 / 45 ? 2 : 1, h = dt / steps;
   const nowS = performance.now() / 1000, nLive = m.balls.reduce((a, b) => a + (b.dead ? 0 : 1), 0);
   m.escH = clamp((m.lapEMA || 8) / Math.max(1, nLive, m.nb || 1), .15, 6);   // (one marble per lap / marbles: evenly round the loop)
@@ -917,13 +969,16 @@ function stepBalls(m, G, dt) {
     // (the screw stops while its top marble can't get off, or would run into the marble just off it)
     let topS = -1, distS = 1e9; for (const b of m.balls) { if (b.dead) continue; if (b.trk === 'lift') topS = Math.max(topS, b.s); else if (b.trk === 'dist') distS = Math.min(distS, b.s); }
     const hold = topS >= 0 && topS + SP + 10 > G.lift.L + distS;
-    m.liftV = m.liftV === undefined ? 1 : m.liftV + ((hold ? 0 : 1) - m.liftV) * Math.min(1, h * 9);   // (it slows to a stop and starts again)
+    const lT = m.fold ? -4 : (m.backT || 0) > nowS ? -1 : hold ? 0 : m.built ? 1 : 2;           // (backwards, fast, while the machine folds away; twice its pace while it fills)
+    m.liftV = m.liftV === undefined ? 1 : m.liftV + (lT - m.liftV) * Math.min(1, h * 9);   // (it slows to a stop and starts again)
     const dT = h * m.liftV; m.scPh = (m.scPh || 0) + VLIFT * dT;
     for (const b of m.balls) {
       if (b.dead) continue;
       if (b.trk === 'lane' && !G.laneMap.get(b.L)) { b.dead = true; continue; }   // (its lane is gone: it shrinks away)
       const T = trackOf(G, b); if (!T) continue;
-      if (b.trk === 'lift') { if (G.feedL && b.s < G.feedL) { b.fv = Math.min(VLIFT, (b.fv || 0) + VLIFT * VLIFT / (2 * G.feedL) * dT); b.s += b.fv * dT; } else b.s += VLIFT * dT; }
+      if (b.trk === 'lift' && (m.fold || m.liftV < 0)) { b.s += VLIFT * dT; if (b.s < G.boot.sIn) { b.dead = true; b.sc = 0; continue; } }   // (back down into the boot)
+      else if (m.fold && b.trk === 'dist') b.s -= 200 * h;            // (the rail drawn in: back onto the lift's top)
+      else if (b.trk === 'lift') { if (G.feedL && b.s < G.feedL) { b.fv = Math.min(VLIFT, (b.fv || 0) + VLIFT * VLIFT / (2 * G.feedL) * dT); b.s += b.fv * dT; } else b.s += VLIFT * dT; }
       else if (!b.wait) {
         const [sg, d] = onTrack(T, b.s), [, py, , ty] = at(sg, d);
         if (sg.fall) b.v = Math.sqrt(sg.fall.vx * sg.fall.vx + 2 * GRAV * Math.max(0, py - sg.fall.y0)) + 6;
@@ -933,11 +988,16 @@ function stepBalls(m, G, dt) {
         else { const rr = sg.k === 'A' ? sg.r : sg.rc || 0, wall = rr > 2 ? MU * b.v * b.v / rr : 0;
           const nv = b.v + (G57 * ty - KDRAG * b.v - CDRAG * b.v * b.v - wall) * h; b.v = nv > VMIN ? nv : VMIN;
           if (sg.kick) { const vD = Math.sqrt(Math.max(1, sg.kick.vL * sg.kick.vL + 2 * G57 * (py - sg.kick.ly))); b.v = sg.kick.hard ? vD : b.v + (vD - b.v) * Math.min(1, h * 6); } }
-        if (b.trk === 'lane' && T.wheelAt !== undefined && b.s < T.wheelAt && T.wheelAt - b.s < 34) b.v = Math.min(b.v, Math.max(16, (T.wheelAt - b.s) * 4));
+        const wHold = b.trk === 'lane' && T.wheelAt !== undefined && b.s < T.wheelAt ? T.wheelAt - RB - 2 : undefined, wRel = wHold !== undefined && b.wGo !== undefined && Math.abs(b.wGo - T.wheelAt) < 3;
+        if (wRel) b.v = b.wv;                                     // (let go to meet a pocket: rolling in at the pace that does)
+        else if (wHold !== undefined && b.s < wHold && wHold - b.s < 34) b.v = Math.min(b.v, Math.max(16, (wHold - b.s) * 4));
         let ns = b.s + b.v * h;
-        if (b.trk === 'lane') { const ws = T.wheelAt; if (ws !== undefined && b.s < ws && ns >= ws) {     // onto a wheel only into a pocket
-          const wl = T.wheelSeg, ph0 = b.L.wPhase, pk = 2 * PI / WHEEL_N; let dlt = ((wl.a0 - ph0) * Math.sign(wl.a1 - wl.a0)) % pk; if (dlt < 0) dlt += pk;
-          if (dlt > WHEEL_W * h * 1.2 && dlt < pk - WHEEL_W * h * 1.2) { ns = ws - .01; b.v = Math.min(b.v, 12); } } }
+        if (wHold !== undefined) { const ws = T.wheelAt, wl = T.wheelSeg, pk = 2 * PI / WHEEL_N; let dlt = ((wl.a0 - b.L.wPhase) * Math.sign(wl.a1 - wl.a0)) % pk; if (dlt < 0) dlt += pk;
+          if (wRel) { if (ns >= ws) b.wGo = undefined; }
+          else if (b.s <= wHold + .01 && ns >= wHold) {             // (at the hold: let go only so as to meet a pocket at the wheel's top)
+            const need = (ws - wHold) / Math.max(1e-3, dlt / WHEEL_W);
+            if (need >= 18 && need <= 80) { b.wGo = ws; b.wv = need; b.v = need; } else { ns = wHold; b.v = 0; } }
+          else if (ns >= ws && dlt > WHEEL_W * h * 1.2 && dlt < pk - WHEEL_W * h * 1.2) { ns = ws - .01; b.v = Math.min(b.v, 12); } }   // (already past the hold, as the track moved: onto the wheel only into a pocket)
         if (b.trk === 'lane' && T.qAt !== undefined) { if (b.kick) { if (b.s > T.qAt + 3) b.kick = false; }
           else if (b.s < T.qAt + .01 && ns >= T.qAt) { ns = T.qAt; b.v = Math.min(b.v, VMIN); } }
         // the release gate: a marble arriving waits until it's time for the next one to go (the lap it just ran is noted)
@@ -964,7 +1024,7 @@ function stepBalls(m, G, dt) {
           if (inside >= SP) { b.trk = 'lane'; b.s = Math.max(0, b.s - LT.gate); b.esc = false; } else { b.s = gAt - .01; b.v = Math.min(b.v, 20); } }
         else if (b.s > G.dist.L) b.s = G.dist.L;
       } else if (b.trk === 'lane' && b.s >= T.L) { b.wait = false; b.trk = 'trough'; b.s = T.merge; b.v = Math.min(b.v, 90); b.L.through = (b.L.through || 0) + 1;
-      } else if (b.trk === 'trough' && b.s >= G.trough.L) { b.s = G.trough.L; b.v = 0; }   // at the lift's foot
+      } else if (b.trk === 'trough' && b.s >= G.trough.L) { if (m.fold) { b.dead = true; b.sc = 0; } else { b.s = G.trough.L; b.v = 0; } }   // (into the boot)   // at the lift's foot (or against a wheel lift's stop)
       if (b.trk === 'trough') b.v = Math.min(b.v, 26 + (G.trough.L - b.s) * 3);              // (slowing into the queue there)
     }
     // the lift takes the marble at its foot when the slot below the last one it took is free
@@ -974,7 +1034,7 @@ function stepBalls(m, G, dt) {
     if (!m.lapN) m.lapEMA = loopT;                              // (an estimate from the track's length, until a lap is timed)
     const lowest = m.balls.reduce((a, b) => b.trk === 'lift' ? Math.min(a, b.s) : a, 1e9);
     const LP = liftPitch(m, G), sStar = (G.liftOff + (m.scPh || 0) + LP / 2 + (G.feedL || 0)) % LP, liftP = Math.max(LIFT_P - 1, LP);   // (where a marble would sit in the pitch, or a pocket, at the foot; every free one is taken)
-    if (lowest >= liftP && m.liftV > .98 && sStar < VLIFT * dT + 1e-6) {
+    if (!m.fold && lowest >= liftP && m.liftV > .98 && sStar < VLIFT * dT + 1e-6) {
       let lead = null; for (const b of m.balls) if (b.trk === 'trough' && !b.dead && b.s >= G.trough.L - .5 && (!lead || b.s > lead.s)) lead = b;
       if (lead) {
         { lead.trk = 'lift'; lead.s = G.feedL ? 0 : sStar; lead.fv = 0; lead.v = VLIFT;   // (on a feed it starts from rest: see above)
@@ -982,6 +1042,8 @@ function stepBalls(m, G, dt) {
           // so the time a marble spends queueing at the gate never feeds back into the gate's pace)
           if (lead.relT !== undefined && G.escAt !== undefined) { const lap = nowS - lead.relT + (G.lift.L - sStar) / VLIFT + G.escAt / 55;
             if (lap > .5 && lap < 150) { m.lapEMA = m.lapN ? m.lapEMA * .8 + lap * .2 : lap; m.lapN = (m.lapN || 0) + 1; } } }
+      } else if (m.life > .95 && m.balls.reduce((a, q) => a + (q.dead ? 0 : 1), 0) < (m.nb || 0)) {   // (a new one, out of the boot)
+        const b = newBall(); b.trk = 'lift'; b.s = G.feedL ? 0 : sStar; b.fv = VLIFT; b.v = VLIFT; b.sc = 1; m.balls.push(b);   // (already moving: pushed out of the boot)
       }
     }
     // nose to tail: on each track no marble comes closer than SP to the one ahead
@@ -1017,7 +1079,11 @@ function stepBalls(m, G, dt) {
       if (tq.length && tq[0].s < 0) { let lo = 0; const ns2 = tq.map(b => { const v = Math.max(b.s, lo); lo = v + SP; return v; });
         if (ns2[ns2.length - 1] <= G.trough.L) tq.forEach((b, i) => { if (ns2[i] > b.s) { b.s = ns2[i]; b.v = Math.max(b.v, 20); } });
         else for (const b of tq) if (b.s < 0) b.dead = true; } }   // (no room at all: as before, it goes)
-    for (const b of m.balls) if (b.trk === 'dist' && b.s < 0) b.dead = true;
+    for (const b of m.balls) if (b.trk === 'dist' && b.s < 0) { b.trk = 'lift'; b.s = Math.max(0, G.lift.L + b.s); b.v = VLIFT; m.backT = nowS + .5; }
+    { const lq = m.balls.filter(b => b.trk === 'lift' && !b.dead).sort((a, c) => c.s - a.s);
+      let cap = Infinity; for (const b of m.balls) if (b.trk === 'dist' && !b.dead) cap = Math.min(cap, G.lift.L + b.s - SP);   // (clear of the rail's last marble, after its own queue has settled)
+      for (const b of lq) { if (b.s > cap) b.s = cap; cap = b.s - SP; }
+      for (const b of lq) if (b.s < 0) { b.dead = true; b.sc = 0; } }   // (below the foot: in the boot)
   }
   for (const b of m.balls) if (b.dead && b.sc < .02) b.el.remove();
   m.balls = m.balls.filter(b => !(b.dead && b.sc < .02));
@@ -1085,10 +1151,11 @@ function drawPaper() {
 // a spiral slide, back to front: each small piece of ribbon (with its rail) hides what's behind it, and the post sits
 // between the far half and the near half
 function drawRibbon(o, rb) {
-  const { cx, yb, R, Ri, ph, th0, sg, phiEnd, top } = rb, n = Math.max(2, Math.ceil(phiEnd / (PI / 20))), RAIL = 4;
+  const { cx, yb, R, Ri, ph, th0, sg, phiEnd } = rb, p0s = rb.phiStart || 0, n = Math.max(2, Math.ceil((phiEnd - p0s) / (PI / 20))), RAIL = 4;
+  const top = p0s > 0 ? yb + ph * p0s / (2 * PI) - 6 : rb.top;           // (taken up from the top: the post goes with it)
   const P = (r, phi, up = 0) => { const th = th0 + sg * phi; return [cx + r * Math.cos(th), yb + ph * phi / (2 * PI) - up + KPROJ * r * Math.sin(th)]; };
   const far = [], near = [];
-  for (let i = 0; i < n; i++) { const p0 = phiEnd * i / n, p1 = phiEnd * (i + 1) / n; (Math.sin(th0 + sg * (p0 + p1) / 2) < 0 ? far : near).push([p0, p1]); }
+  for (let i = 0; i < n; i++) { const p0 = p0s + (phiEnd - p0s) * i / n, p1 = p0s + (phiEnd - p0s) * (i + 1) / n; (Math.sin(th0 + sg * (p0 + p1) / 2) < 0 ? far : near).push([p0, p1]); }
   const quad = (q, ra, rb2, ua, ub) => { const [p0, p1] = q, a = P(ra, p0, ua), b = P(rb2, p0, ub), c = P(rb2, p1, ub), d = P(ra, p1, ua); o.moveTo(a[0], a[1]); o.lineTo(b[0], b[1]); o.lineTo(c[0], c[1]); o.lineTo(d[0], d[1]); o.closePath(); };
   const half = list => {
     if (!list.length) return;
@@ -1101,13 +1168,13 @@ function drawRibbon(o, rb) {
   };
   half(far);
   // the post: hung from the distributor, a cap at its foot
-  const w2 = Math.max(4, Ri - 2), bot = yb + ph * phiEnd / (2 * PI) + KPROJ * Ri + 6, t0 = Math.min(top, yb - 6);
+  const w2 = Math.max(4, Ri - 2), bot = yb + ph * phiEnd / (2 * PI) + KPROJ * Ri + 6, t0 = p0s > 0 ? top : Math.min(top, yb - 6);
   o.globalCompositeOperation = 'destination-out'; o.fillRect(cx - w2, t0, 2 * w2, bot - t0); o.globalCompositeOperation = 'source-over';
   o.strokeStyle = INK2; o.lineWidth = 1; o.beginPath(); o.moveTo(cx - w2, t0); o.lineTo(cx - w2, bot); o.moveTo(cx + w2, t0); o.lineTo(cx + w2, bot); o.stroke();
   o.strokeStyle = INKC; o.lineWidth = 1; o.strokeRect(cx - w2 - 2.5, rb.hang ? t0 + 1.5 : t0 - 1, 2 * w2 + 5, 3); o.strokeRect(cx - w2 - 2.5, bot, 2 * w2 + 5, 3);
   half(near);
   o.strokeStyle = INKC; o.lineWidth = 1.15; o.beginPath();                  // the slide's two ends
-  for (const ph0 of [0]) { const a = P(Ri, ph0), b = P(R, ph0), b2 = P(R, ph0, RAIL); o.moveTo(a[0], a[1]); o.lineTo(b[0], b[1]); o.lineTo(b2[0], b2[1]); }   // (its far end is open: the marble leaves over it)
+  for (const ph0 of [p0s]) { const a = P(Ri, ph0), b = P(R, ph0), b2 = P(R, ph0, RAIL); o.moveTo(a[0], a[1]); o.lineTo(b[0], b[1]); o.lineTo(b2[0], b2[1]); }   // (its far end is open: the marble leaves over it)
   o.stroke();
 }
 // an engineer's funnel: the far wall seen over the near rim (a few lines down it), the near wall hiding the rest,
@@ -1154,7 +1221,7 @@ function drawInk() {
   for (const G of geoms) for (const [ex, ey] of G.caps) { o.moveTo(ex, ey - TUBE / 2); o.lineTo(ex, ey + TUBE / 2); } o.stroke();
   for (const G of geoms) for (const f of G.funnels) drawFunnel(o, f);
   o.strokeStyle = INKC; o.lineWidth = (TUBE - BORE) / 2; o.beginPath();
-  for (const G of geoms) for (const w of G.wheels) { const rg = w.r + (TUBE + BORE) / 4; o.moveTo(w.cx + rg * Math.cos(w.a0), w.cy + rg * Math.sin(w.a0)); o.arc(w.cx, w.cy, rg, w.a0, w.a1, w.a1 < w.a0); }
+  for (const G of geoms) for (const w of G.wheels) { if ((w.aCut || 0) >= 1) continue; const rg = w.r + (TUBE + BORE) / 4, a0 = w.a0 + (w.a1 - w.a0) * (w.aCut || 0); o.moveTo(w.cx + rg * Math.cos(a0), w.cy + rg * Math.sin(a0)); o.arc(w.cx, w.cy, rg, a0, w.a1, w.a1 < w.a0); }
   o.stroke();
   o.lineWidth = 1.1; o.beginPath();                                       // a catcher's bell mouth
   for (const G of geoms) for (const j of G.bells) { const [mx, my, ph] = j.mouth, c = Math.cos(ph), s2 = Math.sin(ph), fl = 2.6 * j.f, bk = 4.2 * j.f;
@@ -1207,40 +1274,40 @@ function drawInk() {
   for (const G of geoms) for (const s of G.falls) segPath(x, s); x.stroke(); x.setLineDash([]);
   // knock-on shelves: a stop across the bottom of the bore at the row's end
   for (const G of geoms) for (const q of G.shelves) {            // (a stop block on the bore's floor, on a bracket under the tube)
-    const c = Math.cos(q.ph), s2 = Math.sin(q.ph), nx = -s2, ny = c, sd = ny > 0 ? 1 : -1, e = BORE / 2, hgt = 5.4 * q.f, wd = 3.2;
+    const c = Math.cos(q.ph), s2 = Math.sin(q.ph), nx = -s2, ny = c, sd = ny > 0 ? 1 : -1, e = BORE / 2, hgt = 6.2 * q.f, wd = 2.4;
     const fx = q.x + c * (wd / 2 + .3) + nx * sd * e, fy = q.y + s2 * (wd / 2 + .3) + ny * sd * e, ux = -nx * sd, uy = -ny * sd;
     x.fillStyle = INKC; x.beginPath(); x.moveTo(fx - c * wd / 2, fy - s2 * wd / 2); x.lineTo(fx + c * wd / 2, fy + s2 * wd / 2); x.lineTo(fx + c * wd / 2 + ux * hgt, fy + s2 * wd / 2 + uy * hgt); x.lineTo(fx - c * wd / 2 + ux * hgt, fy - s2 * wd / 2 + uy * hgt); x.closePath(); x.fill();
     const bx = fx - ux * (TUBE - BORE) / 2 - ux * 1, by = fy - uy * (TUBE - BORE) / 2 - uy * 1; x.strokeStyle = INKC; x.lineWidth = .9; x.beginPath();
-    x.moveTo(bx - c * 4, by - s2 * 4); x.lineTo(bx + c * 4, by + s2 * 4); x.moveTo(bx, by); x.lineTo(bx - ux * 4 * q.f, by - uy * 4 * q.f); x.stroke(); }
+    x.moveTo(bx - c * 5, by - s2 * 5); x.lineTo(bx + c * 5, by + s2 * 5); x.moveTo(bx - c * 3.5, by - s2 * 3.5); x.lineTo(bx - ux * 5 * q.f, by - uy * 5 * q.f); x.lineTo(bx + c * 3.5, by + s2 * 3.5); x.stroke(); }   // (a triangular bracket)
   // pin cascades: each pin a small boss
   x.strokeStyle = INKC; x.lineWidth = 1; x.fillStyle = PAPER;
   for (const G of geoms) for (const [px, py] of G.pins) { x.globalAlpha = clamp(G.m.life, 0, 1); x.beginPath(); x.arc(px, py, 2.2, 0, 2 * PI); x.fill(); x.stroke(); }
   x.globalAlpha = 1;
   // chimes: the open rail, a hanger at each, the notes under them
   x.strokeStyle = INKC; x.lineWidth = 1.2; x.beginPath();
-  for (const G of geoms) for (const c of G.chimes) { const a = Math.atan(c.sl), nx = -c.hx * Math.sin(a), ny = Math.cos(a), len = CH_N * CH_SP * c.cf, ex = c.x0 + c.hx * len * Math.cos(a), ey = c.y0 + len * Math.sin(a);
-    x.moveTo(c.x0 + nx * (RB + .8), c.y0 + ny * (RB + .8)); x.lineTo(ex + nx * (RB + .8), ey + ny * (RB + .8)); }
+  for (const G of geoms) for (const c of G.chimes) { const a = Math.atan(c.sl), nx = -c.hx * Math.sin(a), ny = Math.cos(a), len = CH_N * CH_SP * c.cf, ex = c.x0 + c.hx * len * Math.cos(a), ey = c.y0 + len * Math.sin(a), u0 = clamp(c.cut || 0, 0, len);
+    if (u0 >= len) continue; x.moveTo(c.x0 + c.hx * u0 * Math.cos(a) + nx * (RB + .8), c.y0 + u0 * Math.sin(a) + ny * (RB + .8)); x.lineTo(ex + nx * (RB + .8), ey + ny * (RB + .8)); }
   x.stroke();
   x.font = `6.5px ${MONO}`; x.fillStyle = INK2; x.textAlign = 'center'; x.textBaseline = 'top';
   for (const G of geoms) for (const c of G.chimes) if (c.cf > .9) { x.globalAlpha = clamp(G.m.life, 0, 1) * clamp((c.cf - .9) * 10, 0, 1);
-    for (let j = 0; j < CH_N; j++) { const [px, py, len] = chimeAt(c, j); x.fillText(CH_NOTES[j], px, py + len + 3); } }
+    const a0 = x.globalAlpha; for (let j = 0; j < CH_N; j++) { const [px, py, len, kc] = chimeAt(c, j); if (kc <= .01) continue; x.globalAlpha = a0 * kc; x.fillText(CH_NOTES[j], px, py + len + 3); } }
   x.globalAlpha = 1;
   // loops: a centre mark and the radius called out
   x.strokeStyle = INK3; x.lineWidth = .7; x.beginPath();
-  for (const G of geoms) for (const l of G.loops) { const e = 4 * l.f; x.moveTo(l.cx - e, l.cy); x.lineTo(l.cx + e, l.cy); x.moveTo(l.cx, l.cy - e); x.lineTo(l.cx, l.cy + e); }
+  for (const G of geoms) for (const l of G.loops) { const e = 4 * l.f * (l.ka === undefined ? 1 : l.ka); x.moveTo(l.cx - e, l.cy); x.lineTo(l.cx + e, l.cy); x.moveTo(l.cx, l.cy - e); x.lineTo(l.cx, l.cy + e); }
   x.stroke();
   x.font = `7px ${MONO}`; x.fillStyle = INK2; x.textBaseline = 'middle';
-  for (const G of geoms) for (const l of G.loops) if (l.f > .95 && l.r >= 16) { const a = -PI / 4, rr = l.r - TUBE / 2; x.globalAlpha = clamp(G.m.life, 0, 1);
+  for (const G of geoms) for (const l of G.loops) if (l.f > .95 && l.r >= 16) { const a = -PI / 4, rr = l.r - TUBE / 2; x.globalAlpha = clamp(G.m.life, 0, 1) * (l.ka === undefined ? 1 : l.ka);
     x.beginPath(); x.moveTo(l.cx, l.cy); x.lineTo(l.cx + rr * Math.cos(a), l.cy + rr * Math.sin(a)); x.stroke();
     x.textAlign = 'left'; x.fillText(`R${Math.round(l.r)}`, l.cx + 3, l.cy - 5); }
   x.globalAlpha = 1;
   // pocket wheels: centre lines; jumps: the gap dimensioned over the flight
   x.strokeStyle = INK3; x.lineWidth = .7; x.setLineDash([6, 2, 1.5, 2]); x.beginPath();
-  for (const G of geoms) for (const w of G.wheels) if (w.f > .6) { const e = w.r + 9; x.moveTo(w.cx - e, w.cy); x.lineTo(w.cx + e, w.cy); x.moveTo(w.cx, w.cy - e); x.lineTo(w.cx, w.cy + e); }
+  for (const G of geoms) for (const w of G.wheels) if (w.f > .6) { const e = (w.r + 9) * (w.k === undefined ? 1 : w.k); x.moveTo(w.cx - e, w.cy); x.lineTo(w.cx + e, w.cy); x.moveTo(w.cx, w.cy - e); x.lineTo(w.cx, w.cy + e); }
   x.stroke(); x.setLineDash([]);
   x.font = `7px ${MONO}`; x.fillStyle = INK2; x.textAlign = 'center'; x.textBaseline = 'bottom';
   for (const G of geoms) for (const j of G.jumps) if (j.f > .9) { const [lx, ly] = j.lip, [mx] = j.mouth, gap = Math.abs(mx - lx); if (gap < 18) continue;
-    const yy = Math.min(ly, j.apex) - 12; x.globalAlpha = clamp(G.m.life, 0, 1); x.strokeStyle = INK3; x.lineWidth = .7; x.beginPath();
+    const yy = Math.min(ly, j.apex) - 12; x.globalAlpha = clamp(G.m.life, 0, 1) * (j.ka === undefined ? 1 : j.ka); x.strokeStyle = INK3; x.lineWidth = .7; x.beginPath();
     x.moveTo(lx, ly - 8); x.lineTo(lx, yy - 3); x.moveTo(mx, j.mouth[1] - 8); x.lineTo(mx, yy - 3); x.moveTo(lx, yy); x.lineTo(mx, yy); x.stroke();
     for (const [ax, sd] of [[lx, Math.sign(mx - lx)], [mx, Math.sign(lx - mx)]]) { x.beginPath(); x.moveTo(ax, yy); x.lineTo(ax + sd * 4, yy - 1.5); x.lineTo(ax + sd * 4, yy + 1.5); x.closePath(); x.fillStyle = INK2; x.fill(); }
     x.fillText(`GAP ${Math.round(gap)}`, (lx + mx) / 2, yy - 2); }
@@ -1248,11 +1315,11 @@ function drawInk() {
   // funnels and spirals: centre lines and sizes
   x.font = `8px ${MONO}`; x.fillStyle = INK2; x.textBaseline = 'bottom'; x.textAlign = 'center';
   for (const G of geoms) { x.globalAlpha = clamp(G.m.life, 0, 1);
-    for (const f of G.funnels) if (f.rx > 30) { x.textAlign = f.feedLeft ? 'left' : 'right'; x.textBaseline = 'middle';
-      x.fillText(`FUNNEL Ø${Math.round(f.rx * 2)}`, f.feedLeft ? f.cx + f.rx + 8 : f.cx - f.rx - 8, f.y + f.depth * .4); x.textBaseline = 'bottom'; }
+    for (const f of G.funnels) if ((f.rx0 || f.rx) > 30) { x.globalAlpha = clamp(G.m.life, 0, 1) * (f.ka === undefined ? 1 : f.ka); x.textAlign = f.feedLeft ? 'left' : 'right'; x.textBaseline = 'middle';
+      x.fillText(`FUNNEL Ø${Math.round((f.rx0 || f.rx) * 2)}`, f.feedLeft ? f.cx + f.rx + 8 : f.cx - f.rx - 8, f.y + f.depth * .4); x.textBaseline = 'bottom'; }
   }
   for (const G of geoms) for (const l of G.labels) {                       // slope callouts: a leader to a dot on the ramp
-    x.globalAlpha = clamp(G.m.life, 0, 1);
+    x.globalAlpha = clamp(G.m.life, 0, 1) * (l.ka === undefined ? 1 : l.ka);
     const sl = Math.tan(l.deg * PI / 180), px = l.x0 + l.hx * 70, py = l.y0 + 70 * sl - TUBE / 2, tx = px + l.hx * 16, ty = py - 11;
     x.strokeStyle = INK2; x.lineWidth = .7; x.beginPath(); x.moveTo(px, py); x.lineTo(tx, ty); x.lineTo(tx + l.hx * 4, ty); x.stroke();
     x.fillStyle = INK2; x.beginPath(); x.arc(px, py, 1.4, 0, 7); x.fill();
@@ -1391,7 +1458,7 @@ function loop0(now) {
     geoms = mods.map(m => Object.assign(geom(m), { m }));
     // ... and the same place on the moved track, so marbles ride along with it
     for (const G of geoms) for (const b of G.m.balls) { const T = trackOf(G, b); if (!T || b.sid === undefined) continue; const i = T.segs.findIndex(q => q.id === b.sid); if (i < 0) { const xi = b.trk === 'lane' ? T.segs.findIndex(q => q.id === 'hxo' || q.id === 'x' || q.id === 'd' || q.id === 'm') : -1; b.s = xi >= 0 && b.s > T.cum[xi] ? T.cum[xi] + .1 : Math.min(b.s, T.L); continue; } const q = T.segs[i]; b.s = T.cum[i] + (b.sid === 'tr' || b.sid === 'd' || q.fromEnd || b.sFromEnd ? clamp(q.len - b.sBack, 0, q.len) : b.trk === 'lane' && b.sOff > q.len + .5 && i + 1 < T.segs.length ? q.len + .1 : clamp(b.sOff, 0, q.len)); } if (window.__popCheck) popCheck(); drawInk(); window.__twSettle && window.__twSettle(150); }
-  for (const G of geoms) { stepBalls(G.m, G, dt); stepWheels(G.m, G); stepScrew(G.m, G); stepChimes(G.m, G, dt); stepEsc(G.m, G, dt); }
+  for (const G of geoms) { stepBalls(G.m, G, dt); stepWheels(G.m, G); stepScrew(G.m, G); stepChimes(G.m, G, dt); stepEsc(G.m, G, dt); stepBoot(G.m, G); }
   if (window.__physCheck) physCheck();
   requestAnimationFrame(loop);
 }
@@ -1415,7 +1482,8 @@ window.__phys = { speed: {}, overlap: 0, offTrack: 0, frames: 0, samples: [] };
 function physCheck() {
   const Q = window.__phys; Q.frames++;
   for (const G of geoms) {
-    const bs = G.m.balls.filter(b => b.sc * clamp(G.m.life, 0, 1) > .9 && !b.dead && b.el.style.opacity !== '0');
+    const bt = G.boot, hid = b => bt && b.x > bt.x0 + RB - 1 && b.x < bt.x1 - RB + 1 && b.y > bt.y0 + RB - 1 && b.y < bt.y1 - RB + 1;
+    const bs = G.m.balls.filter(b => b.sc * clamp(G.m.life, 0, 1) > .9 && !b.dead && b.el.style.opacity !== '0' && !hid(b));
     for (const b of bs) {
       const T = trackOf(G, b); if (!T) continue; const [sg, d] = onTrack(T, b.s), k = b.trk === 'lift' ? 'lift' : sg.kind;
       const e = Q.speed[k] || (Q.speed[k] = { n: 0, sum: 0, max: 0 }); e.n++; e.sum += b.v; e.max = Math.max(e.max, b.v);
@@ -1436,7 +1504,7 @@ function physCheck() {
 function build() {
   VW = innerWidth; VH = innerHeight; W = Span.uw || VW; H = Span.uh || VH; OX = Span.x || 0; OY = Span.y || 0; K = devicePixelRatio;
   cv.width = Math.round(VW * K); cv.height = Math.round(VH * K);
-  makeBall(); for (const m of mods) { for (const b of m.balls) b.el.style.backgroundImage = ballURL; for (const L of m.lanes) { if (L.el) L.el.style.backgroundImage = flapURL; if (L.wel) L.wel.style.backgroundImage = wheelURL; } if (m.scIn) m.scIn.style.backgroundImage = screwURL; if (m.escEl) m.escEl.style.backgroundImage = flapURL; if (m.lwEls) { m.wImg = null; for (const e of m.lwEls) e.remove(); m.lwEls = null; if (m.cupEl) m.cupEl.remove(); } }
+  makeBall(); for (const m of mods) { for (const b of m.balls) b.el.style.backgroundImage = ballURL; for (const L of m.lanes) { if (L.el) L.el.style.backgroundImage = flapURL; if (L.wel) L.wel.style.backgroundImage = wheelURL; } if (m.scIn) m.scIn.style.backgroundImage = screwURL; if (m.escEl) m.escEl.style.backgroundImage = flapURL; for (const k2 in bootCache) delete bootCache[k2]; if (m.bootEl) m.bootEl.dataset.u = ''; if (m.lwEls) { m.wImg = null; for (const e of m.lwEls) e.remove(); m.lwEls = null; if (m.cupEl) m.cupEl.remove(); } }
   drawPaper(); planDirty = true; inkDirty = true; wake();
 }
 let deskKey = '', lastWinMsg = null;
