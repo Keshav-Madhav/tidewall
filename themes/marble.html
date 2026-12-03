@@ -177,14 +177,14 @@ function plan() {
   want.forEach((r, i) => mods.forEach(m => { if (m.tlife > 0) { const s = iou(r, m.t); if (s > .12) pairs.push([s, i, m]); } }));
   pairs.sort((a, b) => b[0] - a[0]);
   const gotR = new Set(), gotM = new Set();
-  for (const [, i, m] of pairs) if (!gotR.has(i) && !gotM.has(m)) { gotR.add(i); gotM.add(m); m.t = want[i]; }
+  for (const [, i, m] of pairs) if (!gotR.has(i) && !gotM.has(m) && !(m.wl && !wlFits(want[i]))) { gotR.add(i); gotM.add(m); m.t = want[i]; }
   for (const m of mods) if (!gotM.has(m) && m.tlife > 0) {         // its room has gone: it folds up into its lift's top corner
     m.tlife = 0; m.fold = .5; m.foldT = 0; m.t = { ...m.d }; for (const L of m.lanes) L.dying = true; }
   want.forEach((r, i) => { if (gotR.has(i)) return;
     { const seed = (SEED * 31 + modSeq * 17 + 17) >>> 0; mods.push({ id: ++modSeq, t: r, side: 0, tside: 0, lanes: [], life: 0, tlife: 1, balls: [], rr: 0, seed, wait: true, wl: r.x1 - r.x0 >= 230 && ((seed >>> 5) & 3) < 2 }); } });
   const live = isLive();
   for (const m of mods) if (m.tlife > 0) {
-    { const want = m.t.x1 - m.t.x0 >= (m.wl ? 190 : 230) && m.t.y1 - m.t.y0 >= (m.wl ? 107 : 115) && ((m.seed >>> 5) & 3) < 2;
+    { const want = m.t.x1 - m.t.x0 >= 230 && m.t.y1 - m.t.y0 >= WL_HMIN + 10 && ((m.seed >>> 5) & 3) < 2;
       if (m.wl === undefined || (m.life < .3 && !m.fold)) m.wl = want; }   // (as it opens)   // (a wheel lift only in a wide module; a narrowed one's wheel shrinks back into a plain corner)
     // the lift goes on the side against the sheet's edge, if one is, else on the left; a module keeps its side for
     // good (a lift that changed sides would flip the whole module over at once)
@@ -259,11 +259,11 @@ function ease(dt) {
   for (const m of mods) {
     if (m.wait && !mods.some(o => o !== m && !o.wait && o.life > .01 && hit(o.d, m.t)) && !(tb && tb.life > .03 && tb.corner !== tb.want && hit({ x0: tb.x - 6, y0: tb.y - 6, x1: tb.x + TBW + 6, y1: tb.y + TBH + 6 }, m.t))) m.wait = false;   // (its room is clear)
     if (m.fold === .5 || m.fold === 1) m.foldT += dt;           // (run down: its lanes gone and its marbles back in the boot, or long enough)
-    if (m.fold === .5 && ((m.lanes.every(L => L.g < .005) && !m.balls.some(b => !b.dead)) || m.foldT > 14)) { m.fold = 1; m.wl = false; }
+    if (m.fold === .5 && ((m.lanes.every(L => L.g < .005) && !m.balls.some(b => !b.dead)) || m.foldT > 14)) m.fold = 1;
     if (m.fold === 1 && m.pk > .998 && m.rl < BEND + .1 && (!m.balls.some(b => !b.dead) || m.foldT > 20)) m.fold = 2;   // (packed: the boot closes)
     if (m.pk === undefined) m.pk = 0; if (m.bootK === undefined) m.bootK = 1;
     { const liftH = Math.max(40, m.d.y1 - m.d.y0 - 21 - 2 * BEND), packed = m.fold >= 1 && (m.distE === undefined || m.distE < m.rl + 10.5) && (m.trE === undefined || m.trE < (m.trLo || 0) + 1);
-      go(m, 'pk', m.fold >= 1 ? (packed ? 1 : m.pk) : m.opened || (m.bootK > .9 && m.rl !== undefined && Math.abs(m.rl - liftR(m, m.d)) < .5) ? 0 : 1, 1, .002, dt * 900 / liftH);
+      go(m, 'pk', m.fold >= 1 ? (packed ? 1 : m.pk) : m.opened || m.bootK > .9 ? 0 : 1, 1, .002, dt * (m.wl ? 160 : 900) / liftH);
       if (!m.fold && m.pk < .002) m.opened = true; }   // (once up, a running machine's lift stays up)
     go(m, 'bootK', m.wait || m.fold === 2 ? 0 : 1, 1, .002, dt * 2.2);
     // (a module moving into a room still being left, by a machine or the parts list, waits for it)
@@ -274,7 +274,8 @@ function ease(dt) {
     const blocked = m.tlife > 0 && (byMod || (tb && tb.life > .03 && tb.corner !== tb.want && hit(tbR, m.t) && !hit(tbR, m.d)));
     if (m.wait) m.d = { ...m.t };
     else if (!blocked) for (const key of ['x0', 'y0', 'x1', 'y1']) go(m.d, key, m.t[key], k, .08, vmax);
-    if (m.rl === undefined) m.rl = BEND; else if (m.opened && !m.fold && !m.wait) m.rl = liftR(m, m.d); else go(m, 'rl', m.fold >= 1 ? (m.pk > .99 ? BEND : m.rl) : m.wait || m.bootK < .9 ? BEND : liftR(m, m.d), 1, .05, dt * 60);   // (a wheel lift's sprockets grow once the lift is up, and shrink before it goes down)
+    if (m.wl) { const pk2 = m.pk || 0, H0 = m.d.y1 - m.d.y0 - 21, Hp = H0 + (10 - H0) * pk2; m.rl = m.wait ? 1 : clamp((Hp - 22) / 4, 1, liftR(m, m.d)); }
+    else if (m.rl === undefined) m.rl = BEND; else go(m, 'rl', m.fold >= 1 ? (m.pk > .99 ? BEND : m.rl) : m.wait || m.bootK < .9 ? BEND : liftR(m, m.d), 1, .05, dt * 60);   // (a wheel lift's sprockets grow once the lift is up, and shrink before it goes down)
     const span = Math.max(40, m.d.x1 - m.d.x0 - LIFT_IN - LANE_IN - 6);
     go(m, 'life', m.wait ? 0 : m.tlife > 0 || m.fold < 2 ? 1 : 0, kl, .002); if (m.distMoving) moving = true;
     m.lanesDone = m.life > .99 && m.lanes.length && m.lanes.every(L => L.g > .995 && L.p >= Math.min(L.tp, L.room === undefined ? L.tp : L.room) - .02 && (L.xg === undefined || L.xg > .99));
@@ -387,7 +388,9 @@ function onTrack(T, d) {
 
 /* ======================= a module's frame and its lanes ======================= */
 // a module's lift radius: a screw's corner, or a wheel lift's sprockets as large as the module lets them be
-const liftR = (m, b) => m.wl ? clamp(Math.min((b.y1 - b.y0 - 21 - 22) / 4, (b.x1 - b.x0 - 150) / 2), 10, WL_MAX) : BEND;   // (two sprockets with a clear straight between)
+const WL_RMIN = 18, WL_HMIN = 4 * WL_RMIN + 43, WL_WMIN = 150 + 2 * WL_RMIN;
+const wlFits = r => r.y1 - r.y0 >= WL_HMIN && r.x1 - r.x0 >= WL_WMIN;
+const liftR = (m, b) => m.wl ? clamp(Math.min((b.y1 - b.y0 - 21 - 22) / 4, (b.x1 - b.x0 - 150) / 2), WL_RMIN, WL_MAX) : BEND;   // (two sprockets with a clear straight between)
 function frameOf(b, side, rl) {
   const w = b.x1 - b.x0, left = side < .5, dir = left ? 1 : -1, lx = left ? b.x0 + LIFT_IN : b.x1 - LIFT_IN;
   const far = w - LIFT_IN - 6, yTop = b.y0 + 11, yFoot = b.y1 - 10;
@@ -722,7 +725,7 @@ function laneTrack(G, F, Ln, L, li, push) {
   if (L.g < .999) {                                             // still growing down from the gate: cut the track (and its tubes)
     const g0 = segs[0].len, keep = L.g < .15 ? Math.max(.5, g0 * L.g / .15) : g0 + (T.L - g0) * (L.g - .15) / .85, cut = [];   // (the gate's own stub grows in first)
     for (let i = 0; i < segs.length; i++) { if (T.cum[i] >= keep) break; cut.push(T.cum[i] + segs[i].len > keep ? Object.assign(trim(segs[i], keep - T.cum[i]), { id: segs[i].id, key: segs[i].key, fall: segs[i].fall, kick: segs[i].kick, loop: segs[i].loop, sep: segs[i].sep, rc: segs[i].rc }) : segs[i]); }
-    const keys = new Set(segs.map(q => q.key).filter(Boolean)); G.tubes = G.tubes.filter(t => !keys.has(t.key)); for (const q of cut) if (q.key) G.tubes.push(q);
+    const keys = new Set(segs.map(q => q.key).filter(Boolean)); G.tubes = G.tubes.filter(t => !keys.has(t.key)); if (keep > .8) for (const q of cut) if (q.key) G.tubes.push(q);   // (a lane not yet begun draws nothing: its half-pixel stub showed as a tick)
     T = track(cut);
   }
   L.fullL = T.L;
@@ -773,7 +776,7 @@ function geom(m) {
   for (const L of m.lanes) L.vis = false;
   if (w < 24 || h < 36 || m.wait) return G;
   if (m.fold === 2) { G.boot = m.bootBox; G.box = b; return G; }   // (closing: only the boot is left, its insides gone with it)
-  const F = frameOf(b, m.side, m.rl), { dir, lx, far, yFoot, X } = F, RL = F.RL, pk = m.pk || 0, yTop = F.yTop + (yFoot - 2 * RL - F.yTop) * pk, lowY = yTop - F.yTop;
+  const F = frameOf(b, m.side, m.rl), { dir, lx, far, yFoot, X } = F, RL = F.RL, pk = m.pk || 0, yTop = yFoot - ((yFoot - F.yTop) + ((m.wl ? 10 : 2 * BEND) - (yFoot - F.yTop)) * pk), lowY = yTop - F.yTop;
   const push = (s, key) => { s.key = key; if (!s.id) s.id = key; G.tubes.push(s); };
   // the lift: from the trough's end round its foot, up, and over onto the distributor
   const foot = turn(X(RL), yFoot, F.hT, -PI / 2, RL, 'lift'), [fx, fy] = endOf(foot);
@@ -781,16 +784,16 @@ function geom(m) {
   const top = turn(fx, yTop + RL, -PI / 2, F.hD, RL, 'lift');
   foot.id = 'fb'; up.id = 'up'; top.id = 'tb';
   if (m.upLen !== undefined && Math.abs(up.len - m.upLen) > 1e-3) m.scPh = (m.scPh || 0) + (up.len - m.upLen); m.upLen = up.len;
-  const lwf = clamp((RL - BEND) / 5, 0, 1);
-  if (RL > BEND + .05) G.lw = { cx: X(RL), yb: fy, yt: yTop + RL, R: RL, dir, up: up.len, foot: foot.len, f: lwf };   // (the sprockets' centres; one wheel when they meet)
-  if (lwf < .5) { push(foot, 'fb'); push(up, 'up'); push(top, 'tb'); }   // (the tube, a screw lift's; a wheel lift's only while its sprocket is still in the boot)
-  const feedD = G.lw ? (RL + RB + 17) * lwf : 0, feed = feedD > .5 ? segL(X(RL + feedD), F.yT(RL + feedD), X(RL), yFoot, 'lift') : null;   // (a wheel lift's queue waits clear of the wheel)
+  const lwf = m.wl ? clamp((RL - 6) / 10, 0, 1) : 0;                     // (how far the boot stands out along the trough: over the foot while the sprockets are small)
+  if (m.wl) G.lw = { cx: X(RL), yb: fy, yt: yTop + RL, R: RL, dir, up: up.len, foot: foot.len, f: 1 };   // (the sprockets' centres)
+  else { push(foot, 'fb'); push(up, 'up'); push(top, 'tb'); }   // (a screw lift's tube)   // (lowered into the boot, a wheel lift's sprocket shrinks or grows on its own: no tube pokes out past the boot)   // (the tube, a screw lift's; a wheel lift's only while its sprocket is still in the boot)
+  const feedD = m.wl ? (RL + RB + 17) * lwf : 0, feed = feedD > .5 ? segL(X(RL + feedD), F.yT(RL + feedD), X(RL), yFoot, 'lift') : null;   // (a wheel lift's queue waits clear of the wheel)
   if (feed) push(feed, 'fd'); G.feedL = feed ? feed.len : 0;
   { const sx = [-TUBE / 2 - 3, RL + 7], wx = [RL + feedD - 11, RL + feedD + 8], ywb = F.yT(RL + feedD), bx = [lerp(sx[0], wx[0], lwf), lerp(sx[1], wx[1], lwf)];
     G.boot = { x0: Math.min(X(bx[0]), X(bx[1])), x1: Math.max(X(bx[0]), X(bx[1])), y0: lerp(yFoot - RL - 20, ywb - TUBE / 2 - 7, lwf), y1: lerp(yFoot + TUBE / 2 + 4, ywb + TUBE / 2 + 4, lwf), sIn: lerp(foot.len * .5, 3, lwf) };
     m.bootBox = G.boot; }
   if (pk > .99 && (m.bootK === undefined ? 1 : m.bootK) < .999) { G.lift = null; G.lw = null; G.tubes = []; G.box = b; return G; }
-  G.lift = track(feed ? [feed, foot, up, top] : [foot, up, top]); G.liftOff = (feed ? feed.len : 0) + foot.len; G.liftX = lx; G.liftY = [F.yTop, yFoot];
+  G.lift = track(feed ? [feed, foot, up, top] : [foot, up, top]); G.liftOff = (feed ? feed.len : 0) + foot.len; G.liftX = lx; G.liftY = [yTop, yFoot];   // (the lift as it stands: its centre line goes up and down with it)
   const [dx0, dy0] = endOf(top);
   // the lanes, each off a gate on the distributor
   // the distributor runs to the last lane's gate and turns down into it (an elbow: the last lane needs no gate); it
@@ -912,7 +915,7 @@ function stepLiftWheel(m, G) {
   // (a pocket sits under each marble: on the bottom sprocket a marble at lift position s is at angle π/2 + dir·s/R, on the
   // top one at (dir > 0 ? π : 0) + dir·(s − quarter − up)/R; the two agree exactly when they meet)
   const rb = PI / 2 + dir * (c + ph) / R, rt = (dir > 0 ? PI : 0) + dir * (c + ph - R * PI / 2 - up) / R;
-  const sc = R / m.wR0 * clamp(m.life, 0, 1) * G.lw.f, half = m.wImg.S / 2;
+  const sc = R / m.wR0 * clamp(m.life, 0, 1), half = m.wImg.S / 2;
   const setW = (e, y, rot, on) => { e.style.transform = `translate3d(${(cx - half).toFixed(2)}px,${(y - half).toFixed(2)}px,0) rotate(${rot.toFixed(4)}rad) scale(${sc.toFixed(3)})`; e.style.opacity = on && m.life > .02 ? '1' : '0'; };
   const sep0 = clamp((up - 2 * R - 4) / 18, 0, 1); m.tsK = m.tsK === undefined ? sep0 : m.tsK + clamp(sep0 - m.tsK, -frameDt * 8, frameDt * 3); const sep = Math.min(sep0, m.tsK);              // (the top sprocket only once the two are clear of each other)
   setW(m.lwEls[0], yb, rb, true); setW(m.lwEls[1], yt, rt, sep > 0); if (sep > 0 && sep < 1) m.lwEls[1].style.transform = m.lwEls[1].style.transform.replace(/scale\(([^)]*)\)/, (q, v) => `scale(${(+v * sep).toFixed(3)})`);
@@ -1292,7 +1295,7 @@ function drawInk() {
     x.beginPath(); x.moveTo(ex - 3 * q, top + hh / 2); x.lineTo(ex + 3 * q, top + hh / 2); x.stroke(); }
   x.globalAlpha = 1;
   // lifts: the screw inside, the centre line
-  for (const G of geoms) if (G.lw) {
+  for (const G of geoms) if (G.lw && G.lw.f > .5) {                  // (its guard and lines only round full-size sprockets: a sprocket shrinking into the boot has none)
     const { cx, yb, yt, R, dir, up } = G.lw, rg = R + (TUBE + BORE) / 4, o0 = dir > 0 ? PI / 2 : PI / 2, ccw = dir < 0; x.globalAlpha = clamp(G.m.life, 0, 1);
     x.strokeStyle = INKC; x.lineWidth = (TUBE - BORE) / 2; x.beginPath();   // the guard: the old tube's outer wall, round the outside
     x.arc(cx, yb, rg, o0, dir > 0 ? PI : 0, ccw); x.lineTo(cx - dir * rg, yt); x.arc(cx, yt, rg, dir > 0 ? PI : 0, dir > 0 ? 1.5 * PI : -PI / 2, ccw); x.stroke();
