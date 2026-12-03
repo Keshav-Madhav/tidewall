@@ -184,7 +184,7 @@ function plan() {
     { const seed = (SEED * 31 + modSeq * 17 + 17) >>> 0; mods.push({ id: ++modSeq, t: r, side: 0, tside: 0, lanes: [], life: 0, tlife: 1, balls: [], rr: 0, seed, wait: true, wl: r.x1 - r.x0 >= 230 && ((seed >>> 5) & 3) < 2 }); } });
   const live = isLive();
   for (const m of mods) if (m.tlife > 0) {
-    { const want = m.t.x1 - m.t.x0 >= (m.wl ? 190 : 230) && m.t.y1 - m.t.y0 >= (m.wl ? 100 : 110) && ((m.seed >>> 5) & 3) < 2;
+    { const want = m.t.x1 - m.t.x0 >= (m.wl ? 190 : 230) && m.t.y1 - m.t.y0 >= (m.wl ? 107 : 115) && ((m.seed >>> 5) & 3) < 2;
       if (m.wl === undefined || (m.life < .3 && !m.fold)) m.wl = want; }   // (as it opens)   // (a wheel lift only in a wide module; a narrowed one's wheel shrinks back into a plain corner)
     // the lift goes on the side against the sheet's edge, if one is, else on the left; a module keeps its side for
     // good (a lift that changed sides would flip the whole module over at once)
@@ -274,7 +274,7 @@ function ease(dt) {
     const blocked = m.tlife > 0 && (byMod || (tb && tb.life > .03 && tb.corner !== tb.want && hit(tbR, m.t) && !hit(tbR, m.d)));
     if (m.wait) m.d = { ...m.t };
     else if (!blocked) for (const key of ['x0', 'y0', 'x1', 'y1']) go(m.d, key, m.t[key], k, .08, vmax);
-    if (m.rl === undefined) m.rl = BEND; else go(m, 'rl', m.fold >= 1 ? (m.pk > .99 ? BEND : m.rl) : m.wait || m.bootK < .9 ? BEND : liftR(m, m.d), 1, .05, dt * 60);   // (a wheel lift's sprockets grow once the lift is up, and shrink before it goes down)
+    if (m.rl === undefined) m.rl = BEND; else if (m.opened && !m.fold && !m.wait) m.rl = liftR(m, m.d); else go(m, 'rl', m.fold >= 1 ? (m.pk > .99 ? BEND : m.rl) : m.wait || m.bootK < .9 ? BEND : liftR(m, m.d), 1, .05, dt * 60);   // (a wheel lift's sprockets grow once the lift is up, and shrink before it goes down)
     const span = Math.max(40, m.d.x1 - m.d.x0 - LIFT_IN - LANE_IN - 6);
     go(m, 'life', m.wait ? 0 : m.tlife > 0 || m.fold < 2 ? 1 : 0, kl, .002); if (m.distMoving) moving = true;
     m.lanesDone = m.life > .99 && m.lanes.length && m.lanes.every(L => L.g > .995 && L.p >= Math.min(L.tp, L.room === undefined ? L.tp : L.room) - .02 && (L.xg === undefined || L.xg > .99));
@@ -387,8 +387,7 @@ function onTrack(T, d) {
 
 /* ======================= a module's frame and its lanes ======================= */
 // a module's lift radius: a screw's corner, or a wheel lift's sprockets as large as the module lets them be
-const liftR = (m, b) => { if (!m.wl) return BEND; const cap = Math.min(WL_MAX, (b.x1 - b.x0 - 150) / 2), Rs = (b.y1 - b.y0 - 21) / 2, Rd = (b.y1 - b.y0 - 43) / 4;
-  return clamp(Rs <= cap ? Rs : Rd >= 16 ? Math.min(cap, Rd) : cap, 16, WL_MAX); };   // (one wheel, or two sprockets clear of each other)
+const liftR = (m, b) => m.wl ? clamp(Math.min((b.y1 - b.y0 - 21 - 22) / 4, (b.x1 - b.x0 - 150) / 2), 10, WL_MAX) : BEND;   // (two sprockets with a clear straight between)
 function frameOf(b, side, rl) {
   const w = b.x1 - b.x0, left = side < .5, dir = left ? 1 : -1, lx = left ? b.x0 + LIFT_IN : b.x1 - LIFT_IN;
   const far = w - LIFT_IN - 6, yTop = b.y0 + 11, yFoot = b.y1 - 10;
