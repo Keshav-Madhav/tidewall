@@ -387,7 +387,8 @@ function onTrack(T, d) {
 
 /* ======================= a module's frame and its lanes ======================= */
 // a module's lift radius: a screw's corner, or a wheel lift's sprockets as large as the module lets them be
-const liftR = (m, b) => m.wl ? clamp(Math.min((b.y1 - b.y0 - 21) / 2, (b.x1 - b.x0 - 150) / 2), 16, WL_MAX) : BEND;
+const liftR = (m, b) => { if (!m.wl) return BEND; const cap = Math.min(WL_MAX, (b.x1 - b.x0 - 150) / 2), Rs = (b.y1 - b.y0 - 21) / 2, Rd = (b.y1 - b.y0 - 43) / 4;
+  return clamp(Rs <= cap ? Rs : Rd >= 16 ? Math.min(cap, Rd) : cap, 16, WL_MAX); };   // (one wheel, or two sprockets clear of each other)
 function frameOf(b, side, rl) {
   const w = b.x1 - b.x0, left = side < .5, dir = left ? 1 : -1, lx = left ? b.x0 + LIFT_IN : b.x1 - LIFT_IN;
   const far = w - LIFT_IN - 6, yTop = b.y0 + 11, yFoot = b.y1 - 10;
@@ -905,7 +906,7 @@ function stepLiftWheel(m, G) {
   const els = m.lwEls;
   if (!G.lw) { if (els) for (const e of els) e.style.opacity = '0'; if (m.cupEl) m.cupEl.style.opacity = '0'; return; }
   const { cx, yb, yt, R, dir, up, foot } = G.lw;
-  if (!m.wImg) { const R0 = clamp(Math.min((m.t.y1 - m.t.y0 - 21) / 2, (m.t.x1 - m.t.x0 - 150) / 2), 16, WL_MAX); m.wN = Math.max(6, Math.round(2 * PI * R0 / 24)); m.wR0 = R0; m.wImg = pocketWheel(R0, m.wN, Math.ceil(2 * (R0 + RB + 4))); }
+  if (!m.wImg) { const R0 = liftR(m, m.t); m.wN = Math.max(6, Math.round(2 * PI * R0 / 24)); m.wR0 = R0; m.wImg = pocketWheel(R0, m.wN, Math.ceil(2 * (R0 + RB + 4))); }
   if (!els) { m.lwEls = [0, 1].map(() => { const e = document.createElement('u'); e.style.backgroundImage = m.wImg.url; e.style.width = e.style.height = e.style.backgroundSize = m.wImg.S + 'px'; ballsEl.insertBefore(e, ballsEl.firstChild); return e; });
     m.cupEl = document.createElement('s'); m.cupIn = document.createElement('em'); m.cupIn.style.backgroundImage = cupURL; m.cupEl.appendChild(m.cupIn); ballsEl.insertBefore(m.cupEl, ballsEl.firstChild); }
   const P = liftPitch(m, G), ph = m.scPh || 0, c = foot + P / 2;            // (marbles ride at lift positions c + phase + kP)
