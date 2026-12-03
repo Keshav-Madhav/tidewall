@@ -1471,7 +1471,7 @@ function drawSections(x, f) {
       x.strokeStyle = INK3; x.strokeRect(cx - bw * .4, cy - bh * .1, bw * .8, bh * .7);
       x.strokeStyle = INKC; x.lineWidth = 1; x.beginPath(); for (const sx of [-.35, .35]) { x.moveTo(cx - bw * .55 + sx * R, cy - bh); x.lineTo(cx - bw * .55 + sx * R, cy - bh - 7); } for (const sy of [-.3, .3]) { x.moveTo(cx + bw, cy + bh * .45 + sy * R); x.lineTo(cx + bw + 7, cy + bh * .45 + sy * R); } x.stroke(); }
     if (kind === 5) {                                                      // a bell mouth: a tube end opening into a short cone
-      const hw = BORE / 2 * S, tw = R; x.beginPath(); for (const sd of [-1, 1]) { x.moveTo(cx - R * 1.2, cy + sd * tw); x.lineTo(cx + R * .1, cy + sd * tw); x.lineTo(cx + R * .9, cy + sd * (tw + R * .55)); x.moveTo(cx - R * 1.2, cy + sd * hw); x.lineTo(cx + R * .1, cy + sd * hw); } x.stroke();
+      const hw = BORE / 2 * S * .62, tw = R * .62; x.beginPath(); for (const sd of [-1, 1]) { x.moveTo(cx - R * 1.2, cy + sd * tw); x.lineTo(cx + R * .1, cy + sd * tw); x.lineTo(cx + R * .9, cy + sd * (tw + R * .32)); x.moveTo(cx - R * 1.2, cy + sd * hw); x.lineTo(cx + R * .1, cy + sd * hw); } x.stroke();
       x.strokeStyle = INK3; x.lineWidth = .6; x.beginPath(); x.moveTo(cx - R * 1.2, cy - tw); x.lineTo(cx - R * 1.2, cy + tw); x.stroke(); }
     if (kind === 6) {                                                      // a wheel's pocket, a marble in it
       const wr = R * 2.4, wy = cy + wr - R * .2, rm = RB * S * .9; x.beginPath(); x.arc(cx, wy, wr, -PI / 2 - .55, -PI / 2 - .2); x.arc(cx, wy - wr + rm * .2, rm * 1.1, PI * 1.05, PI * 1.95, true); x.arc(cx, wy, wr, -PI / 2 + .2, -PI / 2 + .55); x.stroke();
