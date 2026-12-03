@@ -1341,8 +1341,10 @@ function drawInk() {
   x.stroke();
   x.font = `7px ${MONO}`; x.fillStyle = INK2; x.textBaseline = 'middle';
   for (const G of geoms) for (const l of G.loops) if (l.f > .95 && l.r >= 16) { const a = -PI / 4, rr = l.r - TUBE / 2; x.globalAlpha = clamp(G.m.life, 0, 1) * (l.ka === undefined ? 1 : l.ka);
-    x.beginPath(); x.moveTo(l.cx, l.cy); x.lineTo(l.cx + rr * Math.cos(a), l.cy + rr * Math.sin(a)); x.stroke();
-    x.textAlign = 'left'; x.fillText(`R${Math.round(l.r)}`, l.cx + 3, l.cy - 5); }
+    x.beginPath(); x.moveTo(l.cx, l.cy); x.lineTo(l.cx + rr * Math.cos(-3 * PI / 4), l.cy + rr * Math.sin(-3 * PI / 4)); x.stroke();
+    const b2 = -3 * PI / 4, lx2 = l.cx + (l.r + 9) * Math.cos(b2), ly2 = l.cy + (l.r + 9) * Math.sin(b2);   // (lettered up and to the left: the drop beside a loop is on its right)
+    x.beginPath(); x.moveTo(l.cx + rr * Math.cos(b2), l.cy + rr * Math.sin(b2)); x.lineTo(lx2, ly2); x.lineTo(lx2 - 7, ly2); x.stroke();
+    x.textAlign = 'right'; x.fillText(`R${Math.round(l.r)}`, lx2 - 9, ly2); }
   x.globalAlpha = 1;
   // pocket wheels: centre lines; jumps: the gap dimensioned over the flight
   x.strokeStyle = INK3; x.lineWidth = .7; x.setLineDash([6, 2, 1.5, 2]); x.beginPath();
@@ -1432,9 +1434,9 @@ function fillerFor(r) {
   if (w >= 30 && h >= 58 && w < 150) return Object.assign(f, { kind: 'sect', sig: clamp(Math.floor((h - 6) / Math.max(58, Math.min(96, w + 34))), 1, 9) });
   return null;
 }
-let secNext = 0;
 function drawNotes(x) {
-  for (const f of fillers) if (f.kind === 'sect' && f.secN === undefined) { f.secN = secNext; secNext += f.sig; }   // (lettered across the sheet, each strip keeping its letters)
+  for (const f of fillers) if (f.kind === 'sect' && f.secN === undefined) { const used = fillers.filter(q => q !== f && q.kind === 'sect' && q.secN !== undefined && q.life > .01);
+    let n = 0; while (used.some(q => n < q.secN + q.sig && q.secN < n + f.sig)) n++; f.secN = n; }   // (lettered across the sheet, each strip keeping its letters)
   for (const f of fillers) { if (f.life < .01) continue; x.globalAlpha = Math.min(1, f.life);
     x.font = `8px ${MONO}`; x.textAlign = 'left'; x.textBaseline = 'top';
     if (f.kind === 'notes') { for (let i = 0; i < f.sig; i++) { let t = NOTES[i]; while (t.length > 4 && x.measureText(t).width > f.x1 - f.x0 - 12) t = t.slice(0, -1); x.fillStyle = i ? INK2 : INK; x.fillText(t, f.x0 + 6, f.y0 + 4 + i * 11); } }
