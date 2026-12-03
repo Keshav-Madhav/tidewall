@@ -85,7 +85,7 @@ const MU = .22;                          // friction against the tube's wall in 
 const VMIN = 16;                         // nothing quite stops on the shallow rails
 const WHEEL_W = 1.5, WHEEL_N = 6, WHEEL_R = 21;   // a pocket wheel's turning speed (rad/s), its pockets, its pitch radius
 const CH_N = 8, CH_SP = 13, CH_L0 = 34, CH_L1 = 15, CH_X = 24, CH_FOOT = 16;   // (CH_FOOT: how far below a row's room its chimes may hang, over the exit)   // chime tubes: how many, their spacing, longest and shortest, the room they need below
-const PIN_H = 17, PIN_T = .27;               // a pin cascade: the drop from pin to pin, and each hop's time in the air
+const PIN_H = 17, PIN_T = .31;               // a pin cascade: the drop from pin to pin, and each hop's time in the air
 const COLL_E = .85, COLL_V = 6, SHELF_Q = 4;  // marbles knocking: restitution, the least closing speed that counts, a knock-on shelf's queue
 const TEST_ALL = /[?&]v=all(&|$)/.test(location.search);   // (testing: every spiral lane gets its loops)
 const WL_MAX = 40;                         // a wheel lift's largest radius (a taller lift is two sprockets and a chain)
@@ -599,8 +599,8 @@ function laneTrack(G, F, Ln, L, li, push) {
     const pin = (px, py, sc) => { const o = Math.sign(px - cx) || 1; G.pins.push([px + o * (RB + 2.2) * .62, py + (RB + 2.2) * .78, segs.reduce((a, q) => a + q.len, 0), L, sc]); };
     pin(cxk, cyk, clamp(pEnd / .3, 0, 1));
     for (let k = 0; k < 60 && pEnd - k > .002; k++) {
-      const part = Math.min(1, pEnd - k), side = cxk > cx ? -1 : 1, nx = cx + side * Ln.pdx, ny = cyk + PIN_H;
-      const tau = PIN_T, vx = (nx - cxk) / tau, u0 = (.5 * GRAV * tau * tau - PIN_H) / tau, pts = [];
+      const part = Math.min(1, pEnd - k), side = cxk > cx ? -1 : 1, nx = cx + side * Ln.pdx * (1 + .14 * Math.sin(k * 2.39 + 1)), ny = cyk + PIN_H;
+      const tau = PIN_T * (1 + .07 * Math.sin(k * 1.73)), vx = (nx - cxk) / tau, u0 = (.5 * GRAV * tau * tau - PIN_H) / tau, pts = [];
       for (let i = 0; i <= 12; i++) { const t2 = tau * i / 12; pts.push([cxk + vx * t2, cyk - u0 * t2 + .5 * GRAV * t2 * t2, false]); }
       let hop = segQ(pts, 'fall', { fall: { y0: cyk - u0 * u0 / (2 * GRAV), vx: Math.abs(vx) } });
       if (part < 1) hop = Object.assign(trim(hop, hop.len * part), { fall: hop.fall });
@@ -1455,7 +1455,7 @@ const hatch = (x, cx, cy, r, gap) => { x.save(); x.clip(); x.beginPath(); for (l
 function drawSections(x, f) {
   const n = f.sig, w = f.x1 - f.x0, ch = (f.y1 - f.y0 - 6) / n, names = 'ABCDEFGHJK';
   for (let i = 0; i < n; i++) {
-    const cx = (f.x0 + f.x1) / 2, top = f.y0 + 3 + i * ch, S = clamp(Math.min((w - 14) / TUBE, (ch - 30) / TUBE), 1.2, 3.2), R = TUBE / 2 * S, cy = top + Math.max(4, (ch - 2 * R - 24) / 2) + R, kind = (f.seq + i) % 4;
+    const cx = (f.x0 + f.x1) / 2, top = f.y0 + 3 + i * ch, S = clamp(Math.min((w - 14) / TUBE, (ch - 30) / TUBE), 1.2, 3.2), R = TUBE / 2 * S, cy = top + Math.max(4, (ch - 2 * R - 24) / 2) + R, kind = (f.seq + i * 3) % 8;
     x.lineWidth = 1; x.strokeStyle = INKC;
     if (kind === 0 || kind === 2 || kind === 3) {                          // a tube: the wall hatched
       x.beginPath(); x.arc(cx, cy, R, 0, 2 * PI); x.arc(cx, cy, BORE / 2 * S, 0, 2 * PI, true); x.strokeStyle = INK3; x.lineWidth = .6; hatch(x, cx, cy, R, 2.2);
@@ -1465,9 +1465,25 @@ function drawSections(x, f) {
       x.beginPath(); x.arc(cx, my, rm, 0, 2 * PI); x.strokeStyle = INK3; x.lineWidth = .5; hatch(x, cx, my, rm, 1.8); x.strokeStyle = INKC; x.lineWidth = 1; x.beginPath(); x.arc(cx, my, rm, 0, 2 * PI); x.stroke(); }
     if (kind === 2) { x.beginPath(); x.arc(cx, cy, 1.6 * S, 0, 2 * PI); x.moveTo(cx + 1.6 * S, cy); x.bezierCurveTo(cx + 3 * S, cy - 3 * S, cx + 4.5 * S, cy - 1 * S, cx + BORE / 2 * S, cy - .5 * S); x.stroke(); }   // the screw: its shaft and a flight
     if (kind === 3) { x.lineWidth = 1.6; x.beginPath(); x.moveTo(cx - BORE / 2 * S, cy - .5 * S); x.lineTo(cx + BORE / 2 * S - 1, cy + 1.5 * S); x.stroke(); x.lineWidth = 1; x.beginPath(); x.arc(cx - BORE / 2 * S + 1.5, cy - .5 * S, 1.6, 0, 2 * PI); x.stroke(); }   // a gate's flap across the bore
-    x.setLineDash([5, 2, 1, 2]); x.strokeStyle = INK3; x.lineWidth = .6; x.beginPath(); x.moveTo(cx - R - 4, cy); x.lineTo(cx + R + 4, cy); x.moveTo(cx, cy - R - 4); x.lineTo(cx, cy + R + 4); x.stroke(); x.setLineDash([]);
+    if (kind === 4) {                                                      // the boot: a casing, its flange, bolts, cleanout door, the lift and trough into it
+      const bw = R * .85, bh = R * .9; x.fillStyle = PAPER; x.fillRect(cx - bw, cy - bh, 2 * bw, 2 * bh); x.strokeRect(cx - bw, cy - bh, 2 * bw, 2 * bh);
+      x.strokeStyle = INK2; x.lineWidth = .7; x.beginPath(); x.moveTo(cx - bw, cy - bh + 3); x.lineTo(cx + bw, cy - bh + 3); for (const bx of [cx - bw + 2.5, cx + bw - 2.5]) { x.moveTo(bx + .9, cy - bh + 1.6); x.arc(bx, cy - bh + 1.6, .9, 0, 7); } x.stroke();
+      x.strokeStyle = INK3; x.strokeRect(cx - bw * .4, cy - bh * .1, bw * .8, bh * .7);
+      x.strokeStyle = INKC; x.lineWidth = 1; x.beginPath(); for (const sx of [-.35, .35]) { x.moveTo(cx - bw * .55 + sx * R, cy - bh); x.lineTo(cx - bw * .55 + sx * R, cy - bh - 7); } for (const sy of [-.3, .3]) { x.moveTo(cx + bw, cy + bh * .45 + sy * R); x.lineTo(cx + bw + 7, cy + bh * .45 + sy * R); } x.stroke(); }
+    if (kind === 5) {                                                      // a bell mouth: a tube end opening into a short cone
+      const hw = BORE / 2 * S, tw = R; x.beginPath(); for (const sd of [-1, 1]) { x.moveTo(cx - R * 1.2, cy + sd * tw); x.lineTo(cx + R * .1, cy + sd * tw); x.lineTo(cx + R * .9, cy + sd * (tw + R * .55)); x.moveTo(cx - R * 1.2, cy + sd * hw); x.lineTo(cx + R * .1, cy + sd * hw); } x.stroke();
+      x.strokeStyle = INK3; x.lineWidth = .6; x.beginPath(); x.moveTo(cx - R * 1.2, cy - tw); x.lineTo(cx - R * 1.2, cy + tw); x.stroke(); }
+    if (kind === 6) {                                                      // a wheel's pocket, a marble in it
+      const wr = R * 2.4, wy = cy + wr - R * .2, rm = RB * S * .9; x.beginPath(); x.arc(cx, wy, wr, -PI / 2 - .55, -PI / 2 - .2); x.arc(cx, wy - wr + rm * .2, rm * 1.1, PI * 1.05, PI * 1.95, true); x.arc(cx, wy, wr, -PI / 2 + .2, -PI / 2 + .55); x.stroke();
+      x.strokeStyle = INK3; x.lineWidth = .6; x.beginPath(); x.arc(cx, wy, wr - R * .5, -PI / 2 - .55, -PI / 2 + .55); x.stroke();
+      x.beginPath(); x.arc(cx, wy - wr + rm * .2, rm, 0, 2 * PI); x.lineWidth = .5; hatch(x, cx, wy - wr + rm * .2, rm, 1.8); x.strokeStyle = INKC; x.lineWidth = 1; x.beginPath(); x.arc(cx, wy - wr + rm * .2, rm, 0, 2 * PI); x.stroke(); }
+    if (kind === 7) {                                                      // a pin, and the hop off it (dashed)
+      const pr = 2.2 * S * .8; x.beginPath(); x.arc(cx - R * .5, cy + R * .4, pr, 0, 2 * PI); x.stroke();
+      x.setLineDash([2.5, 2]); x.strokeStyle = INK2; x.beginPath(); x.moveTo(cx - R * .5, cy + R * .4 - pr - RB * .6); x.quadraticCurveTo(cx + R * .15, cy - R * 1.1, cx + R * 1, cy + R * .9); x.stroke(); x.setLineDash([]);
+      const rm = RB * S * .55; x.strokeStyle = INKC; x.beginPath(); x.arc(cx + R * .05, cy - R * .4, rm, 0, 2 * PI); x.stroke(); }
+    if (kind < 4) { x.setLineDash([5, 2, 1, 2]); x.strokeStyle = INK3; x.lineWidth = .6; x.beginPath(); x.moveTo(cx - R - 4, cy); x.lineTo(cx + R + 4, cy); x.moveTo(cx, cy - R - 4); x.lineTo(cx, cy + R + 4); x.stroke(); x.setLineDash([]); }
     x.font = `6.5px ${MONO}`; x.fillStyle = INK2; x.textAlign = 'center'; x.textBaseline = 'top';
-    const cap = kind === 1 ? `DETAIL ${names[i]}` : `SECTION ${names[i]}-${names[i]}`, sub = ['Ø13 / Ø10.6', 'Ø9.2 GLASS', 'SCREW, 1 START', 'GATE FLAP'][kind];
+    const cap = kind === 1 || kind > 3 ? `DETAIL ${names[i]}` : `SECTION ${names[i]}-${names[i]}`, sub = ['Ø13 / Ø10.6', 'Ø9.2 GLASS', 'SCREW, 1 START', 'GATE FLAP', 'BOOT, CLEANOUT', 'BELL MOUTH', 'POCKET, 6 PKT', 'PIN Ø4.4'][kind];
     x.fillText(x.measureText(cap).width <= w - 4 ? cap : `${names[i]}-${names[i]}`, cx, cy + R + 6); if (ch - (cy + R + 6 - top) > 18 && x.measureText(sub).width <= w - 4) x.fillText(sub, cx, cy + R + 14);   // (a caption is left out rather than cut)
   }
 }
