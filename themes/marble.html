@@ -607,12 +607,12 @@ function laneTrack(G, F, Ln, L, li, push) {
     while (pEnd - done > .003 && si < 40) {
       let part = Math.min(SEGH, pEnd - done);
       if (si > 0 && L.loopOn) {                                 // a loop-the-loop stage, drawn along as it grows
-        const S = loopStage(Ln, cx, Math.cos(thS) > 0 ? 1 : -1, endOf(last)[1], yb), u = Math.min(1, (pEnd - done) / Ln.SU);
+        const lsd = Math.cos(thS) > 0 ? 1 : -1, S = loopStage(Ln, cx, lsd, endOf(last)[1], yb), u = Math.min(1, (pEnd - done) / Ln.SU);
         let keep = S.len * u; const ls0 = sNow();
         for (const [q, key] of S.pieces) { if (keep <= .05) break; const qq = keep >= q.len ? q : Object.assign(trim(q, keep), { kick: q.kick, loop: q.loop, sep: q.sep, fall: q.fall });
           if (q.kind === 'fall') { qq.id = `ls${si}${key}`; segs.push(qq); G.falls.push(qq); last = qq; } else last = put(qq, `ls${si}${key}`);
           if (key === 'd1') { const bs = sNow(); G.bells.push({ mouth: S.mouth, f: 1, cL: L, cs0: bs, cs1: bs + 10 }); } keep -= q.len; }
-        if (u > .55) G.loops.push({ cx: S.ccx, cy: S.ccy, r: Ln.RL, f: Math.min(1, (u - .55) / .45), cL: L, cs0: ls0, cs1: sNow() });
+        if (u > .55) G.loops.push({ cx: S.ccx, cy: S.ccy, r: Ln.RL, f: Math.min(1, (u - .55) / .45), cL: L, cs0: ls0, cs1: sNow(), side: lsd });
         if (u < 1) break;
         done += Ln.SU; yb = S.ybNext; thS += PI; part = Math.min(SEGH, pEnd - done); if (part < .003) break;
       } else if (si > 0) {                                      // the drop between two spirals grows in first (a third of a half-turn)
@@ -1110,6 +1110,7 @@ function stepBalls(m, G, dt) {
         else if (b.s > G.dist.L) b.s = G.dist.L;
       } else if (b.trk === 'lane' && b.s >= T.L && b.L.xg !== undefined && b.L.xg < .999 && !b.L.cutting) { const [sg, d] = onTrack(T, T.L), [, , tx, ty] = at(sg, d);
         b.trk = 'air'; b.vx = tx * b.v; b.vy = ty * b.v; b.L.through = (b.L.through || 0) + 1;
+      } else if (b.trk === 'lane' && b.s >= T.L && T.short) { b.s = T.L - .01; b.v = Math.min(b.v, 20);   // (the trough not under its join yet: it waits at the lane's end, never jumping along to the trough's)
       } else if (b.trk === 'lane' && b.s >= T.L) { b.wait = false; b.trk = 'trough'; b.s = T.merge; b.v = Math.min(b.v, 90); b.L.through = (b.L.through || 0) + 1;
       } else if (b.trk === 'trough' && b.s >= G.trough.L) { if (m.fold || (nowS - (m.absT || 0) > .15 && ((m.liftV < .3 || !R.length) && m.balls.some(o => o !== b && o.trk === 'trough' && !o.dead && o.s > G.trough.L - 2.5 * SP) || m.balls.filter(o => o.trk === 'trough' && !o.dead && o.s > G.trough.L - 4.2 * SP).length >= 4))) { b.dead = true; b.sc = 0; m.absT = nowS; } else { b.s = G.trough.L; b.v = 0; } }   // (into the boot)   // at the lift's foot (or against a wheel lift's stop)
       if (b.trk === 'trough') b.v = Math.min(b.v, 26 + (G.trough.L - b.s) * 3);              // (slowing into the queue there)
@@ -1419,10 +1420,10 @@ function drawInk() {
   x.stroke();
   x.font = `7px ${MONO}`; x.fillStyle = INK2; x.textBaseline = 'middle';
   for (const G of geoms) for (const l of G.loops) if (l.f > .95 && l.r >= 16) { const a = -PI / 4, rr = l.r - TUBE / 2; x.globalAlpha = clamp(G.m.life, 0, 1) * (l.ka === undefined ? 1 : l.ka);
-    x.beginPath(); x.moveTo(l.cx, l.cy); x.lineTo(l.cx + rr * Math.cos(-3 * PI / 4), l.cy + rr * Math.sin(-3 * PI / 4)); x.stroke();
-    const b2 = -3 * PI / 4, lx2 = l.cx + (l.r + 9) * Math.cos(b2), ly2 = l.cy + (l.r + 9) * Math.sin(b2);   // (lettered up and to the left: the drop beside a loop is on its right)
-    x.beginPath(); x.moveTo(l.cx + rr * Math.cos(b2), l.cy + rr * Math.sin(b2)); x.lineTo(lx2, ly2); x.lineTo(lx2 - 7, ly2); x.stroke();
-    x.textAlign = 'right'; x.fillText(`R${Math.round(l.r)}`, lx2 - 9, ly2); }
+    x.beginPath(); x.moveTo(l.cx, l.cy); { const ar = (l.side || 1) > 0 ? -3 * PI / 4 : -PI / 4; x.lineTo(l.cx + rr * Math.cos(ar), l.cy + rr * Math.sin(ar)); } x.stroke();
+    const sx = (l.side || 1) > 0 ? -1 : 1, b2 = sx < 0 ? -3 * PI / 4 : -PI / 4, lx2 = l.cx + (l.r + 9) * Math.cos(b2), ly2 = l.cy + (l.r + 9) * Math.sin(b2);   // (lettered up on the side away from the drop coming in: it was printed over the chute when the loop ran the other way)
+    x.beginPath(); x.moveTo(l.cx + rr * Math.cos(b2), l.cy + rr * Math.sin(b2)); x.lineTo(lx2, ly2); x.lineTo(lx2 + sx * 7, ly2); x.stroke();
+    x.textAlign = sx < 0 ? 'right' : 'left'; x.fillText(`R${Math.round(l.r)}`, lx2 + sx * 9, ly2); }
   x.globalAlpha = 1;
   // pocket wheels: centre lines; jumps: the gap dimensioned over the flight
   x.strokeStyle = INK3; x.lineWidth = .7; x.setLineDash([6, 2, 1.5, 2]); x.beginPath();
