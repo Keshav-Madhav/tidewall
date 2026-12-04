@@ -90,6 +90,7 @@ const COLL_E = .85, COLL_V = 6, SHELF_Q = 4;  // marbles knocking: restitution, 
 const TEST_ALL = /[?&]v=all(&|$)/.test(location.search);   // (testing: every spiral lane gets its loops)
 const WL_MAX = 40;                         // a wheel lift's largest radius (a taller lift is two sprockets and a chain)
 const SCREW_P = 12;                        // the screw's pitch: a marble rides between two flights
+const HX_RMIN = 24, HX_RLOOP = 14 + TUBE + 4 + TUBE / 2 + RB + 3, ZIG_WMIN = 66, PINS_WMIN = 26;   // (the smallest spiral, and the smallest one a loop fits between)
 const GROW = 480;                        // lanes grow (or fold back) this many px of track a second, at most
 const VLIFT = 62, LIFT_P = 25;           // the screw lift: its speed, and the spacing it takes marbles at (every other slot)
 
@@ -160,8 +161,8 @@ function laneTargets(m, w) {               // a module's lanes, as fractions of 
 }
 // narrow lanes are a spiral slide, if it can be wide enough for a marble and tall enough for a few turns
 const kindFor = (F, fa, fb) => { const w = (fb - fa) * F.span - 12, R = w / 2 - 8, ph = Math.max(36, R * .55 + 26);
-  if (w < 150 && R < 20 && w >= 20 && F.yFoot - F.yTop > 140) return 'pins';      // (too narrow for a slide: a pin cascade)
-  return w < 150 && R >= 20 && F.yFoot - F.yTop - 60 > 1.5 * ph ? 'helix' : 'zig'; };
+  if (w < 150 && R < HX_RMIN && w >= 20 && F.yFoot - F.yTop > 140) return 'pins';      // (too narrow for a slide: a pin cascade)
+  return w < 150 && R >= HX_RMIN && F.yFoot - F.yTop - 60 > 1.5 * ph ? 'helix' : 'zig'; };
 function plan() {
   const t0 = performance.now(), A = area(), obs = [];
   for (const w of wins) { const g = w.sm ? MSM : MW; obs.push({ x0: w.x0 - g, y0: w.y0 - g, x1: w.x1 + g, y1: w.y1 + g }); }
@@ -220,7 +221,7 @@ function plan() {
       // a lane that has become the wrong kind for its width (a helix in a wide lane, switchbacks in a narrow one)
       // folds back to its gate at rest and grows again as the other kind
       const want2 = kindFor(F, L.ta, L.tb), w = (L.tb - L.ta) * F.span;
-      const cramped = L.kind === 'helix' ? (w - 12) / 2 - 8 < 18 : L.kind === 'zig' ? w - 12 < ZIG_WMIN - 4 : w - 12 < PINS_WMIN - 4;
+      const cramped = L.kind === 'helix' ? (w - 12) / 2 - 8 < HX_RMIN - 2 : L.kind === 'zig' ? w - 12 < ZIG_WMIN - 4 : w - 12 < PINS_WMIN - 4;
       if (want2 === L.kind) L.retire = null;
       if ((!live || cramped) && want2 !== L.kind && (L.kind === 'pins' || want2 === 'pins' || (L.kind === 'helix' ? w > 190 || cramped : w < 120))) { if (cramped) { L.swap = want2; L.retire = null; } else L.retire = want2; }
       if (L.kind === 'helix' && !L.swap) { const LnH = laneOf(F, L.ta, L.tb, i, 'helix', L.near), want = L.loopy && LnH.RLw >= (L.loopOn ? 14 : 16);   // (a smaller loop is all crossing, a pig's tail)
@@ -424,7 +425,6 @@ function frameOf(b, side, rl) {
     hD: dir > 0 ? Math.atan(SL_D) : PI - Math.atan(SL_D),          // heading along the distributor, away from the lift
     hT: dir > 0 ? PI - Math.atan(SL_T) : Math.atan(SL_T) };          // heading along the trough, back to it
 }
-const HX_RMIN = 20, HX_RLOOP = 14 + TUBE + 4 + TUBE / 2 + RB + 3, ZIG_WMIN = 66, PINS_WMIN = 26;   // (the smallest spiral, and the smallest one a loop fits between)
 function laneOf(F, fa, fb, li, kind, near) {
   const la = F.laneIn + fa * F.span + (li ? 6 : 0), lb = F.laneIn + fb * F.span - 6, w = lb - la;
   const Ln = { la, lb, w, kind, near: false };
@@ -615,6 +615,7 @@ function laneTrack(G, F, Ln, L, li, push) {
       G.ribbons.push({ s0: s0h, sl: last.len, hang: si === 0, cx, yb, R: Ln.R, Ri: Ln.Ri, ph: Ln.ph, th0: thS, sg, phiEnd, L, top: si ? yb - 8 : F.yD(Ln.dc) + TUBE / 2 });
       yb += Ln.ph * phiEnd / (2 * PI); done += Math.min(SEGH, pEnd - done); si++;
     }
+    L.exitFront = last.kind === 'helix' && (at(last, last.len)[5] || 0) > 1;   // (a spiral stopped part-way round, on its near side)
     if (last.kind === 'helix') { const e = at(last, last.len), fl = Math.max(11, KPROJ * Ln.R + 9) * clamp(1 - Math.abs(e[5] || 0) / 3, 0, 1);   // (only once a turn ends at the column's edge)
       if (fl > .3) { const f = fallTo(e[0], e[1], e[1] + fl, 140); f.id = 'hxo'; segs.push(f); G.falls.push(f); last = f; if (fl > 8) { const bs = sNow(); G.bells.push({ mouth: [e[0], e[1] + fl, PI / 2], f: 1, cL: L, cs0: bs, cs1: bs + 10 }); } } }
     L.stepLen = PI * Ln.Rm;
@@ -737,6 +738,7 @@ function laneTrack(G, F, Ln, L, li, push) {
   let out = last;
   let dd = PI / 2 - ph; while (dd > PI) dd -= 2 * PI; while (dd < -PI) dd += 2 * PI;
   if (Math.abs(dd) > .02) out = put(turn(x, y, ph, PI / 2, RE, 'exit'), 'x');
+  if (L.kind === 'helix' && L.exitFront) (G.front || (G.front = [])).push(`L${li}x`, `L${li}d`);
   const [x2, y2] = endOf(out), mg = turn(0, 0, PI / 2, F.hT, RM, 'merge'), [mdx, mdy] = endOf(mg);
   const yv = Math.max(y2, F.yT((x2 + mdx - F.lx) * dir) - mdy);
   if (yv - y2 > .3) put(segL(x2, y2, x2, yv, 'drop'), 'd');
@@ -859,7 +861,7 @@ function geom(m) {
   m.trLo = tLo; m.trE += clamp(tWant - m.trE, -(m.fold >= 1 ? 450 : 140) * frameDt, 400 * frameDt);   // (reaching out at a pace you can follow) if (Math.abs(tWant - m.trE) > .3) { m.distMoving = true; m.trMoveT = performance.now(); }
   const tFar = clamp(m.trE, tLo, far);
   const trough = segL(X(tFar), F.yT(tFar), X(dF), F.yT(dF), 'trough'); push(trough, 'tr'); G.trough = track([trough]);
-  const sec = Math.hypot(1, SL_T); for (const T of G.lanes) T.merge = Math.max(0, (tFar - T.mergeD) * sec);
+  const sec = Math.hypot(1, SL_T); for (const T of G.lanes) { T.merge = Math.max(0, (tFar - T.mergeD) * sec); T.short = tFar < T.mergeD - 1; }   // (short: the trough hasn't reached this lane yet)
   if (!joined) G.caps.push([X(dEnd), F.yD(dEnd) + lowY]);
   if (tFar > mFar + .5) G.caps.push([X(tFar), F.yT(tFar)]);
   for (const gt of G.gates) gt.last = Math.abs(gt.dg - lastD) < .5;
@@ -1072,7 +1074,8 @@ function stepBalls(m, G, dt) {
         // a marble going on past an open gate waits short of it until the flap is shut (it would drop through)
         if (b.trk === 'dist') for (const gt of G.gates) if (gt.L !== b.L && !gt.last && gt.L.flap > .06 && b.s < gt.at - RB && ns >= gt.at - RB - .5) { ns = gt.at - RB - .5; b.v = Math.min(b.v, 15); }
         // into the trough: a marble at the junction itself blocks the way; one coming along gives way (see below)
-        if (b.trk === 'lane' && b.s < T.mAt && ns >= T.mAt && m.balls.some(o => o.trk === 'trough' && !o.dead && o.s > T.merge - SP * .6 && o.s < T.merge + SP * 1.05)) { ns = T.mAt - .01; b.v = Math.min(b.v, 30); }
+        if (b.trk === 'lane' && b.s < T.mAt && ns >= T.mAt && T.short) { ns = T.mAt - .01; b.v = Math.min(b.v, 30); }   // (it waits for the trough reaching out to it: it jumped 45 px along to the trough's end)
+        else if (b.trk === 'lane' && b.s < T.mAt && ns >= T.mAt && m.balls.some(o => o.trk === 'trough' && !o.dead && o.s > T.merge - SP * .6 && o.s < T.merge + SP * 1.05)) { ns = T.mAt - .01; b.v = Math.min(b.v, 30); }
         b.s = ns;
       }
       // from one track to the next
@@ -1324,6 +1327,10 @@ function drawInk() {
     if (P.length - 1 > hb + 1) { line(hb, P.length - 1, 0, 0); o.globalCompositeOperation = 'destination-out'; o.lineWidth = TUBE + 1; o.stroke(); o.globalCompositeOperation = 'source-over'; tube(hb, P.length - 1, 1.5, 2); }
   }
   for (const G of geoms) for (const rb of G.ribbons) drawRibbon(o, rb);
+  // (a way out leaving a spiral stopped on its near side runs down in front of the post, so it is laid over it)
+  for (const G of geoms) if (G.front) { const ts = G.tubes.filter(t => G.front.includes(t.key)); if (!ts.length) continue;
+    o.beginPath(); for (const t of ts) segPath(o, t); o.globalCompositeOperation = 'destination-out'; o.lineWidth = TUBE + 1; o.stroke();
+    o.globalCompositeOperation = 'source-over'; o.strokeStyle = INKC; o.lineWidth = TUBE; o.stroke(); o.globalCompositeOperation = 'destination-out'; o.lineWidth = BORE; o.stroke(); o.globalCompositeOperation = 'source-over'; }
   x.globalAlpha = .86; x.setTransform(1, 0, 0, 1, 0, 0); x.drawImage(off, 0, 0); x.setTransform(K, 0, 0, K, 0, 0); x.globalAlpha = 1;
   // gates: a small actuator housing on the rail over each one that chooses (the hinged flap is the moving part)
   x.strokeStyle = INKC; x.lineWidth = 1; x.fillStyle = PAPER;
