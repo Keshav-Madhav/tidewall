@@ -1134,7 +1134,7 @@ function stepBalls(m, G, dt) {
           if (lead.relT !== undefined && G.escAt !== undefined) { const lap = nowS - lead.relT + (G.lift.L - sStar) / VLIFT + G.escAt / 55;
             if (lap > .5 && lap < 150) { m.lapEMA = m.lapN ? m.lapEMA * .8 + lap * .2 : lap; m.lapN = (m.lapN || 0) + 1; } } }
       } else if (m.life > .95 && G.esc && !m.distMoving && (m.pk || 0) < .02 && (m.opened || Math.abs(m.rl - liftR(m, m.d)) < .5) && m.balls.reduce((a, q) => a + (q.dead ? 0 : 1), 0) < (m.nb || 0)) {   // (a new one, out of the boot)
-        const b = newBall(); b.trk = 'lift'; b.s = G.feedL ? 0 : sStar; b.fv = VLIFT; b.v = VLIFT; b.sc = 1; m.balls.push(b);   // (already moving: pushed out of the boot)
+        const b = newBall(); b.trk = 'lift'; b.s = G.feedL ? 0 : sStar; b.fv = G.feedL ? 0 : VLIFT;   /* (on a feed it starts from rest like any other, or it reached the sprocket half a pocket off) */ b.v = VLIFT; b.sc = 1; m.balls.push(b);   // (already moving: pushed out of the boot)
       }
     }
     // nose to tail: on each track no marble comes closer than SP to the one ahead
@@ -1178,7 +1178,12 @@ function stepBalls(m, G, dt) {
     { const lq = m.balls.filter(b => b.trk === 'lift' && !b.dead).sort((a, c) => c.s - a.s);
       const gapL = G.lw ? SP : SCREW_P;   // (a screw holds one marble between each two flights: never two touching)
       let cap = Infinity; for (const b of m.balls) if (b.trk === 'dist' && !b.dead) cap = Math.min(cap, G.lift.L + b.s - gapL);   // (clear of the rail's last marble, after its own queue has settled)
-      for (const b of lq) { if (b.s > cap) b.s = cap; cap = b.s - gapL; }
+      // (and every marble on a running lift settles into a pocket or flight as the lift now stands: after a drag changed
+      // the sprockets' size, marbles kept their old places and rode the rim between pockets)
+      const LPs = liftPitch(m, G), s0 = (((G.liftOff + (m.scPh || 0) + LPs / 2) % LPs) + LPs) % LPs, align = !m.fold && m.liftV > .05 && !((m.backT || 0) > nowS);
+      for (const b of lq) { if (b.s > cap) b.s = cap;
+        if (align && b.s > (G.feedL || 0) + 1) { let tg = s0 + Math.round((b.s - s0) / LPs) * LPs; if (tg > cap + .01) tg -= LPs; const d = tg - b.s; if (Math.abs(d) > .05) b.s += clamp(d, -25 * h, 25 * h); }
+        cap = b.s - gapL; }
       for (const b of lq) if (b.s < 0) { b.dead = true; b.sc = 0; } }   // (below the foot: in the boot)
   }
   for (const b of m.balls) if (b.dead && b.sc < .02) b.el.remove();
