@@ -90,7 +90,7 @@ const COLL_E = .85, COLL_V = 6, SHELF_Q = 4;  // marbles knocking: restitution, 
 const TEST_ALL = /[?&]v=all(&|$)/.test(location.search);   // (testing: every spiral lane gets its loops)
 const WL_MAX = 40;                         // a wheel lift's largest radius (a taller lift is two sprockets and a chain)
 const SCREW_P = 12;                        // the screw's pitch: a marble rides between two flights
-const HX_RMIN = 24, HX_RLOOP = 14 + TUBE + 4 + TUBE / 2 + RB + 3, ZIG_WMIN = 66, PINS_WMIN = 26;   // (the smallest spiral, and the smallest one a loop fits between)
+const SHELF_BACK = 9, HX_RMIN = 24, HX_RLOOP = 14 + TUBE + 4 + TUBE / 2 + RB + 3, ZIG_WMIN = 66, PINS_WMIN = 26;   // (the smallest spiral, and the smallest one a loop fits between)
 const GROW = 480;                        // lanes grow (or fold back) this many px of track a second, at most
 const VLIFT = 62, LIFT_P = 25;           // the screw lift: its speed, and the spacing it takes marbles at (every other slot)
 
@@ -285,8 +285,12 @@ function ease(dt) {
     const tbR = tb ? { x0: tb.x - 6, y0: tb.y - 6, x1: tb.x + TBW + 6, y1: tb.y + TBH + 6 } : null;
     const inWay = o => o !== m && o.life > .01 && !o.wait && hit(o.d, m.t) && !hit(o.d, m.d), byLive = mods.some(o => inWay(o) && o.tlife > 0);
     m.blockT = byLive ? (m.blockT || 0) + dt : 0;
-    const byMod = mods.some(o => inWay(o) && (o.tlife === 0 || o.held)) || (byLive && m.blockT < 1.5);   // (a live one: for a while at most, so two swapping places can't stall)
+    // (and longer, up to 8 s, while each one in the way is itself waiting on some other machine, not on this one: a
+    // machine that gave up after 1.5 s grew over its neighbour, which was waiting for a third to pack away)
+    const chained = byLive && mods.filter(o => inWay(o) && o.tlife > 0).every(o => o.waitOn && !o.waitOn.includes(m.id));
+    const byMod = mods.some(o => inWay(o) && (o.tlife === 0 || o.held)) || (byLive && (m.blockT < 1.5 || (chained && m.blockT < 8)));   // (a live one: for a while at most, so two swapping places can't stall)
     const blocked = m.tlife > 0 && (byMod || (tb && tb.life > .03 && tb.corner !== tb.want && hit(tbR, m.t) && !hit(tbR, m.d)));
+    m.waitOn = blocked ? mods.filter(o => inWay(o)).map(o => o.id).concat(['tb']) : null;
     if (m.wait) m.d = { ...m.t };
     else if (!blocked) { const p0 = { ...m.d }; for (const key of ['x0', 'y0', 'x1', 'y1']) go(m.d, key, m.t[key], k, .08, vmax);
       const need = (m.holdT || 0) < 16 ? holdW(m) : 0, w1 = m.d.x1 - m.d.x0, dx0 = Math.max(0, m.d.x0 - p0.x0), dx1 = Math.max(0, p0.x1 - m.d.x1);
@@ -296,14 +300,18 @@ function ease(dt) {
       if (m.d.y1 < p0.y1 && (m.holdT || 0) < 16) { const Gp = geoms.find(g => g.m === m); let low = -Infinity; if (Gp) for (const t of Gp.tubes) if (t.key && /^L\d/.test(t.key)) low = Math.max(low, at(t, 0)[1], at(t, t.len)[1]);
         if (low + TUBE / 2 + 2 > m.d.y1) m.d.y1 = Math.max(m.d.y1, Math.min(p0.y1, low + TUBE / 2 + 2), p0.y1 - 40 * dt); } }
     m.holdT = m.held ? (m.holdT || 0) + dt : Math.max(0, (m.holdT || 0) - dt / 4);   // (16 s at most, and not restarted by a flicker)
-    if (m.wl) { const pk2 = m.pk || 0, H0 = m.d.y1 - m.d.y0 - 21, Hp = H0 + (10 - H0) * pk2; m.rl = m.wait ? 1 : clamp((Hp - 22) / 4, 1, liftR(m, m.d)); }
+    if (m.wl) { const pk2 = m.pk || 0, H0 = m.d.y1 - m.d.y0 - 21, Hp = H0 + (10 - H0) * pk2; m.rl = m.wait ? 1 : clamp((Hp - 22) / 5, 1, liftR(m, m.d)); }
     else if (m.rl === undefined) m.rl = BEND; else go(m, 'rl', m.fold >= 1 ? (m.pk > .99 ? BEND : m.rl) : m.wait || m.bootK < .9 ? BEND : liftR(m, m.d), 1, .05, dt * 60);   // (a wheel lift's sprockets grow once the lift is up, and shrink before it goes down)
     const span = Math.max(40, m.d.x1 - m.d.x0 - LIFT_IN - LANE_IN - 6);
     go(m, 'life', m.wait ? 0 : m.tlife > 0 || m.fold < 2 ? 1 : 0, kl, .002); if (m.distMoving) moving = true;
     m.lanesDone = m.life > .99 && m.lanes.length && m.lanes.every(L => L.g > .995 && L.p >= Math.min(L.tp, L.room === undefined ? L.tp : L.room) - .02 && (L.xg === undefined || L.xg > .99));
     if (m.lanesDone && m.balls.filter(b => !b.dead).length >= (m.nb || 0)) m.built = true;   // (built: lanes up, then its marbles all in)   // (after its first build, lanes rebuild faster)
+    const Fnow = frameOf(m.d, m.side, m.rl);
     for (const L of m.lanes) {
       go(L, 'a', L.ta, k, .0004, vmax / span); go(L, 'b', L.tb, k, .0004, vmax / span);
+      // (a lane only grows while the machine as it stands has room for its kind: one chosen for the room a machine was
+      // waiting to grow into grew in the narrow box it still had, its rows inside out onto the lift)
+      { const wNow = (L.b - L.a) * Fnow.span - 6 - (m.lanes.indexOf(L) ? 6 : 0); L.roomOK = wNow >= (L.kind === 'helix' ? 2 * (HX_RMIN - 2) + 16 : L.kind === 'zig' ? ZIG_WMIN - 4 : PINS_WMIN - 4); }
       { const f0 = L.fun; go(L, 'fun', L.tfun, kl, .002); if (L.fun !== f0 && !L.dying && !L.swap && !((L.b - L.a) * span < 44) && L.fun > f0 && f0 < .01 && rowBusy(m, L, L.kf - 1, 80)) L.fun = f0; }   // (a funnel shuts only when it no longer fits: never held)
       // a lane grows its tube down from the gate first (g), then its rows (p); it folds back the other way: rows first,
       // then, once no marble is left in it, the tube back up into the gate
@@ -322,8 +330,8 @@ function ease(dt) {
           for (const b of q) { if (b.s < lo) { b.s = lo; b.v = Math.max(b.v, 60); } lo = b.s + 2.5 * SP; } }
         L.cut = Math.min((L.cut || 0) + d, L.fullL === undefined ? Infinity : L.fullL - .4); moving = true;   // (never past the end while a marble is still on it)
         if (L.fullL !== undefined && L.cut >= L.fullL - .5 && !busy) { L.g = 0; L.p = 0; L.cut = 0; L.cutSid = undefined; L.cutW = 0; L.zigOut = false; L.xg = 0; L.cutting = false; L.jf = L.wf = L.cf = L.vf = L.qf = 0; } }
-      go(L, 'g', ready ? (L.reached === false ? 0 : 1) : L.cutting ? L.g : L.p < .002 && !busy ? 0 : L.g, squeezed ? 1 : kl, .002, fast * dt * gr / Math.max(60, L.vLen || 300));
-      let pT = ready && L.g > .995 ? L.tp : L.cutting ? L.p : 0;
+      go(L, 'g', ready ? (L.roomOK === false ? L.g : L.reached === false ? 0 : 1) : L.cutting ? L.g : L.p < .002 && !busy ? 0 : L.g, squeezed ? 1 : kl, .002, fast * dt * gr / Math.max(60, L.vLen || 300));
+      let pT = ready && L.g > .995 ? (L.roomOK === false ? Math.min(L.p, L.tp) : L.tp) : L.cutting ? L.p : 0;
       if (L.jk >= 0 && L.jf > .001 && !squeezed) pT = Math.max(pT, L.jNeed);   // (a jump or wheel shuts before its row or bend folds back)
       if (L.wk >= 0 && L.wf > .001 && !squeezed) pT = Math.max(pT, L.wk + 1);
       if (L.ck >= 0 && L.cf > .001 && !squeezed) pT = Math.max(pT, L.cNeed);
@@ -416,9 +424,9 @@ function onTrack(T, d) {
 
 /* ======================= a module's frame and its lanes ======================= */
 // a module's lift radius: a screw's corner, or a wheel lift's sprockets as large as the module lets them be
-const WL_RMIN = 18, WL_HMIN = 4 * WL_RMIN + 43, WL_WMIN = 150 + 2 * WL_RMIN;
+const WL_RMIN = 26, WL_HMIN = 5 * WL_RMIN + 43, WL_WMIN = 150 + 2 * WL_RMIN;
 const wlFits = r => r.y1 - r.y0 >= WL_HMIN && r.x1 - r.x0 >= WL_WMIN;
-const liftR = (m, b) => m.wl ? clamp(Math.min((b.y1 - b.y0 - 21 - 22) / 4, (b.x1 - b.x0 - 150) / 2), WL_RMIN, WL_MAX) : BEND;   // (two sprockets with a clear straight between)
+const liftR = (m, b) => m.wl ? clamp(Math.min((b.y1 - b.y0 - 21 - 22) / 5, (b.x1 - b.x0 - 150) / 2), WL_RMIN, WL_MAX) : BEND;   // (two sprockets with a clear straight between)
 function frameOf(b, side, rl) {
   const w = b.x1 - b.x0, left = side < .5, dir = left ? 1 : -1, lx = left ? b.x0 + LIFT_IN : b.x1 - LIFT_IN;
   const far = w - LIFT_IN - 6, yTop = b.y0 + 11, yFoot = b.y1 - 10;
@@ -803,7 +811,7 @@ function laneTrack(G, F, Ln, L, li, push) {
   T.farD = !L.dying && !L.swap && !L.collapse ? Ln.lb + 6 : 0; T.done = L.g > .995 && L.p >= Math.min(L.tp, L.room === undefined ? L.tp : L.room) - .02 && (L.xg === undefined || L.xg > .001);
   T.g0 = T.segs[0].len; const mi = T.segs.findIndex(q => q.id === 'm'); T.mAt = mi >= 0 ? T.cum[mi] : T.L;
   const wi = T.segs.findIndex(q => q.kind === 'wheel'); if (wi >= 0) { T.wheelAt = T.cum[wi]; T.wheelSeg = T.segs[wi]; }
-  const sh = G.shelves.find(q => q.L === L); if (sh && L.qf > .5 && T.ready) { const qi = T.segs.findIndex(q => q.id === sh.id); if (qi >= 0) T.qAt = T.cum[qi] + T.segs[qi].len - RB - 1; }
+  const sh = G.shelves.find(q => q.L === L); if (sh && L.qf > .5 && T.ready) { const qi = T.segs.findIndex(q => q.id === sh.id); if (qi >= 0) T.qAt = T.cum[qi] + T.segs[qi].len - RB - 1 - SHELF_BACK; }
   const fi = segs.findIndex(q => q.kind === 'fall'), si = segs.findIndex(q => q.kind === 'spiral');
   if (fi >= 0 && si >= 0) { T.fun0 = T.cum[fi]; T.fun1 = T.cum[si] + segs[si].len + (segs[si + 1] ? segs[si + 1].len : 0); }
   return T;
@@ -865,12 +873,12 @@ function geom(m) {
   const dF = RL + feedD, tLo = dF + 2, mFar = G.lanes.reduce((a, T) => T.L0.g < .01 ? a : Math.max(a, T.done ? T.mergeD : Math.max(T.mergeD, T.farD || 0)), 0);
   const tWant = pk > .02 || m.fold >= 1 ? tLo : clamp(Math.max(mFar, tLo), tLo, far);
   if (m.trE === undefined) m.trE = tWant;
-  m.trLo = tLo; m.trE += clamp(tWant - m.trE, -(m.fold >= 1 ? 450 : 140) * frameDt, 400 * frameDt);   // (reaching out at a pace you can follow) if (Math.abs(tWant - m.trE) > .3) { m.distMoving = true; m.trMoveT = performance.now(); }
+  m.trLo = tLo; m.trE += clamp(tWant - m.trE, -(m.fold >= 1 ? 450 : 300) * frameDt, 400 * frameDt);   // (a stub past the last drop doesn't linger)   // (reaching out at a pace you can follow) if (Math.abs(tWant - m.trE) > .3) { m.distMoving = true; m.trMoveT = performance.now(); }
   const tFar = clamp(m.trE, tLo, far);
   const trough = segL(X(tFar), F.yT(tFar), X(dF), F.yT(dF), 'trough'); push(trough, 'tr'); G.trough = track([trough]);
   const sec = Math.hypot(1, SL_T); for (const T of G.lanes) { T.merge = Math.max(0, (tFar - T.mergeD) * sec); T.short = tFar < T.mergeD - 1; }   // (short: the trough hasn't reached this lane yet)
   if (!joined) G.caps.push([X(dEnd), F.yD(dEnd) + lowY]);
-  if (tFar > mFar + .5) G.caps.push([X(tFar), F.yT(tFar)]);
+  if (tFar > mFar + RM + TUBE / 2 + 2) G.caps.push([X(tFar), F.yT(tFar)]);   // (no cap while its end is inside the last drop's elbow: it crossed the elbow's channel)
   for (const gt of G.gates) gt.last = Math.abs(gt.dg - lastD) < .5;
   // the release gate: just short of the first lane's gate, it lets marbles onto the rail at an even pace (a queue, if
   // there is one, waits on the rail behind it, and the lift stops when that queue reaches its top)
@@ -1029,6 +1037,9 @@ function stepBalls(m, G, dt) {
   const steps = dt > 1 / 45 ? 2 : 1, h = dt / steps;
   const nowS = performance.now() / 1000, nLive = m.balls.reduce((a, b) => a + (b.dead ? 0 : 1), 0);
   m.escH = clamp((m.lapEMA || 8) / Math.max(1, nLive, m.nb || 1), .15, 6);   // (one marble per lap / marbles: evenly round the loop)
+  // (a long queue at the gate, as after a rebuild while the timed lap is out of date, is let through quicker: it
+  // filled the rail, stopped the lift and backed up into the trough)
+  { const qn = G.escAt === undefined ? 0 : m.balls.filter(q => !q.dead && q.trk === 'dist' && !q.esc && q.s < G.escAt + 1).length; m.escK = qn > 3 ? Math.max(.3, 3 / qn) : 1; }
   for (let n = 0; n < steps; n++) {
     m.escT = (m.escT || 0) + h;
     for (const w of G.wheels) w.L.wPhase = (w.L.wPhase + w.sgn * WHEEL_W * h) % (2 * PI);
@@ -1076,7 +1087,7 @@ function stepBalls(m, G, dt) {
         // the release gate: a marble arriving waits until it's time for the next one to go (the lap it just ran is noted)
         if (b.trk === 'dist' && G.escAt !== undefined && !b.esc) { const ha = G.escAt - RB - .5;
           if (b.s <= ha + .01 && ns >= ha) {
-            if (m.escT >= m.escH && R.length) { b.esc = true; m.escT = 0; b.relT = nowS; m.escOpen = .12; m.escBall = b; }
+            if (m.escT >= (m.escK < 1 ? Math.max(.35, m.escH * m.escK) : m.escH) && R.length) { b.esc = true; m.escT = 0; b.relT = nowS; m.escOpen = .12; m.escBall = b; }
             else { ns = ha; b.v = Math.min(b.v, 15); } } }
         // a marble going on past an open gate waits short of it until the flap is shut (it would drop through)
         if (b.trk === 'dist') for (const gt of G.gates) if (gt.L !== b.L && !gt.last && gt.L.flap > .06 && b.s < gt.at - RB && ns >= gt.at - RB - .5) { ns = gt.at - RB - .5; b.v = Math.min(b.v, 15); }
@@ -1113,7 +1124,7 @@ function stepBalls(m, G, dt) {
     const loopT = G.lift.L / VLIFT + G.dist.L / 50 + G.lanes.reduce((a, T) => a + T.L, 0) / Math.max(1, G.lanes.length) / 110 + G.trough.L / 60;
     if (!m.lapN) m.lapEMA = loopT;                              // (an estimate from the track's length, until a lap is timed)
     const lowest = m.balls.reduce((a, b) => b.trk === 'lift' ? Math.min(a, b.s) : a, 1e9);
-    const LP = liftPitch(m, G), sStar = (G.liftOff + (m.scPh || 0) + LP / 2 + (G.feedL || 0)) % LP, liftP = Math.max(LIFT_P - 1, LP);   // (where a marble would sit in the pitch, or a pocket, at the foot; every free one is taken)
+    const LP = liftPitch(m, G), sStar = (G.liftOff + (m.scPh || 0) + LP / 2 + (G.feedL || 0)) % LP, liftP = m.balls.filter(q => q.trk === 'trough' && !q.dead && q.s > G.trough.L - 3 * SP).length >= 2 ? LP - .5 : Math.max(LIFT_P - 1, LP);   // (with a queue at its foot it takes one a flight, not every other)   // (where a marble would sit in the pitch, or a pocket, at the foot; every free one is taken)
     if (!m.fold && lowest >= liftP && m.liftV > .98 && sStar < VLIFT * dT + 1e-6) {
       let lead = null; for (const b of m.balls) if (b.trk === 'trough' && !b.dead && b.s >= G.trough.L - .5 && (!lead || b.s > lead.s)) lead = b;
       if (lead) {
@@ -1334,6 +1345,10 @@ function drawInk() {
     if (P.length - 1 > hb + 1) { line(hb, P.length - 1, 0, 0); o.globalCompositeOperation = 'destination-out'; o.lineWidth = TUBE + 1; o.stroke(); o.globalCompositeOperation = 'source-over'; tube(hb, P.length - 1, 1.5, 2); }
   }
   for (const G of geoms) for (const rb of G.ribbons) drawRibbon(o, rb);
+  // (no tube wall runs on inside a wheel lift's sprocket: the rail's floor started inside the top one's rim)
+  o.globalCompositeOperation = 'destination-out'; o.beginPath();
+  for (const G of geoms) if (G.lw && G.lw.f > .5) { const { cx, yb, yt, R } = G.lw; for (const yy of [yt, yb]) { o.moveTo(cx + R - .5, yy); o.arc(cx, yy, R - .5, 0, 2 * PI); } }
+  o.fill(); o.globalCompositeOperation = 'source-over';
   // (a way out leaving a spiral stopped on its near side runs down in front of the post, so it is laid over it)
   for (const G of geoms) if (G.front) { const ts = G.tubes.filter(t => G.front.includes(t.key)); if (!ts.length) continue;
     o.beginPath(); for (const t of ts) segPath(o, t); o.globalCompositeOperation = 'destination-out'; o.lineWidth = TUBE + 1; o.stroke();
@@ -1375,7 +1390,7 @@ function drawInk() {
   for (const G of geoms) for (const q of G.shelves) {            // (a stop block on the bore's floor, on a bracket under the tube)
     const kt = (performance.now() - (q.L.qKickT || -1e9)) / 420, tip = kt < 0 || kt > 1 ? 1 : kt < .3 ? 1 - kt / .3 : (kt - .3) / .7;   // (down as the marble goes over, then up)
     const c = Math.cos(q.ph), s2 = Math.sin(q.ph), nx = -s2, ny = c, sd = ny > 0 ? 1 : -1, e = BORE / 2, hgt = 6.2 * q.f * Math.max(.08, tip), wd = 2.4;
-    const fx = q.x + c * (wd / 2 + .3) + nx * sd * e, fy = q.y + s2 * (wd / 2 + .3) + ny * sd * e, ux = -nx * sd, uy = -ny * sd;
+    const fx = q.x + c * (wd / 2 + .3 - SHELF_BACK) + nx * sd * e, fy = q.y + s2 * (wd / 2 + .3 - SHELF_BACK) + ny * sd * e, ux = -nx * sd, uy = -ny * sd;
     x.fillStyle = INKC; x.beginPath(); x.moveTo(fx - c * wd / 2, fy - s2 * wd / 2); x.lineTo(fx + c * wd / 2, fy + s2 * wd / 2); x.lineTo(fx + c * wd / 2 + ux * hgt, fy + s2 * wd / 2 + uy * hgt); x.lineTo(fx - c * wd / 2 + ux * hgt, fy - s2 * wd / 2 + uy * hgt); x.closePath(); x.fill();
     const bx = fx - ux * (TUBE - BORE) / 2 - ux * 1, by = fy - uy * (TUBE - BORE) / 2 - uy * 1; x.strokeStyle = INKC; x.lineWidth = .9; x.beginPath();
     x.moveTo(bx - c * 5, by - s2 * 5); x.lineTo(bx + c * 5, by + s2 * 5); x.moveTo(bx - c * 3.5, by - s2 * 3.5); x.lineTo(bx - ux * 5 * q.f, by - uy * 5 * q.f); x.lineTo(bx + c * 3.5, by + s2 * 3.5); x.stroke(); }   // (a triangular bracket)
@@ -1419,7 +1434,8 @@ function drawInk() {
   x.font = `8px ${MONO}`; x.fillStyle = INK2; x.textBaseline = 'bottom'; x.textAlign = 'center';
   for (const G of geoms) { x.globalAlpha = clamp(G.m.life, 0, 1);
     for (const f of G.funnels) if ((f.rx0 || f.rx) > 30) { x.globalAlpha = clamp(G.m.life, 0, 1) * (f.ka === undefined ? 1 : f.ka); x.textAlign = f.feedLeft ? 'left' : 'right'; x.textBaseline = 'middle';
-      x.fillText(`FUNNEL Ø${Math.round((f.rx0 || f.rx) * 2)}`, f.feedLeft ? f.cx + f.rx + 8 : f.cx - f.rx - 8, f.y + f.depth * .4); x.textBaseline = 'bottom'; }
+      const lbl = `FUNNEL Ø${Math.round((f.rx0 || f.rx) * 2)}`, lw2 = x.measureText(lbl).width, lx2 = f.feedLeft ? f.cx + f.rx + 8 : f.cx - f.rx - 8, d2 = G.m.d;
+      if (f.feedLeft ? lx2 + lw2 <= d2.x1 - 4 : lx2 - lw2 >= d2.x0 + 4) x.fillText(lbl, lx2, f.y + f.depth * .4); x.textBaseline = 'bottom'; }   // (only where it fits inside its machine: it ran out over the frame)
   }
   for (const G of geoms) for (const l of G.labels) {                       // slope callouts: a leader to a dot on the ramp
     x.globalAlpha = clamp(G.m.life, 0, 1) * (l.ka === undefined ? 1 : l.ka);
