@@ -290,7 +290,11 @@ function ease(dt) {
     if (m.wait) m.d = { ...m.t };
     else if (!blocked) { const p0 = { ...m.d }; for (const key of ['x0', 'y0', 'x1', 'y1']) go(m.d, key, m.t[key], k, .08, vmax);
       const need = (m.holdT || 0) < 16 ? holdW(m) : 0, w1 = m.d.x1 - m.d.x0, dx0 = Math.max(0, m.d.x0 - p0.x0), dx1 = Math.max(0, p0.x1 - m.d.x1);
-      m.held = need > w1 + .01; if (m.held && dx0 + dx1 > 0) { const back = Math.min(need - w1, dx0 + dx1); m.d.x0 -= back * dx0 / (dx0 + dx1); m.d.x1 += back * dx1 / (dx0 + dx1); } }
+      m.held = need > w1 + .01; if (m.held && dx0 + dx1 > 0) { const back = Math.min(need - w1, dx0 + dx1); m.d.x0 -= back * dx0 / (dx0 + dx1); m.d.x1 += back * dx1 / (dx0 + dx1); }
+      // (its foot rises no faster than a crawl while its lanes still hang below it: a part holding its row whole as it
+      // shuts kept a lane's last bend 14 px under the machine)
+      if (m.d.y1 < p0.y1 && (m.holdT || 0) < 16) { const Gp = geoms.find(g => g.m === m); let low = -Infinity; if (Gp) for (const t of Gp.tubes) if (t.key && /^L\d/.test(t.key)) low = Math.max(low, at(t, 0)[1], at(t, t.len)[1]);
+        if (low + TUBE / 2 + 2 > m.d.y1) m.d.y1 = Math.max(m.d.y1, Math.min(p0.y1, low + TUBE / 2 + 2), p0.y1 - 40 * dt); } }
     m.holdT = m.held ? (m.holdT || 0) + dt : Math.max(0, (m.holdT || 0) - dt / 4);   // (16 s at most, and not restarted by a flicker)
     if (m.wl) { const pk2 = m.pk || 0, H0 = m.d.y1 - m.d.y0 - 21, Hp = H0 + (10 - H0) * pk2; m.rl = m.wait ? 1 : clamp((Hp - 22) / 4, 1, liftR(m, m.d)); }
     else if (m.rl === undefined) m.rl = BEND; else go(m, 'rl', m.fold >= 1 ? (m.pk > .99 ? BEND : m.rl) : m.wait || m.bootK < .9 ? BEND : liftR(m, m.d), 1, .05, dt * 60);   // (a wheel lift's sprockets grow once the lift is up, and shrink before it goes down)
@@ -673,8 +677,11 @@ function laneTrack(G, F, Ln, L, li, push) {
     let funAt = false;                                          // (whether the funnel's step is drawn this frame)
     zigSteps(F, Ln, L, L.fun, st => {
       if (p <= st.k) return false;
-      const pos = Math.min(1, p - st.k) * st.nominal, rl = Math.min(st.rowLen, pos);
       const [x0, y0] = endOf(last);
+      // (the row out of a funnel ends at its lane's edge, wherever the funnel as drawn let it start: the drawn funnel
+      // eases open and shut on its own, and the rows after it were pushed 21 px out of the machine)
+      if (st.k === L.kf && L.kf > 0 && L.fun > .001) { const rl0 = (X(st.sEnd) - x0) * st.t * dir; if (rl0 > 1) { st.rowLen = rl0; st.nominal = rl0 + PI * st.r; } }
+      const pos = Math.min(1, p - st.k) * st.nominal, rl = Math.min(st.rowLen, pos);
       if (st.J) {                                               // the row with its jump (whole while it's open)
         const J = jumpGeom(x0, y0, st.t * dir, Ln.sl, st.rowLen, Math.min(L.jf, clamp((st.rowLen - 60) / (JUMP.SPAN - 40), 0, 1)));
         const nm = ['', 'jk1.', 'jks.', 'jk2.', 'jf.', 'jc.', 'j2.'];
