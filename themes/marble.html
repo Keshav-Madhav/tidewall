@@ -1093,7 +1093,7 @@ function stepBalls(m, G, dt) {
         if (b.trk === 'dist') for (const gt of G.gates) if (gt.L !== b.L && !gt.last && gt.L.flap > .06 && b.s < gt.at - RB && ns >= gt.at - RB - .5) { ns = gt.at - RB - .5; b.v = Math.min(b.v, 15); }
         // into the trough: a marble at the junction itself blocks the way; one coming along gives way (see below)
         if (b.trk === 'lane' && b.s < T.mAt && ns >= T.mAt && T.short) { ns = T.mAt - .01; b.v = Math.min(b.v, 30); }   // (it waits for the trough reaching out to it: it jumped 45 px along to the trough's end)
-        else if (b.trk === 'lane' && b.s < T.mAt && ns >= T.mAt && m.balls.some(o => o.trk === 'trough' && !o.dead && o.s > T.merge - SP * .6 && o.s < T.merge + SP * 1.05)) { ns = T.mAt - .01; b.v = Math.min(b.v, 30); }
+        else if (b.trk === 'lane' && b.s < T.mAt && ns >= T.mAt && (m.balls.some(o => o.trk === 'trough' && !o.dead && o.s > T.merge - SP * 1.7 && o.s < T.merge + SP * 1.05) || (T.merge > G.trough.L - 1.5 * SP && m.balls.some(o => o.trk === 'lift' && !o.dead && o.s < SP * 1.2 - (G.trough.L - T.merge))))) { ns = T.mAt - .01; b.v = Math.min(b.v, 30); }   // (one coming along the trough from a join further up counts too: they met at the join; a join at the trough's very end waits on the marble the lift has just taken)
         b.s = ns;
       }
       // from one track to the next
