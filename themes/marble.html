@@ -233,7 +233,10 @@ function plan() {
     const nT = Math.max(n, m.lanes.filter(L => !L.collapse).length);
     const LW = [1, .48, 1.3, .62, 1.1, .45], wts = Array.from({ length: nT }, (_, i) => nT === 1 ? 1 : LW[((m.seed >>> (i * 2 + 3)) + i) % LW.length]), wsum = wts.reduce((a, v) => a + v, 0);
     let acc = 0; const fr = wts.map(v => { const a = acc / wsum; acc += v; return [a, acc / wsum]; });
-    m.lanes.forEach((L, i) => { L.dying = i >= n; if (!L.collapse) { L.ta = fr[i][0]; L.tb = fr[i][1]; } if (!L.kind) L.kind = kindFor(F, L.ta, L.tb); });
+    // (shares go to the lanes still in use by their order among themselves: lanes folding away stay in the list until
+    // they've gone, so a lane added after them, and the machine shrinking again before they went, sat past the end of
+    // the shares and threw in every plan; the wall stopped after five)
+    { let j = 0; m.lanes.forEach((L, i) => { if (L.collapse) L.dying = i >= n; else { L.dying = j >= n; L.ta = fr[j][0]; L.tb = fr[j][1]; j++; } if (!L.kind) L.kind = kindFor(F, L.ta, L.tb); }); }
     m.lanes.forEach((L, i) => {
       if (L.dying || L.collapse) { L.tp = 0; L.tfun = 0; L.tj = L.tw = L.tc = L.tv = L.tq = 0; return; }
       // a lane that has become the wrong kind for its width (a helix in a wide lane, switchbacks in a narrow one)
