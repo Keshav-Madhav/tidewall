@@ -34,6 +34,7 @@
   #balls q { position: absolute; left: 0; top: 0; width: 5px; box-sizing: border-box; border: 1.1px solid; border-radius: 1px; transform-origin: 50% 0; will-change: transform; quotes: none; }
   #balls q::before, #balls q::after { content: none; }
   #balls var { position: absolute; left: 0; top: 0; z-index: 2; background-repeat: no-repeat; transform-origin: 50% 100%; will-change: transform; }
+  #balls kbd { position: absolute; left: 0; top: 0; width: 2.4px; transform-origin: 0 0; will-change: transform; }
   #balls b { position: absolute; left: 0; top: 0; width: 22px; height: 8px; background-size: 22px 8px; transform-origin: 3px 4px; will-change: transform; }
 </style>
 </head>
@@ -208,7 +209,7 @@ function plan() {
     // away: until then they keep their slot at the far end, so no two lanes ever overlap
     const n = laneTargets(m, m.t.x1 - m.t.x0).length, F = frameOf(m.t, m.tside, liftR(m, m.t));
     for (let i = m.lanes.length; i < n; i++) {
-      m.lanes.push({ a: 1, b: 1, ta: 1, tb: 1, fun: 0, tfun: 0, p: 0, tp: 0, g: 0, kf: 2 + ((m.seed >> i) & 1), wantsF: ((m.seed >> (i % 7)) + i) % 3 === 0, kind: null, flap: 0,
+      m.lanes.push({ isLane: true, a: 1, b: 1, ta: 1, tb: 1, fun: 0, tfun: 0, p: 0, tp: 0, g: 0, kf: 2 + ((m.seed >> i) & 1), wantsF: ((m.seed >> (i % 7)) + i) % 3 === 0, kind: null, flap: 0,
         near: m.t.y1 - m.t.y0 < 150, seg: 6 + 2 * ((m.seed >> (i + 3)) % 3), jf: 0, wf: 0, wPhase: 0 });
       { const L = m.lanes[i], hsh = ((m.seed >>> (i * 3 + 1)) ^ (m.seed >>> 11)) & 7;   // (its mechanisms, from the seed)
         L.jPick = [-1, 0, 1, 2, 0, 1, 2, 3][hsh]; L.wPick = [1, -1, 0, 2, 0, 1, -1, 3][(hsh + 5) & 7]; L.cPick = [1, -1, 0, 2, 1, -1, 2, 0][(hsh + 3) & 7]; L.vPick = [0, 1, -1, 2, 0, 1, 2, -1][(hsh + 1) & 7]; L.qPick = [2, 0, -1, 1, 0, 2, 1, 0][(hsh + 6) & 7]; L.qk = -1; L.qf = 0;
@@ -1025,6 +1026,21 @@ function stepWheels(m, G) {
     L.wel.style.opacity = sc > .01 ? '1' : '0'; }
   for (const L of m.lanes) if (L.wel && !seen.has(L)) L.wel.style.opacity = '0';
 }
+// a knock-on stop's block: a sprite pivoting at the bore's floor, tipping down as the marble goes over and back up (it was
+// drawn on the sheet, and each tip redrew the whole machine every frame and asked for every frame: ~33 redraws a second
+// on an empty desk, the wall never resting)
+function stepShelves(m, G) {
+  const seen = new Set();
+  for (const q of G.shelves) { const L = q.L; seen.add(L);
+    if (!L.qEl) { L.qEl = document.createElement('kbd'); L.qEl.style.background = INKC; ballsEl.insertBefore(L.qEl, ballsEl.firstChild); }
+    const kt = (performance.now() - (L.qKickT || -1e9)) / 420, tip = kt < 0 || kt > 1 ? 1 : kt < .3 ? 1 - kt / .3 : (kt - .3) / .7;   // (down as the marble goes over, then up)
+    const c = Math.cos(q.ph), s2 = Math.sin(q.ph), nx = -s2, ny = c, sd = ny > 0 ? 1 : -1, e = BORE / 2, wd = 2.4, hm = 6.2 * q.f;
+    const fx = q.x + c * (wd / 2 + .3 - SHELF_BACK) + nx * sd * e, fy = q.y + s2 * (wd / 2 + .3 - SHELF_BACK) + ny * sd * e, ang = sd > 0 ? q.ph : q.ph + PI, hs = hm.toFixed(2) + 'px';
+    if (L.qEl.style.height !== hs) L.qEl.style.height = hs;
+    L.qEl.style.transform = `translate3d(${fx.toFixed(2)}px,${fy.toFixed(2)}px,0) rotate(${ang.toFixed(4)}rad) scale(1,${Math.max(.08, tip).toFixed(3)}) translate(${(-wd / 2).toFixed(2)}px,${(-hm).toFixed(2)}px)`;
+    L.qEl.style.opacity = m.life > .02 ? '1' : '0'; }
+  for (const L of m.lanes) if (L.qEl && !seen.has(L)) L.qEl.style.opacity = '0';
+}
 function newBall() { const el = document.createElement('i'); el.style.backgroundImage = ballURL; el.style.opacity = '0'; ballsEl.appendChild(el); return { el, trk: 'trough', L: null, s: 0, v: 0, ang: 0, x: 0, y: 0, sc: 0 }; }
 const trackOf = (G, b) => b.trk === 'air' ? null : b.trk === 'lift' ? G.lift : b.trk === 'dist' ? G.dist : b.trk === 'trough' ? G.trough : G.laneMap.get(b.L);
 function stepBalls(m, G, dt) {
@@ -1155,7 +1171,7 @@ function stepBalls(m, G, dt) {
         if (key !== 'lift' && dv > COLL_V && f.el && l.el && !l.ghost) {
           let j = i - 1; while (j > 0 && g[j - 1].el && !g[j - 1].ghost && g[j - 1].s - g[j].s < SP + .6) j--;
           const fr = g[j], T = trackOf(G, fr), imp = dv * (1 + COLL_E) / 2;
-          if (fr.trk === 'lane' && T && T.qAt !== undefined && Math.abs(fr.s - T.qAt) < 1 && i - j >= SHELF_Q - 1) { fr.kick = true; fr.L.qKickT = performance.now(); m.inkUntil = performance.now() + 500; fr.v = Math.max(fr.v, dv * COLL_E); f.v = l.v; }   // (knocked off the shelf)
+          if (fr.trk === 'lane' && T && T.qAt !== undefined && Math.abs(fr.s - T.qAt) < 1 && i - j >= SHELF_Q - 1) { fr.kick = true; fr.L.qKickT = performance.now(); fr.v = Math.max(fr.v, dv * COLL_E); f.v = l.v; }   // (knocked off the shelf)
           else { fr.v += imp; f.v = Math.max(l.v, f.v - imp); }
           fr.wId = f.wId = null; fr.hit = f.hit = performance.now();
         } else f.v = Math.min(f.v, l.v);
@@ -1312,14 +1328,15 @@ function fpOf(v, h, d) {
   if (typeof v === 'number') return (Math.imul(h, 31) + Math.round(v * 64)) | 0;
   if (typeof v === 'boolean') return (Math.imul(h, 31) + (v ? 7 : 3)) | 0;
   if (typeof v === 'string') { for (let i = 0; i < v.length; i++) h = (Math.imul(h, 31) + v.charCodeAt(i)) | 0; return h; }
-  if (!v || typeof v !== 'object' || d > 6) return (Math.imul(h, 31) + 1) | 0;
+  if (!v || typeof v !== 'object' || d > 6 || v.isLane || v.nodeType) return (Math.imul(h, 31) + 1) | 0;   // (a lane or a page element inside a part, as a pin's lane: not what it draws, and an element reaches the whole page)
   if (Array.isArray(v)) { h = (Math.imul(h, 31) + v.length) | 0; for (const e of v) h = fpOf(e, h, d + 1); return h; }
   for (const k in v) { if (FP_SKIP.has(k)) continue; const e = v[k]; if (typeof e === 'function') continue; h = fpOf(k, h, d); h = fpOf(e, h, d + 1); }
   return h;
 }
-function inkMark(key, sig, rects, force) {   // (a thing's fingerprint and the rects it draws in: changed, both old and new are redrawn)
+function inkMark(key, sig, rects, forceRects) {   // (a thing's fingerprint and the rects it draws in: changed, both old and new are redrawn; forceRects: just these)
   const prev = inkMarks.get(key);
-  if (force || !prev || prev.sig !== sig) { if (inkRects) { for (const r of rects) inkRects.push(r); if (prev) for (const r of prev.rects) inkRects.push(r); } }
+  if (!prev || prev.sig !== sig) { if (inkRects) { for (const r of rects) inkRects.push(r); if (prev) for (const r of prev.rects) inkRects.push(r); } }
+  else if (forceRects && inkRects) for (const r of forceRects) inkRects.push(r);
   inkMarks.set(key, { sig, rects, seen: inkTick });
 }
 let inkTick = 0;
@@ -1327,7 +1344,7 @@ const grow = (r, a, b = a) => ({ x0: r.x0 - a, y0: r.y0 - b, x1: r.x1 + a, y1: r
 function inkMarksUpdate(now) {
   inkTick++; inkRects = inkFull ? null : [];
   for (const G of geoms) { const m = G.m; let h = fpOf(G, 17, 0); h = fpOf(m.life * 16, h, 0); for (const gt of G.gates) h = fpOf(gt.L.g, h, 0);
-    inkMark('m' + m.id, h, [grow(m.d, 20)], (m.inkUntil || 0) > now); }
+    inkMark('m' + m.id, h, [grow(m.d, 20)]); }
   wins.forEach((w, i) => { const g = (w.sm ? 5 : 8) + 3, r = { x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1 };   // (its clearance line and its name over it)
     inkMark('w' + i, fpOf([r.x0, r.y0, r.x1, r.y1, w.sm, w.name || ''], 1, 0), [grow({ x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y0 }, g, g + 14), grow({ x0: r.x0, y0: r.y1, x1: r.x1, y1: r.y1 }, g), grow({ x0: r.x0, y0: r.y0, x1: r.x0, y1: r.y1 }, g), grow({ x0: r.x1, y0: r.y0, x1: r.x1, y1: r.y1 }, g)]); });
   icons.forEach((c, i) => inkMark('i' + i, fpOf([c.x0, c.y0, c.x1, c.y1], 1, 0), [grow(c, 12)]));
@@ -1348,11 +1365,13 @@ const now0 = () => performance.now();
 function drawInk() {
   const t0 = performance.now(), x = ctx;
   const R = inkClip(); if (!R) { inkFull = false; inkFullAt = now0(); } x.save(); x.setTransform(K, 0, 0, K, 0, 0);
+  // (a partial redraw draws only the machines that reach into it: the rest would only be clipped away)
+  const GS = R ? geoms.filter(G => { const b = grow(G.m.d, 20); return R.some(r => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 && b.y1 > r.y0); }) : geoms;
   if (R) { x.beginPath(); for (const r of R) x.rect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0); x.clip(); for (const r of R) x.clearRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0); } else x.clearRect(0, 0, VW, VH);
   window.__inkArea = (window.__inkArea || 0) + (R ? R.reduce((a, r) => a + (r.x1 - r.x0) * (r.y1 - r.y0), 0) : VW * VH) / (VW * VH); window.__inkN = (window.__inkN || 0) + 1;
   // module frames: the machine's frame members, faint
   x.lineWidth = .8; x.strokeStyle = INK4;
-  for (const G of geoms) if (G.box) { const b = G.box; x.globalAlpha = clamp(G.m.life, 0, 1); x.strokeRect(b.x0 + .5, b.y0 + .5, b.x1 - b.x0 - 1, b.y1 - b.y0 - 1); }
+  for (const G of GS) if (G.box) { const b = G.box; x.globalAlpha = clamp(G.m.life, 0, 1); x.strokeRect(b.x0 + .5, b.y0 + .5, b.x1 - b.x0 - 1, b.y1 - b.y0 - 1); }
   x.globalAlpha = 1;
   // one layer: hidden lines first (a helix's far side, its column), then every tube at once (so junctions open into
   // each other): the walls stroked wide, the bore cut out, which also takes away whatever hidden line it passes over
@@ -1360,30 +1379,30 @@ function drawInk() {
   const o = octx; o.save(); o.setTransform(K, 0, 0, K, 0, 0);
   if (R) { o.beginPath(); for (const r of R) o.rect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0); o.clip(); for (const r of R) o.clearRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0); } else o.clearRect(0, 0, VW, VH);
   o.lineCap = 'butt'; o.lineJoin = 'round';
-  o.beginPath(); for (const G of geoms) for (const s of G.tubes) if (!s.sep) segPath(o, s);
+  o.beginPath(); for (const G of GS) for (const s of G.tubes) if (!s.sep) segPath(o, s);
   o.strokeStyle = INKC; o.lineWidth = TUBE; o.stroke();
   o.globalCompositeOperation = 'destination-out'; o.strokeStyle = '#000'; o.lineWidth = BORE; o.stroke(); o.globalCompositeOperation = 'source-over';
   { const ends = new Map(), key2 = (x, y) => Math.round(x * 2) + ',' + Math.round(y * 2);
-    for (const G of geoms) for (const t of G.tubes) { if (t.sep || t.len < 1) continue; for (const [d, sg] of [[0, -1], [t.len, 1]]) { const [x, y, tx, ty] = at(t, d), k2 = key2(x, y), e = ends.get(k2); if (e) e.n++; else ends.set(k2, { n: 1, x, y, tx: tx * sg, ty: ty * sg }); } }
-    const capped = new Set(); for (const G of geoms) for (const [cx2, cy2] of G.caps) capped.add(key2(cx2, cy2));
+    for (const G of GS) for (const t of G.tubes) { if (t.sep || t.len < 1) continue; for (const [d, sg] of [[0, -1], [t.len, 1]]) { const [x, y, tx, ty] = at(t, d), k2 = key2(x, y), e = ends.get(k2); if (e) e.n++; else ends.set(k2, { n: 1, x, y, tx: tx * sg, ty: ty * sg }); } }
+    const capped = new Set(); for (const G of GS) for (const [cx2, cy2] of G.caps) capped.add(key2(cx2, cy2));
     o.globalCompositeOperation = 'destination-out'; o.lineWidth = BORE; o.lineCap = 'butt'; o.beginPath();
     for (const [k2, e] of ends) if (e.n === 1 && !capped.has(k2)) { o.moveTo(e.x - e.tx * .5, e.y - e.ty * .5); o.lineTo(e.x + e.tx * 2.5, e.y + e.ty * 2.5); }
     o.stroke(); o.globalCompositeOperation = 'source-over'; }
   o.strokeStyle = INKC; o.lineWidth = 1.4; o.beginPath();                 // the closed ends: the distributor's and the trough's
-  for (const G of geoms) for (const [ex, ey] of G.caps) { o.moveTo(ex, ey - TUBE / 2); o.lineTo(ex, ey + TUBE / 2); } o.stroke();
+  for (const G of GS) for (const [ex, ey] of G.caps) { o.moveTo(ex, ey - TUBE / 2); o.lineTo(ex, ey + TUBE / 2); } o.stroke();
   o.globalCompositeOperation = 'destination-out'; o.beginPath();
-  for (const G of geoms) for (const w of G.wheels) { if (w.f < .79) continue; const rr = (w.r + 1.8) * (w.k === undefined ? 1 : w.k); if (rr > 2) { o.moveTo(w.cx + rr, w.cy); o.arc(w.cx, w.cy, rr, 0, 2 * PI); } }
+  for (const G of GS) for (const w of G.wheels) { if (w.f < .79) continue; const rr = (w.r + 1.8) * (w.k === undefined ? 1 : w.k); if (rr > 2) { o.moveTo(w.cx + rr, w.cy); o.arc(w.cx, w.cy, rr, 0, 2 * PI); } }
   o.fill(); o.globalCompositeOperation = 'source-over';
-  for (const G of geoms) for (const f of G.funnels) drawFunnel(o, f);
+  for (const G of GS) for (const f of G.funnels) drawFunnel(o, f);
   o.strokeStyle = INKC; o.lineWidth = (TUBE - BORE) / 2; o.beginPath();
-  for (const G of geoms) for (const w of G.wheels) { const u = clamp((w.f - .6) / .2, 0, 1), c0 = w.aCut || 0; if (u - c0 < .005) continue; const rg = w.r + (TUBE + BORE) / 4, a0 = w.a0 + (w.a1 - w.a0) * c0, a1 = w.a0 + (w.a1 - w.a0) * u; o.moveTo(w.cx + rg * Math.cos(a0), w.cy + rg * Math.sin(a0)); o.arc(w.cx, w.cy, rg, a0, a1, a1 < a0); }
+  for (const G of GS) for (const w of G.wheels) { const u = clamp((w.f - .6) / .2, 0, 1), c0 = w.aCut || 0; if (u - c0 < .005) continue; const rg = w.r + (TUBE + BORE) / 4, a0 = w.a0 + (w.a1 - w.a0) * c0, a1 = w.a0 + (w.a1 - w.a0) * u; o.moveTo(w.cx + rg * Math.cos(a0), w.cy + rg * Math.sin(a0)); o.arc(w.cx, w.cy, rg, a0, a1, a1 < a0); }
   o.stroke();
   o.lineWidth = 1.1; o.beginPath();                                       // a catcher's bell mouth
-  for (const G of geoms) for (const j of G.bells) { const [mx, my, ph] = j.mouth, c = Math.cos(ph), s2 = Math.sin(ph), fl = 2.6 * j.f, bk = 4.2 * j.f;
+  for (const G of GS) for (const j of G.bells) { const [mx, my, ph] = j.mouth, c = Math.cos(ph), s2 = Math.sin(ph), fl = 2.6 * j.f, bk = 4.2 * j.f;
     for (const sd of [-1, 1]) { const ex = mx - s2 * sd * TUBE / 2, ey = my + c * sd * TUBE / 2; o.moveTo(ex, ey);   // (a short straight cone)
       o.lineTo(ex - c * bk - s2 * sd * fl, ey - s2 * bk + c * sd * fl); } }
   o.stroke();
-  for (const G of geoms) for (const q of G.tubes) if (q.loop) {
+  for (const G of GS) for (const q of G.tubes) if (q.loop) {
     // (the front half runs on a couple of pixels into what it joins at each end, so no seam shows where it was cut)
     const P = q.pts, hb = Math.min(P.length - 1, LOOP_N / 2), ext = (A, B2, d) => { const L2 = Math.hypot(A[0] - B2[0], A[1] - B2[1]) || 1; return [A[0] + (A[0] - B2[0]) / L2 * d, A[1] + (A[1] - B2[1]) / L2 * d]; };
     // (strokes run on past a cut so they cover its anti-aliased edge; a clearing stops short of the stroke laid over it)
@@ -1399,13 +1418,13 @@ function drawInk() {
         seg2(-1.5, ln); o.strokeStyle = INKC; o.lineWidth = TUBE; o.stroke(); seg2(-3, ln + 2); o.globalCompositeOperation = 'destination-out'; o.lineWidth = BORE; o.stroke(); o.globalCompositeOperation = 'source-over'; } }
     if (P.length - 1 > hb + 1) { line(hb, P.length - 1, 0, 0); o.globalCompositeOperation = 'destination-out'; o.lineWidth = TUBE + 1; o.stroke(); o.globalCompositeOperation = 'source-over'; tube(hb, P.length - 1, 1.5, 2); }
   }
-  for (const G of geoms) for (const rb of G.ribbons) drawRibbon(o, rb);
+  for (const G of GS) for (const rb of G.ribbons) drawRibbon(o, rb);
   // (no tube wall runs on inside a wheel lift's sprocket: the rail's floor started inside the top one's rim)
   o.globalCompositeOperation = 'destination-out'; o.beginPath();
-  for (const G of geoms) if (G.lw && G.lw.f > .5) { const { cx, yb, yt, R } = G.lw; for (const yy of [yt, yb]) { o.moveTo(cx + R - .5, yy); o.arc(cx, yy, R - .5, 0, 2 * PI); } }
+  for (const G of GS) if (G.lw && G.lw.f > .5) { const { cx, yb, yt, R } = G.lw; for (const yy of [yt, yb]) { o.moveTo(cx + R - .5, yy); o.arc(cx, yy, R - .5, 0, 2 * PI); } }
   o.fill(); o.globalCompositeOperation = 'source-over';
   // (a way out leaving a spiral stopped on its near side runs down in front of the post, so it is laid over it)
-  for (const G of geoms) if (G.front) { const ts = G.tubes.filter(t => G.front.includes(t.key)); if (!ts.length) continue;
+  for (const G of GS) if (G.front) { const ts = G.tubes.filter(t => G.front.includes(t.key)); if (!ts.length) continue;
     o.beginPath(); for (const t of ts) segPath(o, t); o.globalCompositeOperation = 'destination-out'; o.lineWidth = TUBE + 1; o.stroke();
     o.globalCompositeOperation = 'source-over'; o.strokeStyle = INKC; o.lineWidth = TUBE; o.stroke(); o.globalCompositeOperation = 'destination-out'; o.lineWidth = BORE; o.stroke(); o.globalCompositeOperation = 'source-over'; }
   x.globalAlpha = .86; x.setTransform(1, 0, 0, 1, 0, 0);
@@ -1413,17 +1432,17 @@ function drawInk() {
   x.setTransform(K, 0, 0, K, 0, 0); x.globalAlpha = 1; o.restore();
   // gates: a small actuator housing on the rail over each one that chooses (the hinged flap is the moving part)
   x.strokeStyle = INKC; x.lineWidth = 1; x.fillStyle = PAPER;
-  for (const G of geoms) for (const gt of G.gates) if (!gt.last && gt.L.g > .3) {
+  for (const G of GS) for (const gt of G.gates) if (!gt.last && gt.L.g > .3) {
     x.globalAlpha = clamp(G.m.life, 0, 1) * clamp((gt.L.g - .3) * 3, 0, 1);
     const hx = gt.x + gt.dir * 7, top = gt.y - TUBE - 6;
     x.fillRect(hx - 8, top, 16, 7); x.strokeRect(hx - 8 + .5, top + .5, 15, 6);
     x.beginPath(); x.moveTo(hx, top + 7); x.lineTo(hx, top + 9.5); x.stroke(); }
-  for (const G of geoms) if (G.esc && G.esc.k > .02) { x.globalAlpha = clamp(G.m.life, 0, 1);   // (the release gate's, a size up; it shrinks onto the rail with it)
+  for (const G of GS) if (G.esc && G.esc.k > .02) { x.globalAlpha = clamp(G.m.life, 0, 1);   // (the release gate's, a size up; it shrinks onto the rail with it)
     const { x: ex, y: ey, k: q } = G.esc, hh = 8 * q, top = ey - TUBE / 2 - 2 - hh; x.fillRect(ex - 6 * q, top, 12 * q, hh); x.strokeRect(ex - 6 * q + .5, top + .5, 12 * q - 1, hh - 1);
     x.beginPath(); x.moveTo(ex - 3 * q, top + hh / 2); x.lineTo(ex + 3 * q, top + hh / 2); x.stroke(); }
   x.globalAlpha = 1;
   // lifts: the screw inside, the centre line
-  for (const G of geoms) if (G.lw && G.lw.f > .5) {                  // (its guard and lines only round full-size sprockets: a sprocket shrinking into the boot has none)
+  for (const G of GS) if (G.lw && G.lw.f > .5) {                  // (its guard and lines only round full-size sprockets: a sprocket shrinking into the boot has none)
     const { cx, yb, yt, R, dir, up } = G.lw, rg = R + (TUBE + BORE) / 4, o0 = dir > 0 ? PI / 2 : PI / 2, ccw = dir < 0; x.globalAlpha = clamp(G.m.life, 0, 1);
     x.strokeStyle = INKC; x.lineWidth = (TUBE - BORE) / 2; x.beginPath();   // the guard: the old tube's outer wall, round the outside
     x.arc(cx, yb, rg, o0, dir > 0 ? PI : 0, ccw); x.lineTo(cx - dir * rg, yt); x.arc(cx, yt, rg, dir > 0 ? PI : 0, dir > 0 ? 1.5 * PI : -PI / 2, ccw); x.stroke();
@@ -1434,7 +1453,7 @@ function drawInk() {
     x.stroke(); x.setLineDash([]);
   }
   x.globalAlpha = 1;
-  for (const G of geoms) if (G.lift && !G.lw) {
+  for (const G of GS) if (G.lift && !G.lw) {
     const lx = G.liftX, [y0, y1] = G.liftY; x.globalAlpha = clamp(G.m.life, 0, 1);
     x.strokeStyle = INK3; x.lineWidth = .8;                                     // (the screw's flights are a sprite that turns)
     x.setLineDash([10, 3, 2, 3]); x.beginPath(); x.moveTo(lx, y0 - 8); x.lineTo(lx, y1 + 6); x.stroke(); x.setLineDash([]);
@@ -1442,35 +1461,33 @@ function drawInk() {
   x.globalAlpha = 1;
   // flights: the marble's path through the air, dashed, as a drawing shows motion
   x.setLineDash([3, 3]); x.strokeStyle = INK3; x.lineWidth = .8; x.beginPath();
-  for (const G of geoms) for (const s of G.falls) segPath(x, s); x.stroke(); x.setLineDash([]);
+  for (const G of GS) for (const s of G.falls) segPath(x, s); x.stroke(); x.setLineDash([]);
   // knock-on shelves: a stop across the bottom of the bore at the row's end
-  for (const G of geoms) for (const q of G.shelves) {            // (a stop block on the bore's floor, on a bracket under the tube)
-    const kt = (performance.now() - (q.L.qKickT || -1e9)) / 420, tip = kt < 0 || kt > 1 ? 1 : kt < .3 ? 1 - kt / .3 : (kt - .3) / .7;   // (down as the marble goes over, then up)
-    const c = Math.cos(q.ph), s2 = Math.sin(q.ph), nx = -s2, ny = c, sd = ny > 0 ? 1 : -1, e = BORE / 2, hgt = 6.2 * q.f * Math.max(.08, tip), wd = 2.4;
+  for (const G of GS) for (const q of G.shelves) {            // (a stop block on the bore's floor, on a bracket under the tube)
+    const c = Math.cos(q.ph), s2 = Math.sin(q.ph), nx = -s2, ny = c, sd = ny > 0 ? 1 : -1, e = BORE / 2, wd = 2.4;   // (the stop block itself is a sprite: stepShelves)
     const fx = q.x + c * (wd / 2 + .3 - SHELF_BACK) + nx * sd * e, fy = q.y + s2 * (wd / 2 + .3 - SHELF_BACK) + ny * sd * e, ux = -nx * sd, uy = -ny * sd;
-    x.fillStyle = INKC; x.beginPath(); x.moveTo(fx - c * wd / 2, fy - s2 * wd / 2); x.lineTo(fx + c * wd / 2, fy + s2 * wd / 2); x.lineTo(fx + c * wd / 2 + ux * hgt, fy + s2 * wd / 2 + uy * hgt); x.lineTo(fx - c * wd / 2 + ux * hgt, fy - s2 * wd / 2 + uy * hgt); x.closePath(); x.fill();
     const bx = fx - ux * (TUBE - BORE) / 2 - ux * 1, by = fy - uy * (TUBE - BORE) / 2 - uy * 1; x.strokeStyle = INKC; x.lineWidth = .9; x.beginPath();
     x.moveTo(bx - c * 5, by - s2 * 5); x.lineTo(bx + c * 5, by + s2 * 5); x.moveTo(bx - c * 3.5, by - s2 * 3.5); x.lineTo(bx - ux * 5 * q.f, by - uy * 5 * q.f); x.lineTo(bx + c * 3.5, by + s2 * 3.5); x.stroke(); }   // (a triangular bracket)
   // pin cascades: each pin a small boss
   x.strokeStyle = INKC; x.lineWidth = 1; x.fillStyle = PAPER;
-  for (const G of geoms) for (const [px, py, , , sc] of G.pins) { const r2 = 2.2 * (sc === undefined ? 1 : sc); if (r2 < .2) continue; x.globalAlpha = clamp(G.m.life, 0, 1); x.beginPath(); x.arc(px, py, r2, 0, 2 * PI); x.fill(); x.stroke(); }
+  for (const G of GS) for (const [px, py, , , sc] of G.pins) { const r2 = 2.2 * (sc === undefined ? 1 : sc); if (r2 < .2) continue; x.globalAlpha = clamp(G.m.life, 0, 1); x.beginPath(); x.arc(px, py, r2, 0, 2 * PI); x.fill(); x.stroke(); }
   x.globalAlpha = 1;
   // chimes: the open rail, a hanger at each, the notes under them
   x.strokeStyle = INKC; x.lineWidth = 1.2; x.beginPath();
-  for (const G of geoms) for (const c of G.chimes) { const a = Math.atan(c.sl), nx = -c.hx * Math.sin(a), ny = Math.cos(a), len = CH_N * CH_SP * c.cf, ex = c.x0 + c.hx * len * Math.cos(a), ey = c.y0 + len * Math.sin(a), u0 = clamp(c.cut || 0, 0, len);
+  for (const G of GS) for (const c of G.chimes) { const a = Math.atan(c.sl), nx = -c.hx * Math.sin(a), ny = Math.cos(a), len = CH_N * CH_SP * c.cf, ex = c.x0 + c.hx * len * Math.cos(a), ey = c.y0 + len * Math.sin(a), u0 = clamp(c.cut || 0, 0, len);
     if (u0 >= len) continue; const P = u => [c.x0 + c.hx * u * Math.cos(a) + nx * (RB + .8), c.y0 + u * Math.sin(a) + ny * (RB + .8)];
     let u1 = u0; for (let j = 0; j <= CH_N; j++) { const ue = j < CH_N ? (j + .5) * CH_SP * c.cf - 3 : len; if (ue > u1 + .3) { const [p0x, p0y] = P(u1), [p1x, p1y] = P(ue); x.moveTo(p0x, p0y); x.lineTo(p1x, p1y); } u1 = Math.max(u1, ue + 6); } }   // (the floor open over each bar)
   x.stroke();
   x.font = `6.5px ${MONO}`; x.fillStyle = INK2; x.textAlign = 'center'; x.textBaseline = 'top';
-  for (const G of geoms) for (const c of G.chimes) if (c.cf > .9) { x.globalAlpha = clamp(G.m.life, 0, 1) * clamp((c.cf - .9) * 10, 0, 1);
+  for (const G of GS) for (const c of G.chimes) if (c.cf > .9) { x.globalAlpha = clamp(G.m.life, 0, 1) * clamp((c.cf - .9) * 10, 0, 1);
     const a0 = x.globalAlpha; for (let j = 0; j < CH_N; j++) { const [px, py, len, kc] = chimeAt(c, j); if (kc <= .01) continue; x.globalAlpha = a0 * kc; x.fillText(CH_NOTES[j], px, py + len + 3); } }
   x.globalAlpha = 1;
   // loops: a centre mark and the radius called out
   x.strokeStyle = INK3; x.lineWidth = .7; x.beginPath();
-  for (const G of geoms) for (const l of G.loops) { const e = 4 * l.f * (l.ka === undefined ? 1 : l.ka); x.moveTo(l.cx - e, l.cy); x.lineTo(l.cx + e, l.cy); x.moveTo(l.cx, l.cy - e); x.lineTo(l.cx, l.cy + e); }
+  for (const G of GS) for (const l of G.loops) { const e = 4 * l.f * (l.ka === undefined ? 1 : l.ka); x.moveTo(l.cx - e, l.cy); x.lineTo(l.cx + e, l.cy); x.moveTo(l.cx, l.cy - e); x.lineTo(l.cx, l.cy + e); }
   x.stroke();
   x.font = `7px ${MONO}`; x.fillStyle = INK2; x.textBaseline = 'middle';
-  for (const G of geoms) for (const l of G.loops) if (l.f > .95 && l.r >= 16) { const a = -PI / 4, rr = l.r - TUBE / 2; x.globalAlpha = clamp(G.m.life, 0, 1) * (l.ka === undefined ? 1 : l.ka);
+  for (const G of GS) for (const l of G.loops) if (l.f > .95 && l.r >= 16) { const a = -PI / 4, rr = l.r - TUBE / 2; x.globalAlpha = clamp(G.m.life, 0, 1) * (l.ka === undefined ? 1 : l.ka);
     x.beginPath(); x.moveTo(l.cx, l.cy); { const ar = (l.side || 1) > 0 ? -3 * PI / 4 : -PI / 4; x.lineTo(l.cx + rr * Math.cos(ar), l.cy + rr * Math.sin(ar)); } x.stroke();
     const sx = (l.side || 1) > 0 ? -1 : 1, b2 = sx < 0 ? -3 * PI / 4 : -PI / 4, lx2 = l.cx + (l.r + 9) * Math.cos(b2), ly2 = l.cy + (l.r + 9) * Math.sin(b2);   // (lettered up on the side away from the drop coming in: it was printed over the chute when the loop ran the other way)
     x.beginPath(); x.moveTo(l.cx + rr * Math.cos(b2), l.cy + rr * Math.sin(b2)); x.lineTo(lx2, ly2); x.lineTo(lx2 + sx * 7, ly2); x.stroke();
@@ -1478,10 +1495,10 @@ function drawInk() {
   x.globalAlpha = 1;
   // pocket wheels: centre lines; jumps: the gap dimensioned over the flight
   x.strokeStyle = INK3; x.lineWidth = .7; x.setLineDash([6, 2, 1.5, 2]); x.beginPath();
-  for (const G of geoms) for (const w of G.wheels) if (w.f > .6) { const e = (w.r + 9) * (w.k === undefined ? 1 : w.k); x.moveTo(w.cx - e, w.cy); x.lineTo(w.cx + e, w.cy); x.moveTo(w.cx, w.cy - e); x.lineTo(w.cx, w.cy + e); }
+  for (const G of GS) for (const w of G.wheels) if (w.f > .6) { const e = (w.r + 9) * (w.k === undefined ? 1 : w.k); x.moveTo(w.cx - e, w.cy); x.lineTo(w.cx + e, w.cy); x.moveTo(w.cx, w.cy - e); x.lineTo(w.cx, w.cy + e); }
   x.stroke(); x.setLineDash([]);
   x.font = `7px ${MONO}`; x.fillStyle = INK2; x.textAlign = 'center'; x.textBaseline = 'bottom';
-  for (const G of geoms) for (const j of G.jumps) if (j.f > .9) { const [lx, ly] = j.lip, [mx] = j.mouth, gap = Math.abs(mx - lx); if (gap < 18) continue;
+  for (const G of GS) for (const j of G.jumps) if (j.f > .9) { const [lx, ly] = j.lip, [mx] = j.mouth, gap = Math.abs(mx - lx); if (gap < 18) continue;
     const yy = Math.min(ly, j.apex) - 12; x.globalAlpha = clamp(G.m.life, 0, 1) * (j.ka === undefined ? 1 : j.ka); x.strokeStyle = INK3; x.lineWidth = .7; x.beginPath();
     x.moveTo(lx, ly - 8); x.lineTo(lx, yy - 3); x.moveTo(mx, j.mouth[1] - 8); x.lineTo(mx, yy - 3); x.moveTo(lx, yy); x.lineTo(mx, yy); x.stroke();
     for (const [ax, sd] of [[lx, Math.sign(mx - lx)], [mx, Math.sign(lx - mx)]]) { x.beginPath(); x.moveTo(ax, yy); x.lineTo(ax + sd * 4, yy - 1.5); x.lineTo(ax + sd * 4, yy + 1.5); x.closePath(); x.fillStyle = INK2; x.fill(); }
@@ -1489,12 +1506,12 @@ function drawInk() {
   x.globalAlpha = 1;
   // funnels and spirals: centre lines and sizes
   x.font = `8px ${MONO}`; x.fillStyle = INK2; x.textBaseline = 'bottom'; x.textAlign = 'center';
-  for (const G of geoms) { x.globalAlpha = clamp(G.m.life, 0, 1);
+  for (const G of GS) { x.globalAlpha = clamp(G.m.life, 0, 1);
     for (const f of G.funnels) if ((f.rx0 || f.rx) > 30) { x.globalAlpha = clamp(G.m.life, 0, 1) * (f.ka === undefined ? 1 : f.ka); x.textAlign = f.feedLeft ? 'left' : 'right'; x.textBaseline = 'middle';
       const lbl = `FUNNEL Ø${Math.round((f.rx0 || f.rx) * 2)}`, lw2 = x.measureText(lbl).width, lx2 = f.feedLeft ? f.cx + f.rx + 8 : f.cx - f.rx - 8, d2 = G.m.d;
       if (f.feedLeft ? lx2 + lw2 <= d2.x1 - 4 : lx2 - lw2 >= d2.x0 + 4) x.fillText(lbl, lx2, f.y + f.depth * .4); x.textBaseline = 'bottom'; }   // (only where it fits inside its machine: it ran out over the frame)
   }
-  for (const G of geoms) for (const l of G.labels) {                       // slope callouts: a leader to a dot on the ramp
+  for (const G of GS) for (const l of G.labels) {                       // slope callouts: a leader to a dot on the ramp
     x.globalAlpha = clamp(G.m.life, 0, 1) * (l.ka === undefined ? 1 : l.ka);
     const sl = Math.tan(l.deg * PI / 180), px = l.x0 + l.hx * 70, py = l.y0 + 70 * sl - TUBE / 2, tx = px + l.hx * 16, ty = py - 11;
     x.strokeStyle = INK2; x.lineWidth = .7; x.beginPath(); x.moveTo(px, py); x.lineTo(tx, ty); x.lineTo(tx + l.hx * 4, ty); x.stroke();
@@ -1647,14 +1664,13 @@ function loop0(now) {
   const dt = lastT ? Math.min((now - lastT) / 1000, .1) : 1 / 60; lastT = now; frameDt = dt; fpsEMA = fpsEMA ? fpsEMA * .95 + .05 / dt : 1 / dt;
   if (planDirty && (gotWins || now - bootT > 700)) { planDirty = false; plan(); inkDirty = true; }   // (the first plan waits for where the windows are)
   if (ease(dt)) inkDirty = true;
-  if (mods.some(m => (m.inkUntil || 0) > now)) inkDirty = true;   // (a stop tipping: drawn each frame while it moves)
   if (inkDirty) { inkDirty = false;
     // where each marble is, as a piece of track and how far along it, before the track changes under it ...
     for (const G of geoms) for (const b of G.m.balls) { const T = trackOf(G, b); if (!T) continue; const [sg, d] = onTrack(T, b.s); b.sid = sg.id; b.sOff = d; b.sFr = d / Math.max(1e-6, sg.len); b.sHx = sg.kind === 'helix'; b.sBack = sg.len - d; b.sFromEnd = !!sg.fromEnd; b.sL = T.L; }
     geoms = mods.map(m => Object.assign(geom(m), { m }));
     // ... and the same place on the moved track, so marbles ride along with it
     for (const G of geoms) for (const b of G.m.balls) { const T = trackOf(G, b); if (!T || b.sid === undefined) continue; const i = T.segs.findIndex(q => q.id === b.sid); if (i < 0) { const xi = b.trk === 'lane' ? T.segs.findIndex(q => q.id === 'hxo' || q.id === 'x' || q.id === 'd' || q.id === 'm') : -1; b.s = xi >= 0 && b.s > T.cum[xi] ? T.cum[xi] + .1 : Math.min(b.s, T.L); continue; } const q = T.segs[i]; b.s = T.cum[i] + (b.sHx && q.kind === 'helix' && !q.fromEnd && !b.sFromEnd ? b.sFr * q.len : b.sid === 'tr' || b.sid === 'd' || b.sid === 'up' || q.fromEnd || b.sFromEnd ? clamp(q.len - b.sBack, 0, q.len) : b.trk === 'lane' && b.sOff > q.len + .5 && i + 1 < T.segs.length ? q.len + .1 : clamp(b.sOff, 0, q.len)); } if (window.__popCheck) popCheck(); inkMarksUpdate(now); drawInk(); window.__twSettle && window.__twSettle(150); }
-  for (const G of geoms) { stepBalls(G.m, G, dt); stepWheels(G.m, G); stepScrew(G.m, G); stepChimes(G.m, G, dt); stepEsc(G.m, G, dt); stepBoot(G.m, G); }
+  for (const G of geoms) { stepBalls(G.m, G, dt); stepWheels(G.m, G); stepScrew(G.m, G); stepChimes(G.m, G, dt); stepEsc(G.m, G, dt); stepBoot(G.m, G); stepShelves(G.m, G); }
   if (window.__physCheck) physCheck();
   requestAnimationFrame(loop);
 }
