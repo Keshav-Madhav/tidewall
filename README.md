@@ -15,7 +15,7 @@ Most live wallpapers are a video playing behind everything. Tidewall's walls are
 windows are: they become islands on an inked map, towns on a model railway, flowerbeds in a garden plan, framed
 paintings on a museum wall. Drag a window and the world re-arranges itself around it, smoothly, in real time.
 
-<p align="center"><img src="docs/themes.jpg" width="860" alt="Fifteen walls"></p>
+<p align="center"><img src="docs/themes.jpg" width="860" alt="Sixteen walls"></p>
 
 ## Walls
 
@@ -35,15 +35,16 @@ paintings on a museum wall. Drag a window and the world re-arranges itself aroun
 | **Wind Tunnel** | a real fluid simulation: smoke streams past museum-scanned models, and around your windows | high |
 | **Meadow**, **Beach** | painted landscapes that part around your windows | medium to high |
 | **Circuit Board** | a real printed circuit board: windows become chips, and an autorouter wires every part on the board to them, never crossing, re-routing as you move | low |
+| **Marble Run** | an engineer's drawing of a working marble machine: screw and wheel lifts, spirals, jumps, funnels and chimes fill the room round your windows, and rebuild as you move them | low |
 
 **Several displays are one world.** Show a wall on more than one display and it becomes one continuous scene: trains
 run, koi swim and boats sail from screen to screen; one garden, one castle plan, one sea of islands, one long museum
-wall. Every wall but Courtyard, Lava Lamp, Wind Tunnel and Circuit Board spans, and each display can also have its own wall.
+wall. Every wall but Courtyard, Lava Lamp, Wind Tunnel, Circuit Board and Marble Run spans, and each display can also have its own wall.
 
 **Your desktop icons get room too**, each wall in its own way: a village green with a hedge on the railway, a
 flagstone terrace in the garden, shelves in a niche on the gallery wall, an island on the ink map and the beach, a
 lily pad on the reef, a cap of snow in the valley, a dark nebula on the star chart, little shadows on the courtyard floor, a cartographer's halo on the wind
-map, a silkscreen outline on the circuit board, and obstacles in the wind tunnel (which can run on your icons alone, with no model).
+map, a silkscreen outline on the circuit board, locating corners on the marble run's drawing, and obstacles in the wind tunnel (which can run on your icons alone, with no model).
 
 **Make it yours.** Settings ▸ *What the wallpaper reacts to* turns each of windows, Stage Manager, desktop widgets,
 desktop icons and the pointer on or off.

@@ -14,6 +14,7 @@ const WALLS = [
   ['beach', 'Beach', 'medium', 'Painted sand and a turquoise sea that laps around your windows.'],
   ['meadow', 'Meadow', 'high', 'A painted meadow that parts around your windows.'],
   ['circuit', 'Circuit Board', 'low', 'A real printed circuit board: windows become chips, and an autorouter wires every part to them, re-routing as you move.'],
+  ['marble', 'Marble Run', 'low', 'An engineer\'s drawing of a working marble machine: lifts, spirals, jumps and wheels fill the room round your windows, and rebuild as you move them.'],
   ['tunnel', 'Wind Tunnel', 'high', 'A real fluid simulation: smoke streams past museum-scanned models and around your windows.'],
 ];
 const strip = document.getElementById('strip');

@@ -11,6 +11,18 @@
   re-routes round it; at rest it draws nothing at all. With no windows open, the board's own processor sits in the
   middle and everything wires to it. In green, black, blue or purple.
 
+### Marble Run (new wall)
+- Your desktop as an engineer's drawing of a working marble machine: white line work on blueprint paper, slope
+  callouts, a title block and a parts list that counts what's on the sheet. The free room round your windows fills with
+  machines of different shapes, each with its own lift (a turning screw, a pocket wheel, or two sprockets and a chain)
+  carrying marbles up to a rail, where hinged gates send them down switchback lanes, spiral slides, pin cascades and
+  loop-the-loops, over ski jumps, pocket wheels, chimes, wave track, funnels and knock-on shelves, and back round.
+  Marbles roll under gravity, queue at the gates and knock each other on; every one stays on connected track or flies a
+  real arc into something that catches it. Move a window and the machines rebuild round it: lanes fold back and grow
+  again, parts close up before their track goes, and a machine that loses its room packs itself away into its lift.
+  An empty desk is built and running in a few seconds. At rest only the marbles move: the drawing is redrawn only
+  where something changed.
+
 ### Koi Reef
 - The reef round a window you're dragging keeps right round it: it trailed a fast drag by up to a finger's width.
 

@@ -58,7 +58,7 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
   private static let pageFiles = [
     "beach": "flat", "meadow": "meadow", "inkmap": "inkmap", "celestial": "celestial", "snow": "snow", "reef": "reef",
     "wind": "wind", "lava": "lava", "tunnel": "tunnel", "gallery": "gallery", "garden": "garden", "railway": "railway",
-    "courtyard": "courtyard", "circuit": "circuit",
+    "courtyard": "courtyard", "circuit": "circuit", "marble": "marble",
   ]
 
   init(screen: NSScreen, hidden: Bool = false, fakeID: CGDirectDisplayID? = nil, fakeFrame: CGRect? = nil) {
