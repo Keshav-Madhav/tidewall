@@ -239,6 +239,9 @@ function plan() {
       // a lane that has become the wrong kind for its width (a helix in a wide lane, switchbacks in a narrow one)
       // folds back to its gate at rest and grows again as the other kind
       const want2 = kindFor(F, L.ta, L.tb), w = (L.tb - L.ta) * F.span;
+      // (a lane with nothing drawn yet just becomes the right kind: one made mid-drag in a room still narrow grew all of
+      // its pin cascade before it could retire to the switchbacks its widened room wanted)
+      if (want2 !== L.kind && !L.swap && L.g < .002 && L.p < .002 && !(L.cut > 0) && !m.balls.some(b => b.L === L && !b.dead)) { L.kind = want2; L.retire = null; }
       const cramped = L.kind === 'helix' ? (w - 12) / 2 - 8 < HX_RMIN - 2 : L.kind === 'zig' ? w - 12 < ZIG_WMIN - 4 : w - 12 < PINS_WMIN - 4;
       if (want2 === L.kind) L.retire = null;
       if ((!live || cramped) && want2 !== L.kind && (L.kind === 'pins' || want2 === 'pins' || (L.kind === 'helix' ? w > 190 || cramped : w < 120))) { if (cramped) { L.swap = want2; L.retire = null; } else L.retire = want2; }
@@ -287,7 +290,7 @@ function plan() {
 function ease(dt) {
   // eased towards the target, but never faster than VMAX: a big change (a module folding away, a new one opening, a
   // lane taking over its neighbour's room) plays out as a quick visible fold or slide, never a snap
-  const live = isLive(), k = 1 - Math.exp(-dt / (live ? .07 : .16)), kl = 1 - Math.exp(-dt / .22), vmax = (live ? 700 : 600) * dt;
+  const live = isLive(), k = 1 - Math.exp(-dt / (live ? .07 : .16)), kl = 1 - Math.exp(-dt / .22), kg = 1 - Math.exp(-dt / .07), vmax = (live ? 700 : 600) * dt;
   let moving = false;
   const go = (o, key, t, kk, eps, mx = Infinity) => { const v = o[key]; if (Math.abs(t - v) > eps) { o[key] = v + clamp((t - v) * kk, -mx, mx); moving = true; } else o[key] = t; };
   for (const m of mods) {
@@ -297,7 +300,7 @@ function ease(dt) {
     if (m.fold === 1 && m.pk > .998 && m.rl < BEND + .1 && (!m.balls.some(b => !b.dead) || m.foldT > 20)) m.fold = 2;   // (packed: the boot closes)
     if (m.pk === undefined) m.pk = 0; if (m.bootK === undefined) m.bootK = 1;
     { const liftH = Math.max(40, m.d.y1 - m.d.y0 - 21 - 2 * BEND), packed = m.fold >= 1 && (m.distE === undefined || m.distE < m.rl + 10.5) && (m.trE === undefined || m.trE < (m.trLo || 0) + 1);
-      go(m, 'pk', m.fold >= 1 ? (packed ? 1 : m.pk) : m.opened || m.bootK > .9 ? 0 : 1, 1, .002, dt * (m.wl ? 160 : 900) / liftH);
+      go(m, 'pk', m.fold >= 1 ? (packed ? 1 : m.pk) : m.opened || m.bootK > .9 ? 0 : 1, 1, .002, dt * (m.wl ? 240 : 1400) / liftH);
       if (!m.fold && m.pk < .002) m.opened = true; }   // (once up, a running machine's lift stays up)
     go(m, 'bootK', m.wait || m.fold === 2 ? 0 : 1, 1, .002, dt * 2.2);
     // (a module moving into a room still being left, by a machine or the parts list, waits for it)
@@ -322,12 +325,17 @@ function ease(dt) {
     if (m.wl) { const pk2 = m.pk || 0, H0 = m.d.y1 - m.d.y0 - 21, Hp = H0 + (10 - H0) * pk2; m.rl = m.wait ? 1 : clamp((Hp - 22) / 5, 1, liftR(m, m.d)); }
     else if (m.rl === undefined) m.rl = BEND; else go(m, 'rl', m.fold >= 1 ? (m.pk > .99 ? BEND : m.rl) : m.wait || m.bootK < .9 ? BEND : liftR(m, m.d), 1, .05, dt * 60);   // (a wheel lift's sprockets grow once the lift is up, and shrink before it goes down)
     const span = Math.max(40, m.d.x1 - m.d.x0 - LIFT_IN - LANE_IN - 6);
-    go(m, 'life', m.wait ? 0 : m.tlife > 0 || m.fold < 2 ? 1 : 0, kl, .002); if (m.distMoving) moving = true;
+    go(m, 'life', m.wait ? 0 : m.tlife > 0 || m.fold < 2 ? 1 : 0, kg, .002); if (m.distMoving) moving = true;   // (life: in or out over 0.3 s; a packed machine fading for a second held the machines waiting on its room)
     m.lanesDone = m.life > .99 && m.lanes.length && m.lanes.every(L => L.g > .995 && L.p >= Math.min(L.tp, L.room === undefined ? L.tp : L.room) - .02 && (L.xg === undefined || L.xg > .99));
     if (m.lanesDone && m.balls.filter(b => !b.dead).length >= (m.nb || 0)) m.built = true;   // (built: lanes up, then its marbles all in)   // (after its first build, lanes rebuild faster)
     const Fnow = frameOf(m.d, m.side, m.rl);
+    // (the lanes keep their shares while the new ones would leave a lane that is up too narrow for its kind in the box
+    // as it now stands: a machine given a second lane by the room it was still waiting to grow into squeezed its
+    // spiral into half of the box it had)
+    const needW = L => L.kind === 'helix' ? 2 * (HX_RMIN - 2) + 16 : L.kind === 'zig' ? ZIG_WMIN - 4 : PINS_WMIN - 4;
+    const holdFr = m.lanes.some((L, i) => !L.dying && !L.collapse && !L.swap && L.g > .002 && (L.tb - L.ta) * Fnow.span - 6 - (i ? 6 : 0) < needW(L) && (L.b - L.a) * Fnow.span - 6 - (i ? 6 : 0) >= needW(L) - 1);
     for (const L of m.lanes) {
-      go(L, 'a', L.ta, k, .0004, vmax / span); go(L, 'b', L.tb, k, .0004, vmax / span);
+      if (!holdFr) { go(L, 'a', L.ta, k, .0004, vmax / span); go(L, 'b', L.tb, k, .0004, vmax / span); }
       // (a lane only grows while the machine as it stands has room for its kind: one chosen for the room a machine was
       // waiting to grow into grew in the narrow box it still had, its rows inside out onto the lift)
       { const wNow = (L.b - L.a) * Fnow.span - 6 - (m.lanes.indexOf(L) ? 6 : 0); L.roomOK = wNow >= (L.kind === 'helix' ? 2 * (HX_RMIN - 2) + 16 : L.kind === 'zig' ? ZIG_WMIN - 4 : PINS_WMIN - 4); }
@@ -342,19 +350,20 @@ function ease(dt) {
       if (L.retire && !L.swap && !busy && L.g > .995 && !(L.cut > 0) && !m.balls.some(b => !b.dead && b.trk === 'dist' && b.L === L)) { L.swap = L.retire; L.retire = null; planDirty = true; }
       L.cutting = (!ready || L.cut > 0) && L.g > .05 && L.p > .002;   // (once begun, a take-up runs to the end; the lane regrows after)
       if (L.cutting) {                                          // (its track goes from the gate down, never past a marble but after a wait)
-        const urgent = m.fold >= 1, v = urgent ? 1500 : squeezed ? 1400 : !busy ? 1100 : m.fold ? 700 : 500, gap = busy ? minS - RB - 2 : Infinity;
+        const urgent = m.fold >= 1, v = urgent ? 1500 : squeezed ? 1400 : !busy ? 1400 : m.fold ? 1400 : 800, gap = busy ? minS - RB - 2 : Infinity;   // (a take-up held its machine's box, and the machines waiting on that room, 3 s at 500 px/s)
         L.cutW = (L.cutW || 0) + (gap < 6 ? dt : 0);   // (all its waiting counts, not just the latest)
-        const d = urgent || L.cutW > (squeezed ? 1 : m.fold ? .25 : 1.5) ? v * dt : Math.min(v * dt, Math.max(0, gap));
+        const d = urgent || L.cutW > (squeezed ? 1 : m.fold ? .25 : .6) ? v * dt : Math.min(v * dt, Math.max(0, gap));
         if (d > gap) { const q = m.balls.filter(b => b.L === L && b.trk === 'lane' && !b.dead).sort((a, c) => a.s - c.s); let lo = d + RB + 2;   // (swept on ahead of it)
           for (const b of q) { if (b.s < lo) { b.s = lo; b.v = Math.max(b.v, 60); } lo = b.s + 2.5 * SP; } }
         L.cut = Math.min((L.cut || 0) + d, L.fullL === undefined ? Infinity : L.fullL - .4); moving = true;   // (never past the end while a marble is still on it)
         if (L.fullL !== undefined && L.cut >= L.fullL - .5 && !busy) { L.g = 0; L.p = 0; L.cut = 0; L.cutSid = undefined; L.cutW = 0; L.zigOut = false; L.xg = 0; L.cutting = false; L.jf = L.wf = L.cf = L.vf = L.qf = 0; } }
-      go(L, 'g', ready ? (L.roomOK === false ? L.g : L.reached === false ? 0 : 1) : L.cutting ? L.g : L.p < .002 && !busy ? 0 : L.g, squeezed ? 1 : kl, .002, fast * dt * gr / Math.max(60, L.vLen || 300));
+      { const gT = ready ? (L.roomOK === false ? L.g : L.reached === false ? 0 : 1) : L.cutting ? L.g : L.p < .002 && !busy ? 0 : L.g;
+      go(L, 'g', gT, squeezed ? 1 : gT > L.g ? kg : kl, .002, fast * dt * gr / Math.max(60, L.vLen || 300)); }   // (growing: eased out over 0.4 s, not 1.4: the tail of each step held the whole wall at the full rate)
       let pT = ready && L.g > .995 ? (L.roomOK === false ? Math.min(L.p, L.tp) : L.tp) : L.cutting ? L.p : 0;
       if (L.jk >= 0 && L.jf > .001 && !squeezed) pT = Math.max(pT, L.jNeed);   // (a jump or wheel shuts before its row or bend folds back)
       if (L.wk >= 0 && L.wf > .001 && !squeezed) pT = Math.max(pT, L.wk + 1);
       if (L.ck >= 0 && L.cf > .001 && !squeezed) pT = Math.max(pT, L.cNeed);
-      go(L, 'p', pT, squeezed ? 1 : kl, .001, fast * dt * (pT > L.p ? Math.max(gr / Math.max(40, L.stepLen || 200), (+L.tp || 0) / 3) : Math.max(gr / Math.max(40, L.stepLen || 200), (L.p - pT) * 6)));   // (GROW px of track a second, or the lane in 3 s; folding back, faster the more rows too many: a box shrinking under a drag outran it)
+      go(L, 'p', pT, squeezed ? 1 : pT > L.p ? kg : kl, .001, fast * dt * (pT > L.p ? Math.max(gr / Math.max(40, L.stepLen || 200), (+L.tp || 0) / 2) : gr / Math.max(40, L.stepLen || 200)));   // (GROW px of track a second, or the lane in 2 s)
       // (a spiral's or pin cascade's way out grows once the lane is built, from its end down: it never swings round with a growing tip)
       { const still = performance.now() - (L.hMoveT || 0) > 350, xt = (L.kind === 'zig' && L.zigOut) || (ready && still && L.g > .995 && L.p >= Math.min(L.tp, L.room === undefined ? L.tp : L.room) - .01) || L.cutting ? 1 : 0;
         go(L, 'xg', xt, 1, .001, dt * gr * (xt ? 1 : 1.5) / Math.max(40, L.xLen || 120)); if (L.kind === 'zig' && L.xg > .999) L.zigOut = true; }
@@ -1082,7 +1091,7 @@ function stepBalls(m, G, dt) {
     // (the screw stops while its top marble can't get off, or would run into the marble just off it)
     let topS = -1, distS = 1e9; for (const b of m.balls) { if (b.dead) continue; if (b.trk === 'lift') topS = Math.max(topS, b.s); else if (b.trk === 'dist') distS = Math.min(distS, b.s); }
     const hold = topS >= 0 && topS + SP + 10 > G.lift.L + distS;
-    const lT = m.fold ? -5 : (m.backT || 0) > nowS ? -1 : hold ? 0 : m.built ? 1 : 3.5;           // (backwards, fast, while the machine folds away; 3.5 times its pace while it fills)
+    const lT = m.fold ? -8 : (m.backT || 0) > nowS ? -1 : hold ? 0 : m.built || m.wl ? 1 : 3.5;           // (backwards, fast, while the machine folds away (8 times); 3.5 times its pace while it fills; a wheel lift at its own: its feed is timed for that pace, and faster its new marbles reached the wheel between pockets)
     m.liftV = m.liftV === undefined ? 1 : m.liftV + (lT - m.liftV) * Math.min(1, h * (m.fold ? 2.5 : 9));   // (it slows to a stop and starts again)
     const dT = h * m.liftV; m.scPh = (m.scPh || 0) + VLIFT * dT;
     for (const b of m.balls) {
@@ -1164,13 +1173,15 @@ function stepBalls(m, G, dt) {
     const LP = liftPitch(m, G), sStar = (G.liftOff + (m.scPh || 0) + LP / 2 + (G.feedL || 0)) % LP, liftP = m.balls.filter(q => q.trk === 'trough' && !q.dead && q.s > G.trough.L - 3 * SP).length >= 2 ? LP - .5 : Math.max(LIFT_P - 1, LP);   // (with a queue at its foot it takes one a flight, not every other)   // (where a marble would sit in the pitch, or a pocket, at the foot; every free one is taken)
     if (!m.fold && lowest >= liftP && m.liftV > .98 && sStar < VLIFT * dT + 1e-6) {
       let lead = null; for (const b of m.balls) if (b.trk === 'trough' && !b.dead && b.s >= G.trough.L - .5 && (!lead || b.s > lead.s)) lead = b;
+      const canNew = m.life > .95 && G.esc && !m.distMoving && (m.pk || 0) < .02 && (m.opened || Math.abs(m.rl - liftR(m, m.d)) < .5) && m.balls.reduce((a, q) => a + (q.dead ? 0 : 1), 0) < (m.nb || 0);
+      if (lead && !m.built && !m.wl && canNew && (m.fillTurn = !m.fillTurn)) lead = null;   // (while it fills, a new one out of the boot every other flight: with marbles already coming round, new ones got only the flights none of those wanted)
       if (lead) {
         { lead.trk = 'lift'; lead.s = G.feedL ? 0 : sStar; lead.fv = 0; lead.v = VLIFT;   // (on a feed it starts from rest: see above)
           // (its lap: from its release to here, plus the lift and the rail up to the release gate, which take a set time:
           // so the time a marble spends queueing at the gate never feeds back into the gate's pace)
           if (lead.relT !== undefined && G.escAt !== undefined) { const lap = nowS - lead.relT + (G.lift.L - sStar) / VLIFT + G.escAt / 55;
             if (lap > .5 && lap < 150) { m.lapEMA = m.lapN ? m.lapEMA * .8 + lap * .2 : lap; m.lapN = (m.lapN || 0) + 1; } } }
-      } else if (m.life > .95 && G.esc && !m.distMoving && (m.pk || 0) < .02 && (m.opened || Math.abs(m.rl - liftR(m, m.d)) < .5) && m.balls.reduce((a, q) => a + (q.dead ? 0 : 1), 0) < (m.nb || 0)) {   // (a new one, out of the boot)
+      } else if (canNew) {   // (a new one, out of the boot)
         const b = newBall(); b.trk = 'lift'; b.s = G.feedL ? 0 : sStar; b.fv = G.feedL ? 0 : VLIFT;   /* (on a feed it starts from rest like any other, or it reached the sprocket half a pocket off) */ b.v = VLIFT; b.sc = 1; m.balls.push(b);   // (already moving: pushed out of the boot)
       }
     }
