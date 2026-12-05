@@ -1341,15 +1341,22 @@ function inkMark(key, sig, rects, forceRects) {   // (a thing's fingerprint and 
 }
 let inkTick = 0;
 const grow = (r, a, b = a) => ({ x0: r.x0 - a, y0: r.y0 - b, x1: r.x1 + a, y1: r.y1 + b });
+// (where a machine draws: its box, and every tube and flight of it, which can run past its box while it changes, with
+// room for the callouts and labels over them; a box with a fixed margin missed a lane's end running past it)
+function inkBox(G) { const d = G.m.d; let x0 = d.x0, y0 = d.y0, x1 = d.x1, y1 = d.y1; const add = (x, y) => { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; };
+  for (const A of [G.tubes, G.falls]) for (const t of A) { if (t.k === 'L') { add(t.x0, t.y0); add(t.x1, t.y1); } else if (t.k === 'A') { add(t.cx - t.r, t.cy - t.r); add(t.cx + t.r, t.cy + t.r); } else if (t.pts) for (const q of t.pts) add(q[0], q[1]); }
+  return { x0: x0 - 24, y0: y0 - 28, x1: x1 + 24, y1: y1 + 24 }; }
 function inkMarksUpdate(now) {
   inkTick++; inkRects = inkFull ? null : [];
   for (const G of geoms) { const m = G.m; let h = fpOf(G, 17, 0); h = fpOf(m.life * 16, h, 0); for (const gt of G.gates) h = fpOf(gt.L.g, h, 0);
-    inkMark('m' + m.id, h, [grow(m.d, 20)]); }
+    G.inkBox = inkBox(G); inkMark('m' + m.id, h, [G.inkBox]); }
   wins.forEach((w, i) => { const g = (w.sm ? 5 : 8) + 3, r = { x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1 };   // (its clearance line and its name over it)
     inkMark('w' + i, fpOf([r.x0, r.y0, r.x1, r.y1, w.sm, w.name || ''], 1, 0), [grow({ x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y0 }, g, g + 14), grow({ x0: r.x0, y0: r.y1, x1: r.x1, y1: r.y1 }, g), grow({ x0: r.x0, y0: r.y0, x1: r.x0, y1: r.y1 }, g), grow({ x0: r.x1, y0: r.y0, x1: r.x1, y1: r.y1 }, g)]); });
   icons.forEach((c, i) => inkMark('i' + i, fpOf([c.x0, c.y0, c.x1, c.y1], 1, 0), [grow(c, 12)]));
   fillers.forEach(f => inkMark('f' + (f.seq || 0) + f.kind, fpOf([f.x0, f.y0, f.x1, f.y1, f.life, f.kind, f.sig, f.secN === undefined ? -1 : f.secN], 1, 0), [grow(f, 6)]));
-  if (tb) inkMark('tb', fpOf([tb.x, tb.y, tb.life, tb.corner === null ? -1 : tb.corner, tb.rowA || 0, tb.rowQ || 0], 1, 0), [grow({ x0: tb.x, y0: tb.y, x1: tb.x + TBW, y1: tb.y + TBH }, 8)]);
+  if (tb) { const A = tb.rowA || {}, hAct = 11 + PART_ROWS.reduce((a, [k]) => a + ((A[k] || 0) > .01 ? 11 * A[k] : 0), 0) + 58, Y0 = tb.corner !== null && tb.corner < 2 ? tb.y + TBH - hAct : tb.y;   // (the block as drawn: it grows up from a bottom corner past its own rect)
+    const r = grow({ x0: tb.x, y0: Math.min(tb.y, Y0), x1: tb.x + TBW, y1: Math.max(tb.y + TBH, Y0 + hAct) }, 8);
+    inkMark('tb', fpOf([tb.x, tb.y, tb.life, tb.corner === null ? -1 : tb.corner, tb.rowA || 0, tb.rowQ || 0], 1, 0), [r]); if (inkRects && tb.life > .01) inkRects.push(r); }   // (and always redrawn with any part: it is small, and its rows once showed an old layout)
   for (const [k, v] of inkMarks) if (v.seen !== inkTick) { if (inkRects) for (const r of v.rects) inkRects.push(r); inkMarks.delete(k); }   // (gone: where it was)
 }
 // the areas to redraw, snapped to whole device pixels and merged; null: the whole sheet
@@ -1366,7 +1373,7 @@ function drawInk() {
   const t0 = performance.now(), x = ctx;
   const R = inkClip(); if (!R) { inkFull = false; inkFullAt = now0(); } x.save(); x.setTransform(K, 0, 0, K, 0, 0);
   // (a partial redraw draws only the machines that reach into it: the rest would only be clipped away)
-  const GS = R ? geoms.filter(G => { const b = grow(G.m.d, 20); return R.some(r => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 && b.y1 > r.y0); }) : geoms;
+  const GS = R ? geoms.filter(G => { const b = G.inkBox || grow(G.m.d, 24); return R.some(r => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 && b.y1 > r.y0); }) : geoms;
   if (R) { x.beginPath(); for (const r of R) x.rect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0); x.clip(); for (const r of R) x.clearRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0); } else x.clearRect(0, 0, VW, VH);
   window.__inkArea = (window.__inkArea || 0) + (R ? R.reduce((a, r) => a + (r.x1 - r.x0) * (r.y1 - r.y0), 0) : VW * VH) / (VW * VH); window.__inkN = (window.__inkN || 0) + 1;
   // module frames: the machine's frame members, faint
