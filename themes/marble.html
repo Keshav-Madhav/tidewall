@@ -164,6 +164,16 @@ function laneTargets(m, w) {               // a module's lanes, as fractions of 
 const kindFor = (F, fa, fb) => { const w = (fb - fa) * F.span - 12, R = w / 2 - 8, ph = Math.max(36, R * .55 + 26);
   if (w < 150 && R < HX_RMIN && w >= 20 && F.yFoot - F.yTop > 140) return 'pins';      // (too narrow for a slide: a pin cascade)
   return w < 150 && R >= HX_RMIN && F.yFoot - F.yTop - 60 > 1.5 * ph ? 'helix' : 'zig'; };
+const LANE_CHARS = [{ j: .12, c: .5, q: .82 }, { w: .1, v: .45, j: .72 }, { F: .3, q: .62, c: .86 }, { v: .1, j: .4, w: .78 }, { c: .14, F: .5, v: .84 }, { q: .12, w: .42, j: .66 }];   // three parts each, high, middle and low, as fractions of the rows
+const rowOf = (f, n) => f < 0 || n < 1 ? -1 : Math.min(n - 1, Math.floor(f * n));
+function splitRoom(r) {
+  const w = r.x1 - r.x0, h = r.y1 - r.y0; if (h < 260) return [r];
+  const now = mods.filter(m => m.tlife > 0 && (m.t.x0 + m.t.x1) / 2 > r.x0 && (m.t.x0 + m.t.x1) / 2 < r.x1 && (m.t.y0 + m.t.y1) / 2 > r.y0 && (m.t.y0 + m.t.y1) / 2 < r.y1).length;
+  const k = w >= (now >= 3 ? 1110 : 1190) ? 3 : w >= (now >= 2 ? 660 : 740) ? 2 : 1; if (k === 1) return [r];
+  const pat = k === 2 ? [.43, .57] : [.3, .37, .33], free = w - (k - 1) * 2 * GAP, out = []; let x = r.x0;
+  for (let i = 0; i < k; i++) { const x1 = i === k - 1 ? r.x1 : x + free * pat[i]; out.push({ x0: x, y0: r.y0, x1, y1: r.y1 }); x = x1 + 2 * GAP; }
+  return out;
+}
 function plan() {
   const t0 = performance.now(), A = area(), obs = [];
   for (const w of wins) { const g = w.sm ? MSM : MW; obs.push({ x0: w.x0 - g, y0: w.y0 - g, x1: w.x1 + g, y1: w.y1 + g }); }
@@ -176,7 +186,7 @@ function plan() {
   if (!tb) tb = { corner: ci, want: ci, x: ci === null ? 0 : corners[ci][0], y: ci === null ? 0 : corners[ci][1], life: 0, tlife: ci === null ? 0 : 1 };
   tb.want = ci;
   if (ci !== null) { const [x, y] = corners[ci]; obs.push({ x0: x - 8, y0: y - 8, x1: x + TBW + 8, y1: y + TBH + 8 }); }
-  const rects = freeRects(A, obs).map(r => ({ x0: r.x0 + GAP, y0: r.y0 + GAP, x1: r.x1 - GAP, y1: r.y1 - GAP }));
+  const rects = freeRects(A, obs).map(r => ({ x0: r.x0 + GAP, y0: r.y0 + GAP, x1: r.x1 - GAP, y1: r.y1 - GAP })).flatMap(splitRoom);
   const big = r => (r.x1 - r.x0 >= 112 && r.y1 - r.y0 >= 58) || (r.x1 - r.x0 >= 78 && r.y1 - r.y0 >= 170);   // (narrow and tall: a pin cascade)
   const want = rects.filter(r => big(r) && fitsMachine(r));
   // (each eases in and out; a strip that changes shape keeps its drawing while the drawing still fits)
@@ -211,12 +221,14 @@ function plan() {
     for (let i = m.lanes.length; i < n; i++) {
       m.lanes.push({ isLane: true, a: 1, b: 1, ta: 1, tb: 1, fun: 0, tfun: 0, p: 0, tp: 0, g: 0, kf: 2 + ((m.seed >> i) & 1), wantsF: ((m.seed >> (i % 7)) + i) % 3 === 0, kind: null, flap: 0,
         near: m.t.y1 - m.t.y0 < 150, seg: 6 + 2 * ((m.seed >> (i + 3)) % 3), jf: 0, wf: 0, wPhase: 0 });
-      { const L = m.lanes[i], hsh = ((m.seed >>> (i * 3 + 1)) ^ (m.seed >>> 11)) & 7;   // (its mechanisms, from the seed)
-        L.jPick = [-1, 0, 1, 2, 0, 1, 2, 3][hsh]; L.wPick = [1, -1, 0, 2, 0, 1, -1, 3][(hsh + 5) & 7]; L.cPick = [1, -1, 0, 2, 1, -1, 2, 0][(hsh + 3) & 7]; L.vPick = [0, 1, -1, 2, 0, 1, 2, -1][(hsh + 1) & 7]; L.qPick = [2, 0, -1, 1, 0, 2, 1, 0][(hsh + 6) & 7]; L.qk = -1; L.qf = 0;
+      { const L = m.lanes[i], C = LANE_CHARS[(m.id * 5 + SEED % 6 + i) % LANE_CHARS.length];   // (its mechanisms: a character of its own; the next lane, and the next machine, another)
+        L.jPick = C.j ?? -1; L.wPick = C.w ?? -1; L.cPick = C.c ?? -1; L.vPick = C.v ?? -1; L.qPick = C.q ?? -1; L.wantsF = C.F !== undefined; L.fPick = C.F ?? -1; L.qk = -1; L.qf = 0;
         // (a short module's one ramp: a wave, or a knock-on shelf)
         if (L.near && ((m.seed >>> (i + 9)) & 1)) { L.vPick = -1; L.qPick = 0; } L.jk = L.wk = L.ck = L.vk = -1; L.cf = L.vf = 0; L.loopy = TEST_ALL || ((m.seed >>> (i + 5)) & 3) !== 0; } }   // (in a short module the gate is by the lift and the ramp runs out the whole way)
     const nT = Math.max(n, m.lanes.filter(L => !L.collapse).length);
-    m.lanes.forEach((L, i) => { L.dying = i >= n; if (!L.collapse) { L.ta = i / nT; L.tb = (i + 1) / nT; } if (!L.kind) L.kind = kindFor(F, L.ta, L.tb); });
+    const LW = [1, .55, 1.25, .7, 1.1, .5], wts = Array.from({ length: nT }, (_, i) => nT === 1 ? 1 : LW[((m.seed >>> (i * 2 + 3)) + i) % LW.length]), wsum = wts.reduce((a, v) => a + v, 0);
+    let acc = 0; const fr = wts.map(v => { const a = acc / wsum; acc += v; return [a, acc / wsum]; });
+    m.lanes.forEach((L, i) => { L.dying = i >= n; if (!L.collapse) { L.ta = fr[i][0]; L.tb = fr[i][1]; } if (!L.kind) L.kind = kindFor(F, L.ta, L.tb); });
     m.lanes.forEach((L, i) => {
       if (L.dying || L.collapse) { L.tp = 0; L.tfun = 0; L.tj = L.tw = L.tc = L.tv = L.tq = 0; return; }
       // a lane that has become the wrong kind for its width (a helix in a wide lane, switchbacks in a narrow one)
@@ -236,25 +248,26 @@ function plan() {
       L.tj = L.tw = L.tc = L.tv = L.tq = 0;
       if (L.kind === 'zig') {
         const fit0 = fitLane(F, Ln, L, { jf: 0, wf: 0 }), nR = fit0 > 0 ? Math.floor(fit0) + 1 : 0;
+        if (L.wantsF && L.fun < .01 && L.fPick >= 0 && nR >= 3) L.kf = clamp(Math.round(L.fPick * nR), 2, nR - 1);   // (its funnel where its character puts it, moved only while shut)
         // (one part to a row: a row whose part is open, or about to, is never given another)
         const used = (k, ex) => k >= 0 && ((ex !== 'j' && k === L.jk && (L.tj || L.jf > .001)) || (ex !== 'c' && k === L.ck && (L.tc || L.cf > .001)) || (ex !== 'v' && k === L.vk && (L.tv || L.vf > .001)) || (ex !== 'q' && k === L.qk && (L.tq || L.qf > .001)));
-        if (L.jf < .01) { L.jk = L.jPick >= 0 && nR >= 1 ? L.jPick % nR : -1; if (used(L.jk, 'j')) L.jk = -1; }
-        if (L.wf < .01) { L.wk = L.wPick >= 0 && nR >= 2 ? L.wPick % (nR - 1) : -1; if (L.wantsF && L.wk === L.kf - 1) L.wk = -1; }
+        if (L.jf < .01) { L.jk = L.jPick >= 0 && nR >= 1 ? rowOf(L.jPick, nR) : -1; if (used(L.jk, 'j')) L.jk = -1; }
+        if (L.wf < .01) { L.wk = L.wPick >= 0 && nR >= 2 ? rowOf(L.wPick, nR - 1) : -1; if (L.wantsF && L.wk === L.kf - 1) L.wk = -1; }
         // (none of them may cost the lane its funnel: the funnel needs the row after it)
         const keepsFun = fx => !L.tfun || Math.floor(fit0) < L.kf || Math.floor(fx) >= L.kf;
         if (L.jk >= 0 && !used(L.jk, 'j') && Ln.sl >= .05 && Ln.full >= (L.jf > .01 ? 175 : 190)) { const fj = fitLane(F, Ln, L, { jf: 1, wf: 0 }); L.tj = fj > 0 && Math.floor(fj) >= L.jk && keepsFun(fj) ? 1 : 0; }
         if (L.wk >= 0) { const fw = fitLane(F, Ln, L, { jf: L.tj, wf: 1 }); L.tw = fw > 0 && Math.floor(fw) >= L.wk + 1 && keepsFun(fw) ? 1 : 0; }
-        if (L.cf < .01) { L.ck = L.cPick >= 0 && nR >= 1 ? L.cPick % nR : -1; if (L.ck === L.jk && L.tj) L.ck = nR >= 2 ? (L.ck + 1) % nR : -1; if (L.ck === L.wk || (L.wantsF && L.ck === L.kf - 1) || used(L.ck, 'c')) L.ck = -1; }
+        if (L.cf < .01) { L.ck = L.cPick >= 0 && nR >= 1 ? rowOf(L.cPick, nR) : -1; if (L.ck === L.jk && L.tj) L.ck = nR >= 2 ? (L.ck + 1) % nR : -1; if (L.ck === L.wk || (L.wantsF && L.ck === L.kf - 1) || used(L.ck, 'c')) L.ck = -1; }
         if (L.ck >= 0 && !used(L.ck, 'c') && Ln.full >= (L.cf > .01 ? 140 : 150)) {
           // (shorter chimes where there's less room under the row; their size is kept while they're open)
           for (const cs of L.cf > .01 ? [L.cs] : [1, .75, .55]) { L.cs = cs; const fc = fitLane(F, Ln, L, { jf: L.tj, wf: L.tw, cf: 1 }); if (fc > 0 && Math.floor(fc) >= L.ck && keepsFun(fc)) { L.tc = 1; break; } } }
-        if (L.vf < .01) { L.vk = -1; if (L.vPick >= 0) for (let q = 0; q < nR; q++) { const k = (L.vPick + q) % nR; if (!used(k, 'v')) { L.vk = k; break; } }
+        if (L.vf < .01) { L.vk = -1; if (L.vPick >= 0) for (let q = 0; q < nR; q++) { const k = (rowOf(L.vPick, nR) + q) % nR; if (!used(k, 'v')) { L.vk = k; break; } }
           L.vn = clamp(Math.round(Ln.full * .78 / 66), 2, 7); }
         L.tv = L.vk >= 0 && !used(L.vk, 'v') && Ln.full * .78 / L.vn >= (L.vf > .01 ? 40 : 52) ? 1 : 0;
         // a knock-on shelf at the end of a plain row: a short line of marbles held at a stop, the front one knocked off
         // by each new arrival (the momentum runs through the line, as in a Newton's cradle)
         // (never just before a wheel or a funnel: they hold marbles too)
-        if (L.qf < .01) { L.qk = -1; if (L.qPick >= 0) for (let q = 0; q < nR; q++) { const k = (L.qPick + q) % nR; if (!used(k, 'q') && !(k === L.wk && (L.tw || L.wf > .001)) && !(L.wantsF && k === L.kf - 1)) { L.qk = k; break; } } }
+        if (L.qf < .01) { L.qk = -1; if (L.qPick >= 0) for (let q = 0; q < nR; q++) { const k = (rowOf(L.qPick, nR) + q) % nR; if (!used(k, 'q') && !(k === L.wk && (L.tw || L.wf > .001)) && !(L.wantsF && k === L.kf - 1)) { L.qk = k; break; } } }
         L.tq = L.qk >= 0 && !used(L.qk, 'q') && Ln.full >= 90 && (m.nb || 0) >= SHELF_Q + 3 ? 1 : 0;
         if (L.tj || L.tc) zigSteps(F, Ln, L, L.tfun, st => { if (st.k === L.jk) L.jNeed = st.k + (st.rowLen - .3) / st.nominal; if (st.k === L.ck) L.cNeed = st.k + (st.rowLen - .3) / st.nominal; if (st.k >= L.jk && st.k >= L.ck) return false; }, { jf: L.tj, wf: L.tw, cf: L.tc });
       }
