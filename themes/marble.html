@@ -1301,16 +1301,65 @@ function drawFunnel(o, f) {
   o.lineWidth = 1; o.strokeRect(cx - TUBE / 2 - 2, by + 1, TUBE + 4, 4);       // the collar
 }
 let geoms = [];
+// ---- drawing only what changed: each machine, window, icon, drafting strip and the parts list keeps a fingerprint of
+// what it draws; a redraw clears and redraws only the areas whose fingerprint changed (where it was and where it is),
+// clipped there, and copies only those areas of the tube layer back. (A full-sheet redraw cost ~9 ms at 2x and ran every
+// frame a lane grew or a window moved, whichever machine it was.) Most of the sheet changing, a resize, or every 3 s
+// while partial redraws run, it is all drawn again.
+let inkFull = true, inkRects = null, inkFullAt = 0; const inkMarks = new Map();
+const FP_SKIP = new Set(['m', 'L', 'cL', 'L0', 'laneMap', 'lanes', 'el', 'wel', 'chEl', 'cum']);
+function fpOf(v, h, d) {
+  if (typeof v === 'number') return (Math.imul(h, 31) + Math.round(v * 64)) | 0;
+  if (typeof v === 'boolean') return (Math.imul(h, 31) + (v ? 7 : 3)) | 0;
+  if (typeof v === 'string') { for (let i = 0; i < v.length; i++) h = (Math.imul(h, 31) + v.charCodeAt(i)) | 0; return h; }
+  if (!v || typeof v !== 'object' || d > 6) return (Math.imul(h, 31) + 1) | 0;
+  if (Array.isArray(v)) { h = (Math.imul(h, 31) + v.length) | 0; for (const e of v) h = fpOf(e, h, d + 1); return h; }
+  for (const k in v) { if (FP_SKIP.has(k)) continue; const e = v[k]; if (typeof e === 'function') continue; h = fpOf(k, h, d); h = fpOf(e, h, d + 1); }
+  return h;
+}
+function inkMark(key, sig, rects, force) {   // (a thing's fingerprint and the rects it draws in: changed, both old and new are redrawn)
+  const prev = inkMarks.get(key);
+  if (force || !prev || prev.sig !== sig) { if (inkRects) { for (const r of rects) inkRects.push(r); if (prev) for (const r of prev.rects) inkRects.push(r); } }
+  inkMarks.set(key, { sig, rects, seen: inkTick });
+}
+let inkTick = 0;
+const grow = (r, a, b = a) => ({ x0: r.x0 - a, y0: r.y0 - b, x1: r.x1 + a, y1: r.y1 + b });
+function inkMarksUpdate(now) {
+  inkTick++; inkRects = inkFull ? null : [];
+  for (const G of geoms) { const m = G.m; let h = fpOf(G, 17, 0); h = fpOf(m.life * 16, h, 0); for (const gt of G.gates) h = fpOf(gt.L.g, h, 0);
+    inkMark('m' + m.id, h, [grow(m.d, 20)], (m.inkUntil || 0) > now); }
+  wins.forEach((w, i) => { const g = (w.sm ? 5 : 8) + 3, r = { x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1 };   // (its clearance line and its name over it)
+    inkMark('w' + i, fpOf([r.x0, r.y0, r.x1, r.y1, w.sm, w.name || ''], 1, 0), [grow({ x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y0 }, g, g + 14), grow({ x0: r.x0, y0: r.y1, x1: r.x1, y1: r.y1 }, g), grow({ x0: r.x0, y0: r.y0, x1: r.x0, y1: r.y1 }, g), grow({ x0: r.x1, y0: r.y0, x1: r.x1, y1: r.y1 }, g)]); });
+  icons.forEach((c, i) => inkMark('i' + i, fpOf([c.x0, c.y0, c.x1, c.y1], 1, 0), [grow(c, 12)]));
+  fillers.forEach(f => inkMark('f' + (f.seq || 0) + f.kind, fpOf([f.x0, f.y0, f.x1, f.y1, f.life, f.kind, f.sig, f.secN === undefined ? -1 : f.secN], 1, 0), [grow(f, 6)]));
+  if (tb) inkMark('tb', fpOf([tb.x, tb.y, tb.life, tb.corner === null ? -1 : tb.corner, tb.rowA || 0, tb.rowQ || 0], 1, 0), [grow({ x0: tb.x, y0: tb.y, x1: tb.x + TBW, y1: tb.y + TBH }, 8)]);
+  for (const [k, v] of inkMarks) if (v.seen !== inkTick) { if (inkRects) for (const r of v.rects) inkRects.push(r); inkMarks.delete(k); }   // (gone: where it was)
+}
+// the areas to redraw, snapped to whole device pixels and merged; null: the whole sheet
+function inkClip() {
+  if (inkFull || !inkRects || now0() - inkFullAt > 3000) return null;
+  let R = inkRects.map(r => ({ x0: Math.max(0, Math.floor(r.x0 * K) / K), y0: Math.max(0, Math.floor(r.y0 * K) / K), x1: Math.min(VW, Math.ceil(r.x1 * K) / K), y1: Math.min(VH, Math.ceil(r.y1 * K) / K) })).filter(r => r.x1 > r.x0 && r.y1 > r.y0);
+  for (let again = true; again;) { again = false;
+    for (let i = 0; i < R.length && !again; i++) for (let j = i + 1; j < R.length; j++) { const a = R[i], b = R[j];
+      if (a.x0 <= b.x1 + 8 && b.x0 <= a.x1 + 8 && a.y0 <= b.y1 + 8 && b.y0 <= a.y1 + 8) { R[i] = { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) }; R.splice(j, 1); again = true; break; } } }
+  return R.reduce((a, r) => a + (r.x1 - r.x0) * (r.y1 - r.y0), 0) > .8 * VW * VH ? null : R;
+}
+const now0 = () => performance.now();
 function drawInk() {
   const t0 = performance.now(), x = ctx;
-  x.setTransform(K, 0, 0, K, 0, 0); x.clearRect(0, 0, VW, VH);
+  const R = inkClip(); if (!R) { inkFull = false; inkFullAt = now0(); } x.save(); x.setTransform(K, 0, 0, K, 0, 0);
+  if (R) { x.beginPath(); for (const r of R) x.rect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0); x.clip(); for (const r of R) x.clearRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0); } else x.clearRect(0, 0, VW, VH);
+  window.__inkArea = (window.__inkArea || 0) + (R ? R.reduce((a, r) => a + (r.x1 - r.x0) * (r.y1 - r.y0), 0) : VW * VH) / (VW * VH); window.__inkN = (window.__inkN || 0) + 1;
   // module frames: the machine's frame members, faint
   x.lineWidth = .8; x.strokeStyle = INK4;
   for (const G of geoms) if (G.box) { const b = G.box; x.globalAlpha = clamp(G.m.life, 0, 1); x.strokeRect(b.x0 + .5, b.y0 + .5, b.x1 - b.x0 - 1, b.y1 - b.y0 - 1); }
   x.globalAlpha = 1;
   // one layer: hidden lines first (a helix's far side, its column), then every tube at once (so junctions open into
   // each other): the walls stroked wide, the bore cut out, which also takes away whatever hidden line it passes over
-  off.width = cv.width; off.height = cv.height; const o = octx; o.setTransform(K, 0, 0, K, 0, 0); o.lineCap = 'butt'; o.lineJoin = 'round';
+  if (off.width !== cv.width || off.height !== cv.height) { off.width = cv.width; off.height = cv.height; }
+  const o = octx; o.save(); o.setTransform(K, 0, 0, K, 0, 0);
+  if (R) { o.beginPath(); for (const r of R) o.rect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0); o.clip(); for (const r of R) o.clearRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0); } else o.clearRect(0, 0, VW, VH);
+  o.lineCap = 'butt'; o.lineJoin = 'round';
   o.beginPath(); for (const G of geoms) for (const s of G.tubes) if (!s.sep) segPath(o, s);
   o.strokeStyle = INKC; o.lineWidth = TUBE; o.stroke();
   o.globalCompositeOperation = 'destination-out'; o.strokeStyle = '#000'; o.lineWidth = BORE; o.stroke(); o.globalCompositeOperation = 'source-over';
@@ -1359,7 +1408,9 @@ function drawInk() {
   for (const G of geoms) if (G.front) { const ts = G.tubes.filter(t => G.front.includes(t.key)); if (!ts.length) continue;
     o.beginPath(); for (const t of ts) segPath(o, t); o.globalCompositeOperation = 'destination-out'; o.lineWidth = TUBE + 1; o.stroke();
     o.globalCompositeOperation = 'source-over'; o.strokeStyle = INKC; o.lineWidth = TUBE; o.stroke(); o.globalCompositeOperation = 'destination-out'; o.lineWidth = BORE; o.stroke(); o.globalCompositeOperation = 'source-over'; }
-  x.globalAlpha = .86; x.setTransform(1, 0, 0, 1, 0, 0); x.drawImage(off, 0, 0); x.setTransform(K, 0, 0, K, 0, 0); x.globalAlpha = 1;
+  x.globalAlpha = .86; x.setTransform(1, 0, 0, 1, 0, 0);
+  if (R) for (const r of R) { const sx = Math.round(r.x0 * K), sy = Math.round(r.y0 * K), sw = Math.round(r.x1 * K) - sx, sh = Math.round(r.y1 * K) - sy; if (sw > 0 && sh > 0) x.drawImage(off, sx, sy, sw, sh, sx, sy, sw, sh); } else x.drawImage(off, 0, 0);
+  x.setTransform(K, 0, 0, K, 0, 0); x.globalAlpha = 1; o.restore();
   // gates: a small actuator housing on the rail over each one that chooses (the hinged flap is the moving part)
   x.strokeStyle = INKC; x.lineWidth = 1; x.fillStyle = PAPER;
   for (const G of geoms) for (const gt of G.gates) if (!gt.last && gt.L.g > .3) {
@@ -1458,6 +1509,7 @@ function drawInk() {
   for (const c of icons) { const g = 4, L = 6; for (const [px, py, sx, sy] of [[c.x0 - g, c.y0 - g, 1, 1], [c.x1 + g, c.y0 - g, -1, 1], [c.x0 - g, c.y1 + g, 1, -1], [c.x1 + g, c.y1 + g, -1, -1]]) { x.moveTo(px + sx * L, py); x.lineTo(px, py); x.lineTo(px, py + sy * L); } }
   x.stroke();
   drawTitle(x); drawNotes(x);
+  x.restore();
   fieldMs = performance.now() - t0;
 }
 const PART_ROWS = [['lift', 'SCREW LIFT, 18 RPM'], ['lw', 'WHEEL LIFT, POCKETED'], ['gate', 'GATE, HINGED'], ['ramp', 'RAMP, SLOPE AS NOTED'], ['helix', 'SPIRAL SLIDE'], ['fun', 'FUNNEL'], ['jump', 'JUMP, BELL CATCHER'], ['wheel', 'POCKET WHEEL, 6 PKT'], ['loop', 'LOOP-THE-LOOP'], ['chime', 'CHIMES, 8 NOTE'], ['wave', 'WAVE TRACK'], ['pin', 'PIN CASCADE'], ['shelf', 'KNOCK-ON SHELF, 4'], ['ball', 'MARBLE Ø9.2, GLASS']];
@@ -1601,7 +1653,7 @@ function loop0(now) {
     for (const G of geoms) for (const b of G.m.balls) { const T = trackOf(G, b); if (!T) continue; const [sg, d] = onTrack(T, b.s); b.sid = sg.id; b.sOff = d; b.sFr = d / Math.max(1e-6, sg.len); b.sHx = sg.kind === 'helix'; b.sBack = sg.len - d; b.sFromEnd = !!sg.fromEnd; b.sL = T.L; }
     geoms = mods.map(m => Object.assign(geom(m), { m }));
     // ... and the same place on the moved track, so marbles ride along with it
-    for (const G of geoms) for (const b of G.m.balls) { const T = trackOf(G, b); if (!T || b.sid === undefined) continue; const i = T.segs.findIndex(q => q.id === b.sid); if (i < 0) { const xi = b.trk === 'lane' ? T.segs.findIndex(q => q.id === 'hxo' || q.id === 'x' || q.id === 'd' || q.id === 'm') : -1; b.s = xi >= 0 && b.s > T.cum[xi] ? T.cum[xi] + .1 : Math.min(b.s, T.L); continue; } const q = T.segs[i]; b.s = T.cum[i] + (b.sHx && q.kind === 'helix' && !q.fromEnd && !b.sFromEnd ? b.sFr * q.len : b.sid === 'tr' || b.sid === 'd' || b.sid === 'up' || q.fromEnd || b.sFromEnd ? clamp(q.len - b.sBack, 0, q.len) : b.trk === 'lane' && b.sOff > q.len + .5 && i + 1 < T.segs.length ? q.len + .1 : clamp(b.sOff, 0, q.len)); } if (window.__popCheck) popCheck(); drawInk(); window.__twSettle && window.__twSettle(150); }
+    for (const G of geoms) for (const b of G.m.balls) { const T = trackOf(G, b); if (!T || b.sid === undefined) continue; const i = T.segs.findIndex(q => q.id === b.sid); if (i < 0) { const xi = b.trk === 'lane' ? T.segs.findIndex(q => q.id === 'hxo' || q.id === 'x' || q.id === 'd' || q.id === 'm') : -1; b.s = xi >= 0 && b.s > T.cum[xi] ? T.cum[xi] + .1 : Math.min(b.s, T.L); continue; } const q = T.segs[i]; b.s = T.cum[i] + (b.sHx && q.kind === 'helix' && !q.fromEnd && !b.sFromEnd ? b.sFr * q.len : b.sid === 'tr' || b.sid === 'd' || b.sid === 'up' || q.fromEnd || b.sFromEnd ? clamp(q.len - b.sBack, 0, q.len) : b.trk === 'lane' && b.sOff > q.len + .5 && i + 1 < T.segs.length ? q.len + .1 : clamp(b.sOff, 0, q.len)); } if (window.__popCheck) popCheck(); inkMarksUpdate(now); drawInk(); window.__twSettle && window.__twSettle(150); }
   for (const G of geoms) { stepBalls(G.m, G, dt); stepWheels(G.m, G); stepScrew(G.m, G); stepChimes(G.m, G, dt); stepEsc(G.m, G, dt); stepBoot(G.m, G); }
   if (window.__physCheck) physCheck();
   requestAnimationFrame(loop);
@@ -1649,7 +1701,7 @@ function build() {
   VW = innerWidth; VH = innerHeight; W = Span.uw || VW; H = Span.uh || VH; OX = Span.x || 0; OY = Span.y || 0; K = devicePixelRatio;
   cv.width = Math.round(VW * K); cv.height = Math.round(VH * K);
   makeBall(); for (const m of mods) { for (const b of m.balls) b.el.style.backgroundImage = ballURL; for (const L of m.lanes) { if (L.el) L.el.style.backgroundImage = flapURL; if (L.wel) L.wel.style.backgroundImage = wheelURL; } if (m.scIn) m.scIn.style.backgroundImage = screwURL; if (m.escEl) m.escEl.style.backgroundImage = flapURL; for (const k2 in bootCache) delete bootCache[k2]; if (m.bootEl) m.bootEl.dataset.u = ''; if (m.lwEls) { m.wImg = null; for (const e of m.lwEls) e.remove(); m.lwEls = null; if (m.cupEl) m.cupEl.remove(); } }
-  drawPaper(); planDirty = true; inkDirty = true; wake();
+  drawPaper(); planDirty = true; inkDirty = true; inkFull = true; wake();
 }
 let deskKey = '', lastWinMsg = null;
 const handle = m => {
