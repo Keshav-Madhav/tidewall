@@ -17,6 +17,10 @@ extension App {
     Tracker.idle = resting || power.paused
     if wasIdle && !Tracker.idle { tracker.burst(0) }                    // back: a fresh look now, not at the next 2 s rest tick
     if resting { scheduleRelease() } else { cancelRelease() }
+    if restReason != shownRestReason {
+      shownRestReason = restReason
+      appWindow.pushState()
+    }
 
     let screens = NSScreen.screens
     let hidden = screens.allSatisfy { dormant.contains($0.displayID) || coveredSince[$0.displayID] != nil }

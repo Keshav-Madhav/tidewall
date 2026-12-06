@@ -26,6 +26,18 @@ final class App: NSObject, NSApplicationDelegate {
   var switchedOut = false
   var idleRest = false
   var asleep: Bool { locked || displaysAsleep || switchedOut }
+  /// Why every wall rests now, for the Settings window's sidebar (it said "Live" while battery or idle paused them):
+  /// "paused" (by you), "locked", "asleep" (the displays), "idle", "battery" or "lowpower" (Settings ▸ On battery:
+  /// paused), or "" (drawing).
+  var restReason: String {
+    if userPaused { return "paused" }
+    if locked || switchedOut { return "locked" }
+    if displaysAsleep { return "asleep" }
+    if idleRest { return "idle" }
+    if power.paused { return power.onBattery ? "battery" : "lowpower" }
+    return ""
+  }
+  var shownRestReason = ""   // what the Settings window was last told (App+Visibility)
   private(set) var power = PowerState()
 
   // visibility (App+Visibility.swift)

@@ -50,7 +50,8 @@ extension AppWindow {
 
   private func settings(of app: App) -> [String: Any] {
     ["spanWorlds": Cfg.spanWorlds, "login": LoginItem.enabled, "loginBlocked": LoginItem.blocked,
-     "restWhenIdle": Cfg.restWhenIdle, "paused": app.userPaused, "fps": Cfg.fps, "tier": Cfg.tier, "margin": Cfg.margin,
+     "restWhenIdle": Cfg.restWhenIdle, "paused": app.userPaused, "resting": !app.restReason.isEmpty,
+     "restReason": app.restReason, "fps": Cfg.fps, "tier": Cfg.tier, "margin": Cfg.margin,
      "autoUpdate": Cfg.autoUpdate, "deskIcons": Cfg.deskIcons, "deskIconsState": app.deskIcons.state.rawValue,
      "reactWindows": Cfg.reactWindows, "reactStage": Cfg.reactStage, "reactWidgets": Cfg.reactWidgets,
      "reactCursor": Cfg.reactCursor, "idleMinutes": Cfg.idleMinutes, "battery": Cfg.battery,
