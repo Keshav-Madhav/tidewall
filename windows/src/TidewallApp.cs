@@ -48,7 +48,7 @@ internal sealed partial class TidewallApp : ApplicationContext
             settings?.PushDesk();                                          // (the preview's desk shows them too)
             retune.Stop(); retune.Start();                                 // Wind Tunnel's default follows whether there are icons
         };
-        retune.Tick += (_, _) => { retune.Stop(); ReloadStale("desktop icons came or went"); };
+        retune.Tick += (_, _) => { retune.Stop(); ReloadStale("desktop icons came or went", byUser: false); };
         tray = new NotifyIcon { Icon = AppIcon(), Text = "Tidewall", Visible = !Args.Has("--test") };
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowSettings(); };   // a click opens the window; right-click, the menu
         if (Config.NotesSeen == null && !Config.Welcomed) Config.NotesSeen = Config.Version;   // a fresh install: nothing to announce
@@ -57,7 +57,7 @@ internal sealed partial class TidewallApp : ApplicationContext
         if (Native.SessionLocked()) { locked = true; Log.Write("started while the screen is locked: resting"); }
         BuildWalls();
         // where you are, for the walls that draw the real sky (Windows asks once); a move redraws them
-        locator = new Locator(() => loop.BeginInvoke(() => { foreach (var s in slots) s.Replace("you moved"); RefreshMenu(); }));
+        locator = new Locator(() => loop.BeginInvoke(() => { if (!released) foreach (var s in slots) s.Replace("you moved"); RefreshMenu(); }));   // (away: made where you are when you're back)
         // opened by hand (Start menu, the desktop shortcut, the installer's last step), or for the first time ever: the window,
         // as on the Mac; started at login (--background) it stays out of the way
         if (Args.Has("--settings")) loop.BeginInvoke(() => ShowSettings(Args.Value("--settings")));
@@ -65,7 +65,10 @@ internal sealed partial class TidewallApp : ApplicationContext
 
         // (the menu's display list and the window's preview follow the displays too, as on the Mac)
         rebuildSoon.Tick += (_, _) => { rebuildSoon.Stop(); BuildWalls(!rebuildWithoutHandOver); rebuildWithoutHandOver = false; RefreshMenu(); settings?.PushDesk(); };
-        SystemEvents.DisplaySettingsChanged += (_, _) => loop.BeginInvoke(() => RebuildSoon("displays changed"));
+        // displays plugged, moved, rescaled, or the taskbar's room changed (moved, auto-hide): the walls follow in place
+        syncSoon.Tick += (_, _) => { syncSoon.Stop(); SyncDisplays(); };
+        SystemEvents.DisplaySettingsChanged += (_, _) => loop.BeginInvoke(SyncSoon);
+        SystemEvents.UserPreferenceChanged += (_, _) => loop.BeginInvoke(SyncSoon);   // (SPI_SETWORKAREA, a scale change)
         // Explorer restarted (it crashed, or someone restarted it): the desktop window the walls lived in went with it.
         // It says so to every top-level window ("TaskbarCreated"); the walls are made again in the new one.
         explorerWatch = new ExplorerWatch(() => loop.BeginInvoke(() => RebuildSoon("Explorer restarted", handOver: false)), () => loop.BeginInvoke(() => ShowSettings()),
@@ -96,7 +99,12 @@ internal sealed partial class TidewallApp : ApplicationContext
         menuTimer.Tick += (_, _) => RefreshUsageLines();
         usageMarks.Tick += (_, _) => menuUsage.Mark(settings is { IsDisposed: false } s ? s.OwnProcesses : null);
         usageMarks.Start(); menuUsage.Mark();
-        clock.Tick += (_, _) => { CheckIdle(); if (++ticks % 10 == 0) CheckPower(); CheckAway(); CheckCovered(); };
+        clock.Tick += (_, _) =>
+        {
+            CheckIdle(); if (++ticks % 10 == 0) CheckPower(); CheckAway(); CheckCovered();
+            // (a change no event told of, a scale change say: every 5 s, the displays as they are now; cheap)
+            if (ticks % 5 == 0 && !syncSoon.Enabled && Display.Signature(Display.All) != displaySig) SyncSoon();
+        };
         clock.Start();
         pointer.Tick += (_, _) => FollowPointer();
         Log.Write($"Tidewall {Config.Version} on Windows {Environment.OSVersion.Version}; themes {Config.ThemesRoot}{(Args.Has("--restarted") ? " (restarted after a crash)" : "")}");
@@ -227,7 +235,7 @@ internal sealed partial class TidewallApp : ApplicationContext
         else
         {
             restSince = null;
-            if (released) { Log.Write("back: the walls again"); BuildWalls(); }
+            if (released) { released = false; Log.Write("back: the walls again"); BuildWalls(); }
         }
     }
 
@@ -249,8 +257,10 @@ internal sealed partial class TidewallApp : ApplicationContext
 
     /// Only the walls a change touches start again, as on the Mac (a theme or variant chosen for one display, or a
     /// default that moved): the others carry on undisturbed.
-    public void ReloadStale(string why)
+    public void ReloadStale(string why, bool byUser = true)
     {
+        // away: something you chose brings the pages back (they're made as chosen); anything else waits for you
+        if (released) { if (byUser && ComeBackIfAway(why)) RefreshMenu(); return; }
         foreach (var w in walls.Where(w => w.Theme != Config.ThemeFor(w.Screen) || w.LoadedVariant != Config.Variant(w.Theme)).ToList())
             ReplaceWall(w, why);
         RefreshMenu();
@@ -309,7 +319,7 @@ internal sealed partial class TidewallApp : ApplicationContext
     public SettingsWindow? Settings => settings;
 
     /// After a change of walls, displays or frame rate: every wall again, and the menu and window told.
-    public void RebuildWalls() { BuildWalls(); RefreshMenu(); }
+    public void RebuildWalls() { if (!ComeBackIfAway("the walls asked for again")) BuildWalls(); RefreshMenu(); }
 
     public void RefreshMenu() { RebuildMenu(); settings?.PushState(); }
 

@@ -46,7 +46,7 @@ internal sealed class Wallpaper : Form
     readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Paper };
     readonly string theme;
     /// The display this wall is drawn on.
-    public Display Screen { get; }
+    public Display Screen { get; private set; }
     public Rectangle Frame => Screen.Bounds;
     public bool Ready { get; private set; }
     public bool Paused { get; private set; }
@@ -299,6 +299,18 @@ internal sealed class Wallpaper : Form
         Send(msg);
     }
     string lastDeskIcons = "", lastArea = "";
+
+    /// Its display moved, was resized, or its room above the taskbar changed: the wall follows in place. Resized, the
+    /// page lays itself out again round the windows (a resting one wakes for that, then rests again, as on the Mac).
+    public void Relocate(Display d, bool moved)
+    {
+        Screen = d;
+        if (!moved || IsDisposed || !IsHandleCreated) return;
+        DesktopLayer.Move(Handle, d.Bounds);
+        if (!Ready) return;
+        LaidOut = false;
+        if (Paused) { Paused = false; Send("{\"t\":\"pause\",\"v\":false}"); }
+    }
 
     public void SetPaused(bool on)
     {

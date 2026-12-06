@@ -95,6 +95,16 @@ internal sealed partial class TidewallApp
             if (Shown is { } s) { Shown = null; app.Drop(s); }
         }
 
+        /// Its display moved, was resized, rescaled or lost room to the taskbar. Both walls follow in place (as on the Mac);
+        /// rescaled, the wall is made again too (a page's pixel scale is fixed when it's made), unless away.
+        public void Relocate(Display d)
+        {
+            bool rescaled = Screen.Dpi != d.Dpi, moved = Screen.Bounds != d.Bounds;
+            Screen = d;
+            foreach (var w in new[] { Shown, Pending }) if (w is { IsDisposed: false }) w.Relocate(d, moved);
+            if (rescaled && !app.released) Replace($"{d.Name}'s scale is now {d.Dpi * 100 / 96} %");
+        }
+
         /// Away a while: a replacement still starting is let go (the one on show becomes a still picture).
         public void DropPending()
         {
@@ -135,13 +145,14 @@ internal sealed partial class TidewallApp
 
     /// Every wall made again. `handOver`: each new wall starts beneath the one it replaces, which stays (its picture
     /// showing) until the new one is ready, so the desktop never shows bare between them; not when the old ones are
-    /// already gone (Explorer restarted).
+    /// already gone (Explorer restarted). Made while away (Explorer restarted, a wall or frame rate chosen while
+    /// paused), they're let go again after the usual while: they used to stay live, never let go.
     void BuildWalls() => BuildWalls(true);
 
     void BuildWalls(bool handOver)
     {
         if (!handOver) { foreach (var s in slots) s.Close(); slots.Clear(); }
-        released = false;
+        if (released) { released = false; restSince = DateTime.UtcNow; }
         layer = DesktopLayer.Find();
         Log.Write($"desktop layer: {(layer.InsideProgman ? "inside Progman (24H2)" : "WorkerW")} {layer.Parent}");
         var screens = Display.All;
@@ -157,7 +168,62 @@ internal sealed partial class TidewallApp
         slots.Clear(); slots.AddRange(ordered);
         coveredSince.Clear();
         foreach (var s in slots) s.Replace(null);
+        displaySig = Display.Signature(screens);
         tracker.MinLookMs = Math.Max(4, 1000 / Math.Max(1, walls.Max(w => w.RefreshRate())));
+    }
+
+    string displaySig = "";
+    readonly System.Windows.Forms.Timer syncSoon = new() { Interval = 800 };
+
+    /// The displays changed, a moment from now (a change comes in several steps; one look serves them all).
+    void SyncSoon() { syncSoon.Stop(); syncSoon.Start(); }
+
+    /// The displays changed (plugged, unplugged, moved, a resolution, a scale, the taskbar's room): each wall follows.
+    /// As on the Mac, a wall is moved and resized in place when only its display's place or size changed (no reload, no
+    /// hand-over), and told its new room above the taskbar; made again only when its scale changed. A new display gets a
+    /// wall, a gone one's walls go. Away, no page is made (they come back with you): still pictures follow their
+    /// displays, and gone ones go.
+    void SyncDisplays()
+    {
+        var screens = Display.All;
+        var sig = Display.Signature(screens);
+        if (sig == displaySig || layer == null) return;
+        displaySig = sig;
+        Log.Write($"displays changed: {string.Join(", ", screens.Select(d => $"{d.Name} {d.Bounds} {d.Dpi * 100 / 96} %"))}{(released ? " (away: pages when you're back)" : "")}");
+        foreach (var s in slots.Where(s => !screens.Any(d => d.Name == s.Screen.Name)).ToList())
+        {
+            Log.Write($"{s.Screen.Name} went: its wall goes");
+            s.Close(); slots.Remove(s);
+        }
+        var ordered = new List<Slot>();
+        foreach (var d in screens)
+        {
+            var slot = slots.FirstOrDefault(s => s.Screen.Name == d.Name);
+            if (slot == null)
+            {
+                slot = new Slot(this, d);
+                if (!released) slot.Replace($"{d.Name} came");
+            }
+            else if (slot.Screen != d) slot.Relocate(d);
+            ordered.Add(slot);
+        }
+        slots.Clear(); slots.AddRange(ordered);
+        SyncWalls();
+        if (walls.Count > 0) tracker.MinLookMs = Math.Max(4, 1000 / Math.Max(1, walls.Max(w => w.RefreshRate())));
+        Dispatch(false);
+        if (!released) ReloadStale("displays changed", byUser: false);   // (a display's own wall may now be another's)
+        else RefreshMenu();
+        settings?.PushDesk();
+    }
+
+    /// Away (every page let go) and something you chose must show (a wall, a frame rate): the pages come back, still
+    /// pictures handed over, and are let go again after the usual while, as on the Mac.
+    bool ComeBackIfAway(string why)
+    {
+        if (!released) return false;
+        Log.Write($"{why} while away: the walls again");
+        BuildWalls();
+        return true;
     }
 
     /// One wall made again (its still picture replaced by the live page, or a new theme or variant).

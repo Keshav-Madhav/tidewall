@@ -4,26 +4,56 @@ namespace Tidewall;
 
 /// A display a wall is drawn on. Real ones come from Windows; --fakescreens N (tests) splits the main display into N
 /// side by side, each a display of its own to the walls, so one world across displays can be tried on one screen.
-internal sealed record Display(string Name, string Device, Rectangle Bounds, Rectangle WorkingArea, bool Primary)
+/// Read fresh from Windows each time (WinForms' Screen caches the room above the taskbar until it hears of a change).
+/// `Dpi`: the display's scale (96 at 100 %).
+internal sealed record Display(string Name, string Device, Rectangle Bounds, Rectangle WorkingArea, bool Primary, int Dpi = 96)
 {
     public static IReadOnlyList<Display> All
     {
         get
         {
-            var screens = Screen.AllScreens;
-            if (Args.Value("--fakescreens") is not { } v || !int.TryParse(v, out int n) || n < 2)
-                return screens.Select(s => new Display(s.DeviceName, s.DeviceName, s.Bounds, s.WorkingArea, s.Primary)).ToList();
-            var p = Screen.PrimaryScreen ?? screens[0];
+            var screens = Monitors();
+            if (screens.Count == 0) screens = Screen.AllScreens.Select(s => new Display(s.DeviceName, s.DeviceName, s.Bounds, s.WorkingArea, s.Primary)).ToList();
+            if (Args.Value("--fakescreens") is not { } v || !int.TryParse(v, out int n) || n < 2) return screens;
+            var p = screens.FirstOrDefault(s => s.Primary) ?? screens[0];
             var list = new List<Display>();
             for (int i = 0; i < n; i++)
             {
                 int x0 = p.Bounds.X + p.Bounds.Width * i / n, x1 = p.Bounds.X + p.Bounds.Width * (i + 1) / n;
                 var b = Rectangle.FromLTRB(x0, p.Bounds.Y, x1, p.Bounds.Bottom);
-                list.Add(new Display($@"\\.\FAKE{i + 1}", p.DeviceName, b, Rectangle.Intersect(b, p.WorkingArea), i == 0));
+                list.Add(new Display($@"\\.\FAKE{i + 1}", p.Device, b, Rectangle.Intersect(b, p.WorkingArea), i == 0, p.Dpi));
             }
             return list;
         }
     }
+
+    /// What every display is now, as one string: a change of it is a change of displays (or of their scale, or room).
+    public static string Signature(IReadOnlyList<Display> all) => string.Join("|", all);
+
+    static List<Display> Monitors()
+    {
+        var list = new List<Display>();
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (m, _, ref _, _) =>
+        {
+            var info = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
+            if (!GetMonitorInfo(m, ref info)) return true;
+            int dpi = GetDpiForMonitor(m, 0, out uint x, out _) == 0 && x > 0 ? (int)x : 96;   // MDT_EFFECTIVE_DPI
+            list.Add(new Display(info.szDevice, info.szDevice, info.rcMonitor.ToRectangle(), info.rcWork.ToRectangle(), (info.dwFlags & 1) != 0, dpi));
+            return true;
+        }, IntPtr.Zero);
+        return list;
+    }
+
+    delegate bool MonitorEnumProc(IntPtr monitor, IntPtr hdc, ref Native.RECT rect, IntPtr data);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct MONITORINFOEX
+    {
+        public int cbSize; public Native.RECT rcMonitor, rcWork; public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string szDevice;
+    }
+    [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonitorEnumProc proc, IntPtr data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFOEX info);
+    [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint x, out uint y);
 }
 
 /// Displays as people know them (as the Mac names them): the monitor's own name ("DELL U2723QE"), "Built-in Display"

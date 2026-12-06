@@ -33,6 +33,22 @@ internal static class DesktopLayer
         return new Host(worker != IntPtr.Zero ? worker : progman, iconsTop, InsideProgman: false);
     }
 
+    /// A window already in the desktop layer, moved and resized to a screen rectangle (its place among the desktop's
+    /// windows kept).
+    public static void Move(IntPtr window, Rectangle screen)
+    {
+        var origin = Origin(Native.GetParent(window));
+        Native.SetWindowPos(window, IntPtr.Zero, screen.X - origin.X, screen.Y - origin.Y, screen.Width, screen.Height, Native.SWP_NOACTIVATE | Native.SWP_NOZORDER);
+    }
+
+    /// Where a desktop window's inside starts on the screen (its children are placed from there): the top left of all
+    /// the displays, once Explorer has caught up with a change of them.
+    static Point Origin(IntPtr parent)
+    {
+        var p = new Native.POINT();
+        return parent != IntPtr.Zero && Native.ClientToScreen(parent, ref p) ? new Point(p.X, p.Y) : SystemInformation.VirtualScreen.Location;
+    }
+
     /// Puts a window into the desktop layer at a screen rectangle (physical pixels).
     /// `below`: a wall this one replaces, which stays on top (its picture showing) until this one is ready.
     /// `show`: false to place it without showing it (it's shown after); `reorder`: it's there already, only its place
@@ -51,7 +67,7 @@ internal static class DesktopLayer
                 Native.SetLayeredWindowAttributes(window, 0, 255, Native.LWA_ALPHA);
             }
         }
-        var origin = SystemInformation.VirtualScreen.Location;
+        var origin = Origin(host.Parent);
         bool under = below != IntPtr.Zero && Native.IsWindow(below);
         Native.SetWindowPos(window, under ? below : host.InsideProgman ? host.Icons : IntPtr.Zero,
             screen.X - origin.X, screen.Y - origin.Y, screen.Width, screen.Height,
