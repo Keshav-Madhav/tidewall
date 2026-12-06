@@ -132,12 +132,27 @@ internal static class Config
     public static bool IconsPresent { get => Get("iconsPresent", false); set { if (value != IconsPresent) Set("iconsPresent", value); } }
     public static void SetVariant(string theme, string id) => Set("variant." + theme, id);
 
-    /// A display's own wall, if it has one (else it shows the main wall). Keyed by the display's device name.
-    public static string? OwnTheme(string device) => ThemeOverride == null ? data["theme.display." + device]?.GetValue<string>() : null;
-    public static string ThemeFor(Display s) => OwnTheme(s.Name) ?? Theme;
-    public static void SetOwnTheme(string device, string? theme)
+    /// A display's own wall, if it has one (else it shows the main wall). Keyed by the monitor itself (its device path,
+    /// DisplayNames.KeyOf): the device name (\\.\DISPLAY2) it was keyed by once is only an order, and moved to
+    /// another monitor after a replug or a dock. A choice still under its device name moves to the monitor that has the
+    /// name now (the one it showed on) the first time that display is asked about.
+    public static string? OwnTheme(Display d)
     {
-        if (theme == null) data.Remove("theme.display." + device); else data["theme.display." + device] = theme;
+        if (ThemeOverride != null) return null;
+        var key = "theme.display." + DisplayNames.KeyOf(d);
+        if (data[key]?.GetValue<string>() is { } own) return own;
+        var old = "theme.display." + d.Name;
+        if (old == key || data[old]?.GetValue<string>() is not { } was) return null;
+        data[key] = was; data.Remove(old); Save();
+        Log.Write($"display theme: {d.Name}'s ({was}) now kept by its monitor");
+        return was;
+    }
+    public static string ThemeFor(Display s) => OwnTheme(s) ?? Theme;
+    public static void SetOwnTheme(Display d, string? theme)
+    {
+        string key = "theme.display." + DisplayNames.KeyOf(d), old = "theme.display." + d.Name;
+        if (theme == null) data.Remove(key); else data[key] = theme;
+        if (old != key) data.Remove(old);
         Save();
     }
     public static void ClearDisplayThemes()

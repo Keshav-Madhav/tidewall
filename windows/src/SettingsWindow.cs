@@ -171,7 +171,7 @@ internal sealed class SettingsWindow : Form
             {
                 ["id"] = IdOf(s), ["name"] = DisplayNames.Of(s) ?? (s.Primary ? "Main display" : $"Display {IdOf(s)}"),
                 ["x"] = b.X / k, ["y"] = b.Y / k, ["w"] = b.Width / k, ["h"] = b.Height / k,
-                ["theme"] = theme, ["own"] = Config.OwnTheme(s.Name) != null, ["main"] = s.Primary, ["world"] = new JsonArray(world),
+                ["theme"] = theme, ["own"] = Config.OwnTheme(s) != null, ["main"] = s.Primary, ["world"] = new JsonArray(world),
             });
         }
         return list;
@@ -294,7 +294,7 @@ internal sealed class SettingsWindow : Form
                 var theme = o["theme"]?.GetValue<string>();
                 if (theme != null && !Config.IsTheme(theme)) break;
                 if (o["display"]?.GetValue<int>() is not int d || ScreenOf(d) is not { } s) { Toast("That display isn't connected any more."); break; }
-                Config.SetOwnTheme(s.Name, theme);
+                Config.SetOwnTheme(s, theme);
                 app.ReloadStale("theme chosen");
                 break;
             case "variant":

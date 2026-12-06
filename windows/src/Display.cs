@@ -62,19 +62,34 @@ internal sealed record Display(string Name, string Device, Rectangle Bounds, Rec
 internal static class DisplayNames
 {
     static Dictionary<string, string>? cache;
+    static Dictionary<string, string> paths = [];
     static string cacheKey = "";
+
+    /// What a display's own wall is kept by: the monitor's device path (its make, model and connection; stable across
+    /// replugs and docks, where \\.\DISPLAYn is only an order), or its device name if Windows gives none.
+    public static string KeyOf(Display d)
+    {
+        if (d.Name.StartsWith(@"\\.\FAKE")) return d.Name;                   // (test displays)
+        Refresh();
+        return paths.TryGetValue(d.Name, out var p) ? p : d.Name;
+    }
+
+    static void Refresh()
+    {
+        var real = Screen.AllScreens;
+        var key = string.Join("|", real.Select(s => s.DeviceName + s.Bounds));
+        if (cache == null || key != cacheKey) { var found = new Dictionary<string, string>(); cache = Read(real, found); paths = found; cacheKey = key; }
+    }
 
     /// The name for each display, by its device name (\\.\DISPLAY1); none for a display Windows can't name.
     public static string? Of(Display d)
     {
-        var real = Screen.AllScreens;
-        var key = string.Join("|", real.Select(s => s.DeviceName + s.Bounds));
-        if (cache == null || key != cacheKey) { cache = Read(real); cacheKey = key; }
+        Refresh();
         if (d.Name.StartsWith(@"\\.\FAKE")) return null;                   // (test displays: their numbers)
-        return cache.TryGetValue(d.Name, out var n) ? n : null;
+        return cache!.TryGetValue(d.Name, out var n) ? n : null;
     }
 
-    static Dictionary<string, string> Read(Screen[] screens)
+    static Dictionary<string, string> Read(Screen[] screens, Dictionary<string, string> devicePaths)
     {
         var raw = new Dictionary<string, string>();
         try
@@ -91,6 +106,7 @@ internal static class DisplayNames
                 var tgt = new DISPLAYCONFIG_TARGET_DEVICE_NAME();
                 tgt.header = new DISPLAYCONFIG_DEVICE_INFO_HEADER { type = 2, size = (uint)Marshal.SizeOf<DISPLAYCONFIG_TARGET_DEVICE_NAME>(), adapterId = paths[i].targetInfo.adapterId, id = paths[i].targetInfo.id };
                 if (DisplayConfigGetDeviceInfo(ref tgt) != 0) continue;
+                if (tgt.monitorDevicePath is { Length: > 0 } path) devicePaths[src.viewGdiDeviceName] = path.ToLowerInvariant();
                 bool builtIn = tgt.outputTechnology is 0x80000000 or 11 or 13;   // internal, embedded DisplayPort, UDI embedded
                 var name = builtIn ? "Built-in Display" : tgt.monitorFriendlyDeviceName?.Trim() ?? "";
                 if (name.Length > 0) raw[src.viewGdiDeviceName] = name;

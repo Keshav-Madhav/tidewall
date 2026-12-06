@@ -379,13 +379,13 @@ internal sealed partial class TidewallApp : ApplicationContext
         if (several)
             for (int i = 0; i < displays.Count; i++)
             {
-                var d = displays[i]; bool own = Config.OwnTheme(d.Name) != null;
+                var d = displays[i]; bool own = Config.OwnTheme(d) != null;
                 var sub = new ToolStripMenuItem($"{DisplayName(d, i)} — {LabelOf(Config.ThemeFor(d))}");
-                sub.DropDownItems.Add(ThemeItem(d.Primary ? $"Default ({LabelOf(Config.Theme)})" : $"Same as Main ({LabelOf(Config.Theme)})", !own, () => { Config.SetOwnTheme(d.Name, null); ReloadStale("theme chosen"); }));
-                foreach (var (id, label) in Config.Themes) sub.DropDownItems.Add(ThemeItem(label, own && Config.ThemeFor(d) == id, () => { Config.SetOwnTheme(d.Name, id); ReloadStale("theme chosen"); }));
+                sub.DropDownItems.Add(ThemeItem(d.Primary ? $"Default ({LabelOf(Config.Theme)})" : $"Same as Main ({LabelOf(Config.Theme)})", !own, () => { Config.SetOwnTheme(d, null); ReloadStale("theme chosen"); }));
+                foreach (var (id, label) in Config.Themes) sub.DropDownItems.Add(ThemeItem(label, own && Config.ThemeFor(d) == id, () => { Config.SetOwnTheme(d, id); ReloadStale("theme chosen"); }));
                 menu.Items.Add(sub);
             }
-        bool anyOwn = displays.Any(d => Config.OwnTheme(d.Name) != null);
+        bool anyOwn = displays.Any(d => Config.OwnTheme(d) != null);
         var all = new ToolStripMenuItem(several ? "All Displays" : "Wall");
         foreach (var (id, label) in Config.Themes)
             all.DropDownItems.Add(ThemeItem(label, Config.Theme == id && !anyOwn, () => { Config.ClearDisplayThemes(); Config.Theme = id; ReloadStale("theme chosen"); }));
