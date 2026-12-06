@@ -1,4 +1,5 @@
 import Cocoa
+import IOKit.ps
 
 /// Owns the wallpapers (one per display), the window tracker that feeds them, and everything that decides whether
 /// they draw: covered screens, idle, sleep and lock, battery.
@@ -115,16 +116,18 @@ final class App: NSObject, NSApplicationDelegate {
   }
 
   /// Nobody at the Mac (no mouse or key for Settings' idle minutes): every page rests until the first touch. Reading
-  /// the system's input clock once a second needs no permission. The power source is checked every tenth tick.
+  /// the system's input clock once a second needs no permission. The power source is checked when it changes, and
+  /// every minute should a change go unannounced.
   private func startIdleWatch() {
     let testLimit = argValue("--idletest").flatMap(Double.init)
     guard !benchMode || testLimit != nil else { return }
+    watchPower()
     var tick = 0
     // (a second, give or take: macOS can fold it in with other wake-ups)
     idleTimer = Timer.common(1, repeats: true, tolerance: 0.25) { [weak self] _ in
       guard let self else { return }
       tick += 1
-      if tick % 10 == 1 { checkPower() }
+      if tick % 60 == 1 { checkPower() }
       let quiet = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
       memoryTick(tick, quiet: quiet)
       let limit = testLimit ?? Cfg.idleMinutes * 60
@@ -221,6 +224,20 @@ final class App: NSObject, NSApplicationDelegate {
   }
 
   // MARK: power
+
+  /// Plugged in or out (any change to the power sources), Low Power Mode on or off: the walls hear at once. (Polled
+  /// every 10 s, unplugging took up to 10 s to reach them.)
+  private func watchPower() {
+    NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
+      self?.checkPower()
+    }
+    let me = Unmanaged.passUnretained(self).toOpaque()   // (the app delegate lives as long as the app)
+    let source = IOPSNotificationCreateRunLoopSource({ context in
+      guard let context else { return }
+      Unmanaged<App>.fromOpaque(context).takeUnretainedValue().checkPower()
+    }, me)?.takeRetainedValue()
+    if let source { CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes) }
+  }
 
   func checkPower() {
     let now = PowerState.current(), was = power
