@@ -519,7 +519,8 @@ let target = 'all';
 function where() { return S.displays.length > 1 && S.displays.some(d => String(d.id) === target) ? target : 'all'; }
 const targetDisp = () => S.displays.find(d => String(d.id) === where()) || mainDisp();
 function setTarget(t) { if (t === target) return; target = t; drawTargets(); updateStatus(); askDesk(); }
-function askDesk() { const d = targetDisp(); send({ t: 'desktop', display: d ? d.id : undefined }); }
+let deskAsked = null;                                                 // the display last asked for (its answer is taken as it comes)
+function askDesk() { const d = targetDisp(); deskAsked = d ? d.id : null; send({ t: 'desktop', display: d ? d.id : undefined }); }
 function drawTargets() {
   const multi = S.displays.length > 1; $('#dispBox').style.display = multi ? '' : 'none'; if (!multi) return;
   const w = where(), ds = S.displays.slice().sort((a, b) => (b.main - a.main) || a.x - b.x);
@@ -561,7 +562,7 @@ addEventListener('keydown', e => {
 });
 
 /* ======================= live preview ======================= */
-let pvWatch = 0, pvRetried = false, pvIcons = '', DESK = null, mode = 'mine', VW = 1512, VH = 982, wins = [], pvReady = false, pvKey = null, pvTimer = 0, pvShowT = 0, pvGen = 0, pvNoCursor = false;
+let pvWatch = 0, pvRetried = false, pvIcons = '', DESK = null, mode = 'mine', VW = 1512, VH = 982, wins = [], pvReady = false, pvKey = null, pvTimer = 0, pvShowT = 0, pvGen = 0, pvNoCursor = false, pvMoved = false;
 const MARGIN = () => S.settings.margin || 140;
 const pv = $('#pv'), screenEl = $('#screen'), stageEl = $('#stage');
 const SAMPLE = () => [{ x: Math.round(VW * .15), y: Math.round(VH * .17), w: Math.round(VW * .43), h: Math.round(VH * .45), name: 'Safari' },
@@ -571,7 +572,7 @@ function layoutFor(m) {
   if (DESK) { VW = DESK.w; VH = DESK.h; } return SAMPLE();
 }
 const markMode = () => $$('#modeSeg button').forEach(b => { b.classList.toggle('on', b.dataset.m === mode); b.setAttribute('aria-pressed', String(b.dataset.m === mode)); });
-function setMode(m) { mode = m; markMode(); wins = layoutFor(m); sizeScreen(); drawWins(); sendWins(false); }
+function setMode(m) { mode = m; markMode(); wins = layoutFor(m); pvMoved = false; sizeScreen(); drawWins(); sendWins(false); }
 $$('#modeSeg button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.m)));
 $('#resetBtn').addEventListener('click', () => setMode(mode));
 function sizeScreen() {
@@ -674,7 +675,7 @@ addEventListener('pointercancel', endDrag);
 addEventListener('pointermove', e => { ptr = { x: e.clientX, y: e.clientY }; if (!raf) raf = requestAnimationFrame(pointerFrame); });
 function pointerFrame() {
   raf = 0; if (!ptr) return;
-  if (drag) { dragTo(ptr); sendWins(true); }
+  if (drag) { dragTo(ptr); pvMoved = true; sendWins(true); }
   cursorTo(ptr);
 }
 // the pointer, as the host sends it to a wallpaper: not at all when Settings ▸ The pointer is off (or the wall said it
@@ -821,12 +822,19 @@ window.tw = { receive(m) {
     if (first) select(mainTheme()); else select(sel, true);
     if ($('#displays').classList.contains('on')) drawDesk();
   } else if (m.t === 'desktop') {
-    // the same display and windows, only the desktop icons changed: keep the preview as it is (its windows may have been dragged)
-    if (DESK && m.d && m.d.display === DESK.display && JSON.stringify(m.d.windows) === JSON.stringify(DESK.windows)) { DESK.icons = m.d.icons; drawWins(); sendWins(false); return; }
-    if (DESK && m.d && m.d.display !== DESK.display && m.icons) { send({ t: 'desktop', display: DESK.display }); return; }   // icons changed: ask for the display on show
-    const firstDesk = !DESK; DESK = m.d;
+    const d = m.d; if (!d) return;
+    // the host pushes its main display when displays or desktop icons change; the preview shows the display "Show on"
+    // names: ask for that one (once: if the host can't give it, what it sends instead is taken)
+    const want = (targetDisp() || {}).id;
+    if (want !== undefined && d.display !== want && deskAsked !== want) { askDesk(); return; }
+    deskAsked = null;
+    // the same display, its windows the same or only its icons changed (a window of yours may have moved since, but the
+    // windows you dragged in the preview stay where you put them): keep the preview as it is
+    if (DESK && d.display === DESK.display && d.w === DESK.w && d.h === DESK.h &&
+        (m.icons && pvMoved || JSON.stringify(d.windows) === JSON.stringify(DESK.windows))) { DESK = d; drawWins(); sendWins(false); return; }
+    const firstDesk = !DESK; DESK = d;
     if (firstDesk && !DESK.windows.some(w => !w.sm && !w.widget)) { mode = 'sample'; markMode(); }   // nothing of yours to drag: start with the sample
-    if (firstDesk || !drag) { wins = layoutFor(mode); sizeScreen(); drawWins(); loadPreview(); sendWins(false); }   // another display: another shape
+    if (firstDesk || !drag) { wins = layoutFor(mode); pvMoved = false; sizeScreen(); drawWins(); loadPreview(); sendWins(false); }   // another display: another shape
   } else if (m.t === 'notes') { NOTES = m.md || ''; drawNotes();
   } else if (m.t === 'usage') {
     const pct = v => v < 0 ? '–' : v.toFixed(v < 10 ? 1 : 0) + '%';   // (no GPU figure on Windows)
