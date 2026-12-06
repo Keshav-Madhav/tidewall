@@ -108,7 +108,7 @@ internal sealed partial class TidewallApp : ApplicationContext
         usageMarks.Start(); menuUsage.Mark();
         clock.Tick += (_, _) =>
         {
-            CheckIdle(); if (++ticks % 10 == 0) CheckPower(); CheckAway(); CheckCovered(); CheckPointerEvents();
+            CheckIdle(); if (++ticks % 10 == 0) CheckPower(); CheckAway(); CheckCovered(); CheckPointerEvents(); MemoryTick();
             // (a change no event told of, a scale change say: every 5 s, the displays as they are now; cheap)
             if (ticks % 5 == 0 && !syncSoon.Enabled && Display.Signature(Display.All) != displaySig) SyncSoon();
         };
@@ -180,6 +180,7 @@ internal sealed partial class TidewallApp : ApplicationContext
             // (just covered: a picture of it now, while it still draws, for when it's let go)
             if (covered) { if (coveredSince.TryAdd(w, DateTime.UtcNow)) w.KeepStill(); } else coveredSince.Remove(w);
             bool rest = Resting || covered;
+            if (!rest) w.MarkShown();
             // windows off: it carries on as if they weren't there. A wall that comes up resting lays itself out round the
             // windows once first, then rests (as on the Mac), rather than resting on an empty desk
             bool first = !w.LaidOut;

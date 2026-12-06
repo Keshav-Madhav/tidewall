@@ -60,6 +60,18 @@ internal sealed class Wallpaper : Form
     public event Action<Wallpaper>? Died;
     /// Its page has shown (it was ready once): what's on screen is this wall's, not the wallpaper it faded in over.
     public bool Seen { get; private set; }
+    /// When its page first drew on show (not resting): the memory watch counts its page process settled from there.
+    public DateTime? ShownSince { get; private set; }
+    public void MarkShown() => ShownSince ??= DateTime.UtcNow;
+
+    /// Whether a frame the browser reports is this wall's page: its main frame (or, where the browser gives no frame
+    /// ids, its address).
+    public bool Holds(CoreWebView2FrameInfo f)
+    {
+        if (web.IsDisposed || web.CoreWebView2 is not { } core) return false;
+        try { uint id = core.FrameId; if (id != 0 && f.FrameId != 0) return id == f.FrameId; } catch (Exception) { }
+        try { return f.Source == core.Source; } catch (Exception) { return false; }
+    }
 
     string lastWindows = "", lastIcons = "", lastDesk = "";
     DateTime started = DateTime.UtcNow;
