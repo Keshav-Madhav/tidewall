@@ -77,11 +77,11 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     window.backgroundColor = NSColor(red: 0.914, green: 0.847, blue: 0.706, alpha: 1)
     web = WKWebView(frame: NSRect(origin: .zero, size: winRect.size), configuration: config)
     Wallpaper.live.add(web)
-    web.setValue(false, forKey: "drawsBackground")
+    clearBackground(web)
     super.init()
     config.userContentController.add(WeakHandler(self), name: "host")
     web.navigationDelegate = self
-    if benchMode { Wallpaper.keepDrawingWhenOccluded(web) }
+    if benchMode { keepDrawingWhenOccluded(web) }
     window.contentView = web
     window.setFrame(winRect, display: false)
     if hidden { window.alphaValue = 0 }   // built behind the still picture; shown once it has drawn
@@ -107,13 +107,6 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     ucc.addUserScript(WKUserScript(source: early, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     ucc.addUserScript(WKUserScript(source: lateScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     return cfg
-  }
-
-  private static func keepDrawingWhenOccluded(_ web: WKWebView) {
-    let sel = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
-    guard web.responds(to: sel), let imp = class_getMethodImplementation(type(of: web), sel) else { return }
-    typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
-    unsafeBitCast(imp, to: Setter.self)(web, sel, false)
   }
 
   func load() {

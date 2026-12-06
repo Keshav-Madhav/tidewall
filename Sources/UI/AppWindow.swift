@@ -57,11 +57,7 @@ final class AppWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNav
   private func keepBehind(_ w: NSWindow) {
     w.level = behindLevel
     w.orderBack(nil)
-    let setDetection = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
-    guard let wv = web, wv.responds(to: setDetection),
-          let imp = class_getMethodImplementation(type(of: wv), setDetection) else { return }
-    typealias SetEnabled = @convention(c) (AnyObject, Selector, Bool) -> Void
-    unsafeBitCast(imp, to: SetEnabled.self)(wv, setDetection, false)
+    if let wv = web { keepDrawingWhenOccluded(wv) }
   }
 
   private func build() {
@@ -75,7 +71,7 @@ final class AppWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNav
     let wv = WKWebView(frame: backdrop.bounds, configuration: configuration)
     wv.autoresizingMask = [.width, .height]
     wv.navigationDelegate = self
-    wv.setValue(false, forKey: "drawsBackground")
+    clearBackground(wv)
     backdrop.addSubview(wv)
     addTitlebarDragStrips(to: backdrop)
     wv.load(URLRequest(url: Self.pageURL))
