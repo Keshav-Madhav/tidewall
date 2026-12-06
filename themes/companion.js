@@ -52,6 +52,9 @@ const isMeadow = () => typeof prepareMeadowBoy === 'function';
 
 /* ---------------- gliding windows for Beach / Meadow ---------------- */
 const send0 = window.__hostSend;
+let wakeCompanion = () => {};
+const restFn = (go) => { let asleep = false; const wake = () => { if (asleep) { asleep = false; go(); } };
+  return { later: () => { if (send0) asleep = true; else setTimeout(go, 300); }, wake }; };
 if (send0) {
   let cur = null, tgt = null, anim = false, last = 0, liveUntil = 0;
   const center = r => [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2];
@@ -84,6 +87,7 @@ if (send0) {
     if (moving) requestAnimationFrame(t => step(t, g)); else anim = false;
   };
   window.__hostSend = s => {
+    setTimeout(() => wakeCompanion(), 0);                               // (after the page has taken the message)
     let m; try { m = JSON.parse(s); } catch (_) { return send0(s); }
     if (m.t === 'cursor') companionCursor(m);
     if (m.t !== 'icons' || !(isBeach() || isMeadow())) return send0(s);
@@ -112,7 +116,7 @@ function companionCursor(m) {
   const k = devicePixelRatio || 1, x = m.x / k + offX(), y = m.y / k + offY();
   cursorAt(x, y); if (W0() && (isBeach() || isMeadow())) Span.post('ccur', { x, y });   // only themes with a companion listen
 }
-if (window.Span) Span.on('ccur', m => cursorAt(m.x, m.y));
+if (window.Span) Span.on('ccur', m => { cursorAt(m.x, m.y); wakeCompanion(); });
 function sprite(w, h) {
   const c = document.createElement('canvas'), k = devicePixelRatio || 1;
   c.width = Math.round(w * k); c.height = Math.round(h * k);
@@ -144,7 +148,8 @@ function kayak() {
     x.restore();
   };
   let last = 0, rest = 0;
-  const later = () => setTimeout(() => requestAnimationFrame(tick), 300);   // nothing to draw: look in again shortly
+  const R = restFn(() => { last = 0; requestAnimationFrame(tick); }), later = R.later;   // nothing to draw: sleep until something happens
+  wakeCompanion = R.wake;
   const tick = now => {
     const dt = last ? Math.min((now - last) / 1000, .05) : 1 / 60; last = now;
     if (typeof FB === 'undefined' || !FB || (typeof paused !== 'undefined' && paused)) { last = 0; return later(); }
@@ -173,7 +178,7 @@ function kayak() {
     if (W0() && now - sentK > 30) { sentK = now; Span.post('ckay', { b: [B.x, B.y, B.a, B.ph, sp] }); }
     requestAnimationFrame(tick);
   };
-  let remoteKayak = null, sentK = 0, shownK = null, quietK = 0; if (window.Span) Span.on('ckay', m => { remoteKayak = m.b; });
+  let remoteKayak = null, sentK = 0, shownK = null, quietK = 0; if (window.Span) Span.on('ckay', m => { remoteKayak = m.b; wakeCompanion(); });
   const place = (sp, now) => { const x = B.x - offX(), y = B.y - offY();
     S.c.style.transform = `translate3d(${(x - 28).toFixed(1)}px,${(y - 15).toFixed(1)}px,0) rotate(${B.a.toFixed(3)}rad)`;
     if (sp > 22) wake.feed(x - Math.cos(B.a) * 20, y - Math.sin(B.a) * 20, B.a, now); else wake.reset();
@@ -186,7 +191,7 @@ function butterfly() {
   const S = sprite(34, 30), sh = sprite(34, 30);
   sh.c.style.filter = 'blur(1.5px)';
   const B = { x: innerWidth * .6 + offX(), y: innerHeight * .4 + offY(), vx: 0, vy: 0, a: 0, t: 0 };
-  let remoteB = null, sentB = 0, shownB = null, quietB = 0; if (window.Span) Span.on('cfly', m => { remoteB = m.b; });
+  let remoteB = null, sentB = 0, shownB = null, quietB = 0; if (window.Span) Span.on('cfly', m => { remoteB = m.b; wakeCompanion(); });
   const wings = (x, flap, shadow) => {
     x.clearRect(0, 0, 34, 30); x.save(); x.translate(17, 15);
     const sx = .25 + .75 * Math.abs(Math.cos(flap));
@@ -205,7 +210,8 @@ function butterfly() {
   };
   let last = 0, landed = false;
   S.c.style.opacity = 1; sh.c.style.opacity = 1;
-  const later = () => setTimeout(() => requestAnimationFrame(tick), 300);
+  const R = restFn(() => { last = 0; requestAnimationFrame(tick); }), later = R.later;
+  wakeCompanion = R.wake;
   const tick = now => {
     const dt = last ? Math.min((now - last) / 1000, .05) : 1 / 60; last = now;
     if (typeof paused !== 'undefined' && paused) { last = 0; return later(); }
