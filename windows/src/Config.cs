@@ -197,6 +197,10 @@ internal static class Config
     /// The page each wall is drawn by (the Beach wall's page is flat.html).
     public static string Page(string id) => id == "beach" ? "flat" : id;
 
+    /// How often an update to this version was taken back because it didn't come up (twice: it's skipped, as on the Mac).
+    public static int UpdateFailures(string v) => Get($"updateFailed.{v}", 0);
+    public static void RecordUpdateFailure(string v) => Set($"updateFailed.{v}", UpdateFailures(v) + 1);
+
     public static double Fps { get => Get("fps", 0.0); set => Set("fps", value); }
     /// Settings ▸ Optimize for: 0 Performance, 1 Balanced (the default), 2 Quality (see themes/host/early.js).
     public static int Tier { get => Math.Clamp(Get("tier", 1), 0, 2); set => Set("tier", value); }

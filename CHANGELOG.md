@@ -2,6 +2,11 @@
 
 ## [1.6.2]
 
+### Windows
+- An update that doesn't start properly is taken back, as on the Mac. Before an update goes in, Tidewall keeps its own
+  version aside; if the new version's walls aren't up within 3 minutes of it starting, it's stopped and the previous
+  version is put back. A version that fails twice on a PC is skipped there until a newer one comes out.
+
 ### Wind Map
 - Six more places in the region list: Antarctica, the French Southern Lands, Heard and McDonald Islands, South Georgia
   (in a new Antarctica group), the British Indian Ocean Territory and Saint Helena. Every country and territory on the

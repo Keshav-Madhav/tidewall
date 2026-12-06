@@ -19,6 +19,8 @@
     <Copyright>GPL-3.0</Copyright>
     <InvariantGlobalization>true</InvariantGlobalization>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- the update test's broken release: it never says it came up, so the watcher must take it back (never set for a release) -->
+    <DefineConstants Condition="'$(TidewallTestNeverAlive)' == 'true'">$(DefineConstants);TIDEWALL_TEST_NEVER_ALIVE</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

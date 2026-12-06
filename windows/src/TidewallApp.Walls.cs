@@ -57,6 +57,7 @@ internal sealed partial class TidewallApp
             if (!Holds(w)) return;
             if (w == Pending) TakeOver(w);
             failures = 0;
+            app.Updates.CameUp();                                          // (an update's watcher waits for a wall)
             app.Dispatch(false);
         }
 

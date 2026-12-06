@@ -34,7 +34,9 @@ internal static class Program
     static void Main(string[] args)
     {
         // the installer's hooks first (install, update, uninstall): uninstalling also takes Tidewall out of "Start with Windows"
-        VelopackApp.Build().OnBeforeUninstallFastCallback(_ => Uninstalling()).Run();
+        // (no applying a downloaded update as the app starts, Velopack's default: every update goes in through
+        // Updater.Install, with its watcher, or a version that was taken back was put straight back in, unwatched)
+        VelopackApp.Build().SetAutoApplyOnStartup(false).OnBeforeUninstallFastCallback(_ => Uninstalling()).Run();
         Args.Init(args);
         Config.Load();
         Log.Init();

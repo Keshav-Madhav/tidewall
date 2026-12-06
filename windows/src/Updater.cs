@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using Velopack;
 using Velopack.Exceptions;
+using Velopack.Locators;
 using Velopack.Logging;
 using Velopack.Sources;
 
@@ -12,6 +14,9 @@ namespace Tidewall;
 /// locked (or straight away from Settings), then Tidewall starts again. Off in Settings: nothing is checked.
 /// Only a feed signed with Tidewall's update key is believed, and every package is checked against it (SignedSource),
 /// as the Mac checks its update.json: GitHub's TLS alone used to be all that stood between a release and every PC.
+/// And as on the Mac, a version whose walls don't come up is taken back: before an update is applied, this version's
+/// package is kept and a watcher started (WatchScript); the new one writes update-alive once a wall is ready, and if
+/// it doesn't within 3 minutes of starting, the watcher puts this version back. A version that failed twice is skipped.
 internal sealed class Updater
 {
     const string Repo = "https://github.com/Keshav-Madhav/tidewall";
@@ -29,8 +34,16 @@ internal sealed class Updater
     public long Checked { get; private set; }
     public event Action? Changed;
 
+    static string Alive => Path.Combine(Config.DataDir, "update-alive");
+    static string Result => Path.Combine(Config.DataDir, "update-result");
+    static string RollbackDir => Path.Combine(Config.DataDir, "rollback");
+#if !TIDEWALL_TEST_NEVER_ALIVE
+    bool cameUp;
+#endif
+
     public Updater()
     {
+        ReadLastInstall();
         try
         {
             // tests: TIDEWALL_UPDATE_SOURCE=<folder> takes updates from a local folder of packages instead of GitHub
@@ -58,7 +71,13 @@ internal sealed class Updater
             found = await manager.CheckForUpdatesAsync();
             Checked = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             if (found == null) { Set("current"); return; }
+            if (Config.UpdateFailures(found.TargetFullRelease.Version.ToString()) > 1)
+            {
+                Log.Write($"update: {found.TargetFullRelease.Version} didn't start here twice; waiting for a newer one");
+                found = null; Set("current"); return;
+            }
             Log.Write($"update: {found.TargetFullRelease.Version} found");
+            KeepThisVersion();                                            // (before the download: it deletes older packages)
             Set("downloading");
             await manager.DownloadUpdatesAsync(found);
             ready = found;
@@ -74,8 +93,129 @@ internal sealed class Updater
     {
         if (manager == null || ready == null) return;
         Log.Write($"update: installing {ready.TargetFullRelease.Version}");
+        WatchForComingUp(ready.TargetFullRelease.Version.ToString());
         manager.ApplyUpdatesAndRestart(ready, ["--background"]);
     }
+
+    /// A wall is up: an update's watcher waits for this before it lets go of the version it could put back.
+    public void CameUp()
+    {
+#if !TIDEWALL_TEST_NEVER_ALIVE   // (a test build of a release that never comes up: windows/pack.sh … -p:TidewallTestNeverAlive=true)
+        if (cameUp) return;
+        cameUp = true;
+        try { File.WriteAllText(Alive, Config.Version); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"update: can't say this copy is up ({e.Message})"); }
+#endif
+    }
+
+    /// What the last update's watcher found (it leaves update-result): taken in, or put back.
+    void ReadLastInstall()
+    {
+        try
+        {
+            if (!File.Exists(Result)) return;
+            var parts = File.ReadAllText(Result).Trim().Split(' ');
+            File.Delete(Result);
+            if (parts.Length != 2) return;
+            if (parts[0] == "ok") { Log.Write($"update: {parts[1]} installed"); return; }
+            Config.RecordUpdateFailure(parts[1]);
+            Error = $"Version {parts[1]} didn't start on this PC, so Tidewall went back to {Config.Version}.";
+            Log.Write($"update: installing {parts[1]} didn't work ({parts[0]}); keeping {Config.Version}");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"update: the last result can't be read ({e.Message})"); }
+    }
+
+    static string Previous => Path.Combine(RollbackDir, "previous.nupkg");
+    static string PreviousVersion => Path.Combine(RollbackDir, "previous.version");
+
+    /// Before an update downloads (Velopack deletes the other packages once it has the new one), this version's own
+    /// package is copied aside, to put back if the new version doesn't come up. Without it, updates still go in, as
+    /// before: just without a way back.
+    static void KeepThisVersion()
+    {
+        try
+        {
+            if (File.Exists(Previous) && File.Exists(PreviousVersion) && File.ReadAllText(PreviousVersion).Trim() == Config.Version) return;   // (kept already)
+            var loc = VelopackLocator.Current;
+            var mine = loc.GetLocalPackages().FirstOrDefault(a => a.Type == VelopackAssetType.Full && a.Version.ToString() == Config.Version);
+            string? src = mine?.FileName is { Length: > 0 } f && loc.PackagesDir is { Length: > 0 } pd ? Path.Combine(pd, f) : null;
+            if ((src == null || !File.Exists(src)) && loc.PackagesDir is { Length: > 0 } dir && Directory.Exists(dir))   // (the installer's own name for it)
+                src = Directory.EnumerateFiles(dir, $"*-{Config.Version}-*full.nupkg").Concat(Directory.EnumerateFiles(dir, $"*-{Config.Version}-full.nupkg")).FirstOrDefault();
+            if (src == null || !File.Exists(src)) { Log.Write($"update: no package of {Config.Version} here to go back to"); return; }
+            Directory.CreateDirectory(RollbackDir);
+            File.Copy(src, Previous, overwrite: true);
+            File.WriteAllText(PreviousVersion, Config.Version);
+            Log.Write($"update: {Config.Version} kept to go back to ({Path.GetFileName(src)})");
+        }
+        catch (Exception e) { Log.Write($"update: {Config.Version} not kept to go back to ({e.Message})"); }
+    }
+
+    /// As an update goes in: a watcher, outside the app's folder (Update.exe stops whatever runs from there), puts this
+    /// version back if the new one doesn't come up.
+    static void WatchForComingUp(string v)
+    {
+        try
+        {
+            if (!File.Exists(Previous) || !File.Exists(PreviousVersion) || File.ReadAllText(PreviousVersion).Trim() != Config.Version
+                || VelopackLocator.Current.RootAppDir is not { Length: > 0 } root)
+            { Log.Write($"update: installing {v} without a way back (no package of {Config.Version} kept)"); return; }
+            if (File.Exists(Alive)) File.Delete(Alive);
+            if (File.Exists(Result)) File.Delete(Result);
+            var script = Path.Combine(RollbackDir, "watch.ps1");
+            File.WriteAllText(script, WatchScript);
+            var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
+            { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = RollbackDir };
+            foreach (var a in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script,
+                                      "-V", v, "-AppPid", Environment.ProcessId.ToString(), "-Root", root, "-Data", Config.DataDir })
+                psi.ArgumentList.Add(a);
+            using var p = Process.Start(psi);
+            Log.Write($"update: a watcher waits for {v} to come up, with {Config.Version} kept to go back to");
+        }
+        catch (Exception e) { Log.Write($"update: no watcher ({e.Message}); installing {v} anyway"); }
+    }
+
+    /// The watcher (powershell.exe, so it isn't stopped with the app): as the Mac's install helper does
+    /// (Sources/Update/InstallScript.swift), it waits for this copy to go, then for the new version's update-alive,
+    /// 3 minutes from its start (5 for it to start at all); without it, stops the new version, applies the kept package
+    /// with Update.exe, starts Tidewall again and leaves the outcome in update-result for that launch to read. Came up:
+    /// the kept package goes (put back, it stays: the next try at that update keeps the same one).
+    const string WatchScript = """
+        param([string]$V, [int]$AppPid, [string]$Root, [string]$Data)
+        $ok = Join-Path $Data 'update-alive'; $res = Join-Path $Data 'update-result'; $dir = Join-Path $Data 'rollback'
+        $prev = Join-Path $dir 'previous.nupkg'; $log = Join-Path $dir 'watch.log'
+        function Note($s) { try { Add-Content -LiteralPath $log -Value ('{0:yyyy-MM-dd HH:mm:ss}Z {1}' -f (Get-Date).ToUniversalTime(), $s) } catch { } }
+        function Report($s) { Set-Content -LiteralPath $res -Value $s -Encoding ascii; Note $s }
+        function Mine { Get-Process Tidewall -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) } }
+        function Up { (Test-Path -LiteralPath $ok) -and (((Get-Content -LiteralPath $ok -Raw -ErrorAction SilentlyContinue) -replace '\s', '') -eq $V) }
+        Note "watching for $V (pid $AppPid going)"
+        for ($i = 0; $i -lt 600 -and (Get-Process -Id $AppPid -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 200 }
+        $started = $null
+        for ($i = 0; $i -lt 2400; $i++) {
+          if (Up) { Remove-Item -LiteralPath $prev, (Join-Path $dir 'previous.version') -Force -ErrorAction SilentlyContinue; Report "ok $V"; exit 0 }
+          if (-not $started -and (Mine)) { $started = Get-Date; Note "$V started" }
+          if ($started -and ((Get-Date) - $started).TotalMinutes -ge 3) { break }
+          if (-not $started -and $i -ge 1500) { break }
+          Start-Sleep -Milliseconds 200
+        }
+        Note "$V didn't come up: putting the previous version back"
+        Mine | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 1
+        $outcome = 'rollbackfailed'
+        if (Test-Path -LiteralPath $prev) {
+          # a copy is applied (Update.exe takes the package it's given away): the kept one stays for a second try
+          $apply = Join-Path $dir 'apply.nupkg'
+          Copy-Item -LiteralPath $prev -Destination $apply -Force
+          $p = Start-Process -FilePath (Join-Path $Root 'Update.exe') -ArgumentList @('--silent', 'apply', '--norestart', '--package', "`"$apply`"") -Wait -PassThru -WindowStyle Hidden
+          Note "Update.exe apply exited $($p.ExitCode); kept: $(Test-Path -LiteralPath $prev)"
+          Remove-Item -LiteralPath $apply -Force -ErrorAction SilentlyContinue
+          if ($p.ExitCode -eq 0) { $outcome = 'rolledback' }
+        }
+        # the version taken back leaves no package behind: nothing for Velopack to take for an update still to apply
+        Get-ChildItem -LiteralPath (Join-Path $Root 'packages') -Filter "*-$V-*.nupkg" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+        Get-ChildItem -LiteralPath (Join-Path $Root 'packages') -Filter "*-$V-full.nupkg" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+        Report "$outcome $V"
+        Start-Process -FilePath (Join-Path $Root 'current\Tidewall.exe') -ArgumentList '--background'
+        """;
 
     /// The screen just locked: a good moment, nobody is looking at the wallpaper.
     public void Locked() { if (Config.AutoUpdate && ready != null) Install(); }
