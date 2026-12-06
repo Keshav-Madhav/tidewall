@@ -18,6 +18,11 @@ extension Timer {
   }
 }
 
+extension CGEventType {
+  /// Any input at all (kCGAnyInputEventType, ~0, which Swift doesn't import), for the seconds since the last of it.
+  static let anyInput = CGEventType(rawValue: ~0)!
+}
+
 extension NSImage {
   @discardableResult
   func writePNG(to path: String) -> Bool {

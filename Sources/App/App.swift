@@ -128,7 +128,7 @@ final class App: NSObject, NSApplicationDelegate {
       guard let self else { return }
       tick += 1
       if tick % 60 == 1 { checkPower() }
-      let quiet = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+      let quiet = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .anyInput)
       memoryTick(tick, quiet: quiet)
       let limit = testLimit ?? Cfg.idleMinutes * 60
       let rest = limit > 0 && quiet > limit

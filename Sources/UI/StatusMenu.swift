@@ -211,7 +211,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         return
       }
       if let why = LoginItem.set(!LoginItem.enabled) {
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         let a = NSAlert()
         a.messageText = why
         a.runModal()

@@ -43,7 +43,7 @@ final class AppWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNav
       keepBehind(w)
     } else {
       window?.makeKeyAndOrderFront(nil)
-      NSApp.activate(ignoringOtherApps: true)
+      NSApp.activate()
     }
     guard let page else { return }
     if fresh {

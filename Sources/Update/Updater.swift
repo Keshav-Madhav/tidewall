@@ -492,7 +492,7 @@ final class Updater {
       return
     }
     #endif
-    NSApp.activate(ignoringOtherApps: true)
+    NSApp.activate()
     ScriptThread.run { [weak self] in
       var error: NSDictionary?
       _ = NSAppleScript(source: source)?.executeAndReturnError(&error)
@@ -509,7 +509,7 @@ final class Updater {
   }
 
   private func tell(_ title: String, _ body: String) {
-    NSApp.activate(ignoringOtherApps: true)
+    NSApp.activate()
     let alert = NSAlert()
     alert.messageText = title
     alert.informativeText = body

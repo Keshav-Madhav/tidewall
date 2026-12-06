@@ -104,6 +104,8 @@ private func settleWithOtherCopies(of id: String) {
   let others = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { $0.processIdentifier != getpid() }
   guard !others.isEmpty else { return }
   guard others.allSatisfy({ Updater.newer(Cfg.version, than: bundleVersion($0)) }) else {
+    // (macOS 14 activates cooperatively: the copy you just opened hands its turn to the running one, whose window comes up)
+    NSApplication.shared.yieldActivation(to: others[0])
     DistributedNotificationCenter.default().postNotificationName(.init("app.tidewall.show"), object: nil, userInfo: nil,
                                                                  deliverImmediately: true)
     exit(0)
