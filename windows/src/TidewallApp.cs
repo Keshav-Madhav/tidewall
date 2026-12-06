@@ -167,7 +167,8 @@ internal sealed partial class TidewallApp : ApplicationContext
             w.SendDeskIcons(deskIcons, WorldFor(w));
             // nothing of the wall shows but behind the taskbar (a maximised window, a full-screen app): it rests, as on a Mac
             bool covered = !live && Covered.IsCovered(w.Screen.WorkingArea, windows.Select(t => t.Bounds));
-            if (covered) coveredSince.TryAdd(w, DateTime.UtcNow); else coveredSince.Remove(w);
+            // (just covered: a picture of it now, while it still draws, for when it's let go)
+            if (covered) { if (coveredSince.TryAdd(w, DateTime.UtcNow)) w.KeepStill(); } else coveredSince.Remove(w);
             bool rest = Resting || covered;
             // windows off: it carries on as if they weren't there. A wall that comes up resting lays itself out round the
             // windows once first, then rests (as on the Mac), rather than resting on an empty desk
@@ -225,14 +226,17 @@ internal sealed partial class TidewallApp : ApplicationContext
         bool away = Config.Paused || locked || asleep || displaysOff || power.Paused;
         if (away || idle)
         {
-            restSince ??= DateTime.UtcNow;
-            if (!released && (DateTime.UtcNow - restSince.Value).TotalSeconds >= (away ? 90 : 600))
+            // (just rested: a picture of each wall now, while the screen still shows it, for when they're let go)
+            if (restSince == null) { restSince = DateTime.UtcNow; foreach (var w in walls) w.KeepStill(); }
+            if (!released && (DateTime.UtcNow - restSince!.Value).TotalSeconds >= (away ? 90 : 600))
             {
                 released = true;
                 Log.Write("away a while: the walls let go");
                 foreach (var slot in slots) slot.DropPending();
                 foreach (var w in walls) _ = w.FreezeAsync();
             }
+            // let go, but a wall still a page (it wasn't ready then, or gave no picture): tried again (each a minute apart)
+            else if (released) foreach (var w in walls) if (!w.Frozen && w.Ready && w.LaidOut) _ = w.FreezeAsync();
         }
         else
         {
@@ -251,7 +255,7 @@ internal sealed partial class TidewallApp : ApplicationContext
             if (w.Frozen) { if (!Covered.IsCovered(w.Screen.WorkingArea, rects)) ReplaceWall(w); continue; }
             // as on the Mac: under a full-screen app (the taskbar hidden too) it lets go after 15 s, under maximised windows 30 s
             double after = Covered.IsCovered(w.Screen.Bounds, rects) ? 15 : 30;
-            if (coveredSince.TryGetValue(w, out var since) && (DateTime.UtcNow - since).TotalSeconds >= after) { coveredSince.Remove(w); _ = w.FreezeAsync(); }
+            if (coveredSince.TryGetValue(w, out var since) && (DateTime.UtcNow - since).TotalSeconds >= after) _ = w.FreezeAsync();   // (once: it keeps itself from trying again soon)
         }
     }
 

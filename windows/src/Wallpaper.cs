@@ -192,7 +192,7 @@ internal sealed class Wallpaper : Form
         switch (body)
         {
             case "ready":
-                Ready = true; Seen = true;
+                Ready = true; Seen = true; readyAt = DateTime.UtcNow;
                 lastWindows = lastIcons = lastDesk = lastDeskIcons = lastArea = "";
                 SendDesk();
                 Send($"{{\"t\":\"me\",\"seed\":{Config.Seed}}}");
@@ -308,7 +308,7 @@ internal sealed class Wallpaper : Form
         if (!moved || IsDisposed || !IsHandleCreated) return;
         DesktopLayer.Move(Handle, d.Bounds);
         if (!Ready) return;
-        LaidOut = false;
+        LaidOut = false; still = null;
         if (Paused) { Paused = false; Send("{\"t\":\"pause\",\"v\":false}"); }
     }
 
@@ -316,6 +316,7 @@ internal sealed class Wallpaper : Form
     {
         if (on == Paused) return;
         Paused = on;
+        if (!on) { still = null; freezeFailedAt = null; freezeFailures = 0; }   // (woken: the picture kept is out of date)
         Send(on ? "{\"t\":\"pause\",\"v\":true}" : "{\"t\":\"pause\",\"v\":false}");
     }
 
@@ -358,7 +359,9 @@ internal sealed class Wallpaper : Form
             if (Native.SystemParametersInfo(0x73, path.Capacity, path, 0) && File.Exists(path.ToString()))   // SPI_GETDESKWALLPAPER
             {
                 using var f = File.OpenRead(path.ToString());
+                var was = BackgroundImage;
                 BackgroundImage = Image.FromStream(new MemoryStream(ReadAll(f)));
+                was?.Dispose();
                 BackgroundImageLayout = ImageLayout.Zoom;
             }
             BackColor = ColorTranslator.FromWin32(Native.GetSysColor(1));                 // COLOR_DESKTOP: a plain-colour desktop, and round the picture
@@ -382,29 +385,94 @@ internal sealed class Wallpaper : Form
         _ = web.CoreWebView2?.ExecuteScriptAsync("{const e=document.documentElement;if(e&&e.style.opacity==='0'&&!e.getAnimations().length)e.style.opacity=''}");
     }
 
-    public async Task FreezeAsync()
+    byte[]? still;                       // a picture of the page taken at a good moment, for when it's let go
+    DateTime readyAt;
+    bool freezing;
+    DateTime? freezeFailedAt;
+    int freezeFailures;
+
+    /// A picture of the page as it is now, kept for when it's let go: taken the moment it's covered or rests, while it
+    /// still draws, as the Mac does. (Taken 15, 30 or 90 s later, under a window or with the screen locked, it could
+    /// come back blank, or never.) Kept only while the page rests: woken, it's out of date.
+    public async void KeepStill()
     {
-        if (Frozen || web.CoreWebView2 == null) return;
-        Frozen = true;
+        if (!Ready || Frozen || (DateTime.UtcNow - readyAt).TotalSeconds < 5) return;   // (a page covered since it opened has nothing worth keeping)
+        var png = await CaptureAsync();
+        if (png != null && Ready && Paused && !IsDisposed) still = png;
+    }
+
+    /// The page as it is now (PNG), or nothing if it can't give one within 3 s.
+    async Task<byte[]?> CaptureAsync()
+    {
+        if (web.IsDisposed || web.CoreWebView2 is not { } core) return null;
+        var png = new MemoryStream();
         try
         {
-            using var png = new MemoryStream();
-            await web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, png);
-            BackgroundImage = Image.FromStream(new MemoryStream(png.ToArray()));
-            BackgroundImageLayout = ImageLayout.Stretch;
+            var shot = core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, png);
+            if (await Task.WhenAny(shot, Task.Delay(3000)) != shot) { Log.Write($"[{theme}] no picture of the page within 3 s"); return null; }
+            await shot;
+            return png.Length > 0 ? png.ToArray() : null;
         }
-        catch (Exception e)
+        catch (Exception e) { Log.Write($"[{theme}] no picture of the page ({e.Message})"); return null; }
+    }
+
+    /// A still picture from a page's PNG, on its own (not tied to the stream), or nothing if it's one flat colour (a page
+    /// that didn't draw for the picture: shown, it would flash blank when the page came back).
+    static Bitmap? Decode(byte[] png)
+    {
+        try
         {
-            // no picture of your own desktop to stand in: the page stays (paused) rather than something that isn't
-            // yours (the theme's thumbnail has demo windows on it) or a blank
-            Log.Write($"[{theme}] no still picture ({e.Message}): the page stays, paused");
-            Frozen = false;
-            return;
+            using var ms = new MemoryStream(png);
+            using var src = new Bitmap(ms);
+            var first = src.GetPixel(src.Width / 18, src.Height / 18);
+            bool varied = false;
+            for (int i = 0; i < 9 && !varied; i++)
+                for (int j = 0; j < 9 && !varied; j++)
+                    varied = src.GetPixel(src.Width * (2 * i + 1) / 18, src.Height * (2 * j + 1) / 18) != first;
+            if (!varied) return null;
+            var copy = new Bitmap(src.Width, src.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            using (var g = Graphics.FromImage(copy)) { g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy; g.DrawImage(src, new Rectangle(0, 0, src.Width, src.Height)); }
+            return copy;
         }
-        Ready = false;
-        Controls.Remove(web);
-        web.Dispose();
-        Log.Write($"[{theme}] let go on {Screen.Name}: a still picture stands in");
+        catch (Exception) { return null; }
+    }
+
+    public async Task FreezeAsync()
+    {
+        if (Frozen || freezing || !Ready || web.IsDisposed || web.CoreWebView2 == null) return;
+        // (tried a moment ago: again after 1, 2, 4 … 16 minutes, until it wakes)
+        if (freezeFailedAt is { } f && (DateTime.UtcNow - f).TotalMinutes < (1 << Math.Min(freezeFailures - 1, 4))) return;
+        freezing = true;
+        try
+        {
+            var png = still ?? await CaptureAsync();
+            var image = png == null ? null : Decode(png);
+            if (IsDisposed) { image?.Dispose(); return; }
+            if (image == null)
+            {
+                // no picture of your own desktop to stand in: the page stays (paused) rather than something that isn't
+                // yours (the theme's thumbnail has demo windows on it) or a blank
+                freezeFailedAt = DateTime.UtcNow; freezeFailures++; still = null;
+                Log.Write($"[{theme}] no still picture{(png == null ? "" : " (it came back blank)")}: the page stays, paused");
+                return;
+            }
+            var old = BackgroundImage;
+            BackgroundImage = image;
+            BackgroundImageLayout = ImageLayout.Stretch;
+            old?.Dispose();
+            Frozen = true; Ready = false; still = null;
+            Controls.Remove(web);
+            web.Dispose();
+            Log.Write($"[{theme}] let go on {Screen.Name}: a still picture stands in");
+        }
+        finally { freezing = false; }
+    }
+
+    /// The pictures (a still, the wallpaper it faded in over) go with the wall, not whenever the collector gets to them.
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) { var b = BackgroundImage; BackgroundImage = null; b?.Dispose(); still = null; }
+        base.Dispose(disposing);
     }
 
     public async Task SnapshotAsync(string path)
