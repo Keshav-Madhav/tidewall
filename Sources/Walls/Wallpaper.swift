@@ -126,6 +126,7 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
   }
 
   func close() {
+    for line in logLines.flush() { log("[\(screenID)] \(line)") }
     Wallpaper.live.remove(web)
     web.stopLoading()
     window.orderOut(nil)

@@ -83,4 +83,11 @@ final class LineLimiter {
     out.append(more > 0 ? "\(line) (repeated \(more) times since it was last logged)" : line)
     return out
   }
+
+  /// The counts still owed (the page is going): one line for each line repeated since it was last logged.
+  func flush() -> [String] {
+    defer { seen = [:]; dropped = 0 }
+    return seen.filter { $0.value.more > 0 }.map { "(repeated \($0.value.more) times since it was last logged) \($0.key)" }
+      + (dropped > 0 ? ["(\(dropped) more lines left out in the last minute)"] : [])
+  }
 }
