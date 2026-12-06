@@ -209,7 +209,7 @@ function floor(c, i) {                         // how far below the top edge col
   const R = c.rad || RAD, dx = Math.min(i * COL, c.w - i * COL); if (dx >= R) return s;
   const t = R - Math.max(0, dx); return s + R - Math.sqrt(Math.max(0, R * R - t * t));
 }
-let cur = [], liveUntil = 0, orphans = [], settled = false;
+let cur = [], liveUntil = 0, settled = false;
 // a window that goes (Show Desktop, minimised, another Space) and comes back gets its snow back, not a bare top
 const away = [];
 function makeCols(w, from) { const n = Math.max(2, Math.ceil(w / COL) + 1), c = new Float32Array(n);
@@ -344,7 +344,7 @@ function stepSnow(dt, now) {
     c.x = nx; c.y = ny; if (c.y > H + 20) c.life = 0;
   }
   for (let i = clumps.length - 1; i >= 0; i--) if (clumps[i].life <= 0) clumps.splice(i, 1);
-  // drifts settle; orphans melt away. Ten times a second, not every frame: they change over
+  // drifts settle. Ten times a second, not every frame: they change over
   // seconds, and the slump and the mesh were most of what the wall cost at rest (every frame while a window moves)
   const dragging = now < liveUntil;
   upkeepDt += dt;
@@ -367,8 +367,6 @@ function stepSnow(dt, now) {
   if (!gWant || gWant.length !== ground.length) { gWant = new Float32Array(ground.length); for (let i = 0; i < ground.length; i++) gWant[i] = 26 * (.55 + .9 * vnoise(i * .025, 11)); }
   for (let i = 0; i < ground.length; i++) if (ground[i] < gWant[i]) ground[i] = Math.min(gWant[i], ground[i] + ud * .45);
   relax(ground, 70);
-  for (const o of orphans) { o.melt += ud; const os = Math.exp(-ud / 14); for (let i = 0; i < o.cols.length; i++) o.cols[i] *= os; relax(o.cols, 34); }
-  orphans = orphans.filter(o => o.cols.some(v => v > .3));
 }
 // the pointer as a plough: moving through snow it scoops up what's under it and heaps it just ahead (the slump then
 // settles the heap); a quick flick throws what it scooped instead, as clumps along the flick. A pointer at rest, or
@@ -524,7 +522,6 @@ function render() {
       const o = m * 3; dArr[o] = px; dArr[o + 1] = base ?? fy + .5; dArr[o + 2] = 0; dArr[o + 3] = px; dArr[o + 4] = fy - d - 1.2; dArr[o + 5] = d > .3 ? 1 : 0; m += 2; }   /* 1 at the crest: the shader feathers it */
     strips.push([start, m - start]); };
   for (const c of cur) if (c.cols.some(v => v > .2)) add(c.cols, c.x, c.y, c);
-  for (const o of orphans) add(o.cols, o.x, o.y, o);
   add(ground, 0, GB(), null, H + 2);                                // deep snow from the screen's bottom edge up to the bank's crest
   gl.bindBuffer(gl.ARRAY_BUFFER, dBuf); gl.bufferData(gl.ARRAY_BUFFER, dArr.subarray(0, Math.max(1, m) * 3), gl.DYNAMIC_DRAW); dStrips = strips; }
   if (dStrips.length) { gl.useProgram(DRIFT); gl.uniform2f(U(DRIFT, 'uRes'), W, H); gl.bindVertexArray(dVao);

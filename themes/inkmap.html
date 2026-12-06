@@ -952,13 +952,6 @@ const wakeImg = (() => { const c = document.createElement('canvas'), k = deviceP
   x.lineWidth = .6; x.beginPath(); x.moveTo(16, 8); x.quadraticCurveTo(9, 6, 4, 5.5); x.moveTo(16, 8); x.quadraticCurveTo(9, 10, 4, 10.5); x.stroke();
   return c.toDataURL(); })();
 let liveWake = 0;
-function wakeMark(px, py, ang) {
-  if (liveWake > 40) return;
-  const img = document.createElement('img'); img.src = wakeImg; img.className = 'wake'; img.width = 26; img.height = 16;
-  img.style.transform = `translate3d(${(px - 13).toFixed(1)}px,${(py - 8).toFixed(1)}px,0) rotate(${(ang * 57.2958).toFixed(1)}deg)`;
-  img.addEventListener('animationend', () => { img.remove(); liveWake--; });
-  document.body.insertBefore(img, boat); liveWake++;
-}
 const B = { x: 0, y: 0, vx: 0, vy: 0, flip: 1, flipT: 1, tilt: 0, dist: 0, on: false };
 const inkWake = DLWake('rgba(58,42,28,0.75)', 0.9, 1.8, 13);
 let cursor = null;
