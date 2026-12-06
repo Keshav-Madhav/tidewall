@@ -23,6 +23,12 @@ internal sealed partial class TidewallApp : ApplicationContext
     int ticks;
     public PowerState Power => power;
     bool Resting => Config.Paused || locked || idle || asleep || displaysOff || power.Paused;
+    /// Whether every wall rests, for the Settings window: and why, the first that holds of paused (by you), battery
+    /// (Settings ▸ On battery ▸ Pause), idle, locked, asleep (the PC, or its displays); "" while they draw. (A wall
+    /// resting only because a window covers it isn't counted: the others may draw.)
+    public bool IsResting => Resting;
+    public string RestReason => Config.Paused ? "paused" : power.Paused ? "battery" : idle ? "idle" : locked ? "locked" : asleep || displaysOff ? "asleep" : "";
+    string lastRestReason = "";
     Point lastPointer = new(-1, -1);
     Wallpaper? pointerWall;
 
@@ -181,6 +187,8 @@ internal sealed partial class TidewallApp : ApplicationContext
         // nothing to follow the pointer for: no ticks at all (it ran 60 times a second all day, paused or not)
         pointer.Enabled = walls.Any(w => w.Ready && !w.Paused && w.WantsCursor) && !Resting;
         tracker.Resting = deskIcons.Resting = Resting;
+        // the Settings window shows whether the walls rest, and why: told again whenever that changes
+        if (RestReason != lastRestReason) { lastRestReason = RestReason; settings?.PushState(); }
     }
 
     readonly ExplorerWatch explorerWatch;

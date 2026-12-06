@@ -143,7 +143,10 @@ internal sealed class SettingsWindow : Form
                 ["reactWindows"] = Config.ReactWindows, ["reactStage"] = true, ["reactWidgets"] = true, ["reactCursor"] = Config.ReactCursor,
                 ["idleMinutes"] = Config.IdleMinutes > 0 ? Config.IdleMinutes : 0, ["battery"] = Config.Battery,
                 ["onBattery"] = app.Power.OnBattery, ["lowPower"] = app.Power.Saver,
+                ["resting"] = app.IsResting, ["restReason"] = app.RestReason,
             },
+            // whether the walls rest now, and why ("paused", "battery", "idle", "locked", "asleep"; "" while they draw)
+            ["resting"] = app.IsResting, ["restReason"] = app.RestReason,
             ["update"] = new JsonObject { ["s"] = app.Updates.State, ["v"] = app.Updates.Version, ["err"] = app.Updates.Error, ["checked"] = app.Updates.Checked,
                 ["notes"] = app.Updates.Notes, ["auto"] = Config.AutoUpdate, ["admin"] = false },   // (installed per user: never an administrator's password)
             ["newNotes"] = Config.HasNewNotes, ["notesSeen"] = Config.NotesSeen ?? "",
