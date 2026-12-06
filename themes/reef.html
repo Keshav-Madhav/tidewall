@@ -22,6 +22,8 @@
          /* a moved icon's pad drifts over to it; a new one opens out of the water, a gone one sinks back */
          transition: opacity .9s ease, scale .9s ease, translate 1.6s cubic-bezier(.45, 0, .25, 1), width 1.2s ease, height 1.2s ease; }
   @keyframes padsway { from { rotate: calc(var(--r) - 2.5deg); } to { rotate: calc(var(--r) + 2.5deg); } }
+  /* paused: the pads hold still too (the compositor swayed them at the display's full rate through every pause) */
+  body.paused .pad { animation-play-state: paused; }
 </style>
 </head>
 <body>
@@ -905,7 +907,8 @@ let touched = [], reefWins = [];
 function stepSites(dt) {
   // (a window that covers the whole display is a maximised one: it grows no reef, so letting go of it shows the
   // lagoon as it was instead of a screen of rock dying back)
-  reefWins = wins.filter(w => w.alive && w.w * w.h < .9 * SW * SH); if (reefWins.length > 32) reefWins = reefWins.sort((a, b) => b.w * b.h - a.w * a.h).slice(0, 32);
+  const homeArea = w => { let best = 0, a = SW * SH; for (const f of Span.frames()) { const o = Math.max(0, Math.min(w.x + w.w, f[0] + f[2]) - Math.max(w.x, f[0])) * Math.max(0, Math.min(w.y + w.h, f[1] + f[3]) - Math.max(w.y, f[1])); if (o > best) { best = o; a = f[2] * f[3]; } } return a; };
+  reefWins = wins.filter(w => w.alive && w.w * w.h < .9 * homeArea(w)); if (reefWins.length > 32) reefWins = reefWins.sort((a, b) => b.w * b.h - a.w * a.h).slice(0, 32);
   // re-target only when a window has actually moved
   let key = ''; for (const w of reefWins) key += (w.x | 0) + ',' + (w.y | 0) + ',' + (w.w | 0) + ',' + (w.h | 0) + (w.sm ? 's' : '') + (w.qa ? (w.qa[1] | 0) + ',' + (w.qa[3] | 0) + ',' + (w.qa[5] | 0) + ',' + (w.qa[7] | 0) : '') + ';';   // (a card's corners: its turn)
   if (key !== siteKey) {
@@ -1442,7 +1445,14 @@ function loop0(now) {
 function build() { SW = innerWidth; SH = innerHeight; W = Span.uw; H = Span.uh; OX = Span.x; OY = Span.y; K = devicePixelRatio;
   walls = Span.gaps(); buildTargets(); }
 let deskKey = '';
-function rebuildWorld() { remote = null; build(); makeFloor(); paintSand(); makeSites(); makeFish(); siteKey = ''; instant = true; for (const sc of schools) sc.home = null; if (lastWinMsg) handle(lastWinMsg); }
+function keepFish(oldKoi, oldSchools) {
+  const inWorld = (x, y) => x > -20 && y > -20 && x < W + 20 && y < H + 20;
+  koi.forEach((k, i) => { const o = oldKoi[i]; if (o && inWorld(o.x, o.y)) Object.assign(k, { x: o.x, y: o.y, ang: o.ang, av: o.av, v: o.v, sp: o.sp, ph: o.ph, fin: o.fin, wob: o.wob, feed: o.feed, nib: o.nib, wake: o.wake, scare: o.scare, flee: o.flee }); });
+  schools.forEach((sc, j) => { const o = oldSchools[j]; if (!o || o.kind !== sc.kind) return; Object.assign(sc, { t: o.t, dir: o.dir, tx: o.tx, ty: o.ty, wx: o.wx });
+    sc.fish.forEach((f, i) => { const g = o.fish[i]; if (g && inWorld(g.x, g.y)) Object.assign(f, { x: g.x, y: g.y, vx: g.vx, vy: g.vy, ang: g.ang, ph: g.ph, sp: g.sp }); }); });
+  koiOrder = koi.slice().sort((a, b) => b.dz - a.dz);
+}
+function rebuildWorld() { remote = null; const oldKoi = koi, oldSchools = schools; build(); makeFloor(); paintSand(); makeSites(); makeFish(); keepFish(oldKoi, oldSchools); siteKey = ''; instant = true; for (const sc of schools) sc.home = null; if (lastWinMsg) handle(lastWinMsg); }
 let lastWinMsg = null;
 /* ======================= lily pads: one under each desktop icon ======================= */
 // drawn once (two shapes), then each pad is a picture the compositor turns gently; opaque green under the icon and its
@@ -1532,7 +1542,7 @@ function stripShape(w, q, l, t, r, b) {
   w.qn = []; for (const k of o) w.qn.push((q[k * 2] - l) / (r - l), (q[k * 2 + 1] - t) / (b - t));
 }
 const handle = m => {
-  if (m.t === 'pause') { paused = !!m.v; Span.paused(paused); if (!paused) wake(); return; }
+  if (m.t === 'pause') { paused = !!m.v; document.body.classList.toggle('paused', paused); Span.paused(paused); if (!paused) wake(); return; }
   if (m.t === 'desk') { const k = JSON.stringify([m.x, m.y, m.uw, m.uh, m.fr]); if (k === deskKey) return; deskKey = k; Span.desk(m); rebuildWorld(); return; }
   if (m.t === 'cursor') { const x = m.x / K + OX, y = m.y / K + OY; curAt(x, y, -1, m.w); Span.post('cur', { x, y, w: m.w ? 1 : 0 }); return; }   // (w: the pointer is over a window)
   if (m.t === 'cursorOff') { if (curFrom === -1) { cur.on = false; Span.post('curoff', {}); } return; }
