@@ -716,7 +716,19 @@ function drawSettings() {
     (S.settings.onBattery ? ' Your Mac is on battery now.' : S.settings.lowPower ? ' Low Power Mode is on now.' : '');
   drawLive();
 }
-function drawLive() { const p = !!S.settings.paused; $('#liveDot').classList.toggle('off', p); $('#liveTxt').textContent = p ? 'Paused' : (S.displays.length > 1 ? `Live on ${S.displays.length} displays` : 'Live'); $('#pauseBtn').textContent = p ? 'Resume' : 'Pause'; }
+/* Live, or resting and why. The host says so in settings.resting / settings.restReason ("paused", "battery", "lowpower",
+   "idle", "locked", "asleep"); a host that doesn't (before 1.6.1) only says whether you paused. Your own Pause is
+   shown at once, before the host's next push. */
+const RESTING = { paused: 'Paused', battery: 'Resting: on battery', lowpower: () => WIN() ? 'Resting: Battery saver' : 'Resting: Low Power Mode',
+  idle: 'Resting: you’re away', locked: 'Resting: screen locked', asleep: 'Resting: displays asleep' };
+function drawLive() {
+  const st = S.settings || {}, p = !!st.paused, why = p ? 'paused' : (st.restReason ?? S.restReason ?? '');
+  const resting = p || (!!(st.resting ?? S.resting) && why !== 'paused');   // (resumed here: the host hasn't caught up yet)
+  const say = RESTING[why] || 'Resting';
+  $('#liveDot').classList.toggle('off', resting);
+  $('#liveTxt').textContent = resting ? (typeof say === 'function' ? say() : say) : (S.displays.length > 1 ? `Live on ${S.displays.length} displays` : 'Live');
+  $('#pauseBtn').textContent = p ? 'Resume' : 'Pause';
+}
 $('#iconsNote').addEventListener('click', e => { if (e.target.closest('#iconsFix')) { e.preventDefault(); send({ t: 'openAutomation' }); } });
 $('#pauseBtn').addEventListener('click', e => { e.stopPropagation();   // (it sits in the Now card, whose click goes to Walls)
   S.settings.paused = !S.settings.paused; send({ t: 'set', key: 'paused', value: S.settings.paused }); drawSettings(); });
