@@ -64,10 +64,29 @@ internal sealed class DeskIcons : IDisposable
         work.Add(() =>
         {
             (List<Rectangle>, List<Rectangle>)? found = null;
-            try { found = ItemRects(list); }
-            catch (Exception e) { folder = null; Log.Write($"desk icons: {e.Message}"); }   // (Explorer restarted: a new view next time)
+            try
+            {
+                // Explorer restarted: the old view answers RPC_E_DISCONNECTED (an HRESULT, not an exception: the calls
+                // are PreserveSig), so a failed answer means a new view, asked once more straight away
+                found = ItemRects(list, out int hr);
+                if (found == null && hr != 0) { Drop($"its view failed (0x{hr:X8})"); found = ItemRects(list, out _); }
+            }
+            catch (Exception e) { Drop(e.Message); }
+            if (found != null && dropped) { dropped = false; Log.Write("desk icons: a new view of the desktop"); }
+            // (no answer: the icons stay as they were rather than vanish and come back, a jolt on every wall)
             ui.Post(_ => { asking = false; if (found is var (boxes, images)) Set(boxes, images); }, null);
         });
+    }
+
+    bool dropped;   // (on the shell thread: the view was let go, and that's been logged once)
+
+    /// The desktop's view is let go (Explorer restarted, or it failed): the next look asks for a new one.
+    void Drop(string why)
+    {
+        if (!dropped) Log.Write($"desk icons: {why}; asking for a new view");
+        dropped = true;
+        if (folder != null) { try { Marshal.ReleaseComObject(folder); } catch (Exception) { } }
+        folder = null;
     }
 
     /// The desktop's icon list: in the window that holds the desktop's shell view (Progman, or a WorkerW before 24H2).
@@ -86,23 +105,31 @@ internal sealed class DeskIcons : IDisposable
 
     /// Each item's box and image, from the desktop's shell view: its place (the top left of its cell, in the list view's
     /// coordinates), the grid's spacing for the cell, and the icon size for the image (centred at the cell's top).
-    (List<Rectangle> boxes, List<Rectangle> images) ItemRects(IntPtr view)
+    /// Null when the view can't answer (`hr`: its failure, 0 when there's no view at all yet, Explorer still starting).
+    (List<Rectangle> boxes, List<Rectangle> images)? ItemRects(IntPtr view, out int hr)
     {
+        hr = 0;
         var boxes = new List<Rectangle>(); var images = new List<Rectangle>();
         folder ??= DesktopFolder();
-        if (folder == null) return (boxes, images);
-        if (folder.ItemCount(SVGIO_ALLVIEW, out int count) != 0 || count <= 0) return (boxes, images);
+        if (folder == null) return null;
+        if ((hr = folder.ItemCount(SVGIO_ALLVIEW, out int count)) != 0) return null;
+        if (count <= 0) return (boxes, images);                            // (a desktop with no icons)
         var cell = new Native.POINT();
-        if (folder.GetSpacing(ref cell) != 0 || cell.X <= 0 || cell.Y <= 0) return (boxes, images);
+        if ((hr = folder.GetSpacing(ref cell)) != 0) return null;
+        if (cell.X <= 0 || cell.Y <= 0) return (boxes, images);
         int dpi = Native.DpiOf(view), icon = (int)Math.Round(IconSize() * dpi / 96.0), top = (int)Math.Round(2 * dpi / 96.0);
         for (int i = 0; i < Math.Min(count, 400); i++)
         {
-            if (folder.Item(i, out IntPtr pidl) != 0 || pidl == IntPtr.Zero) continue;
+            int got = folder.Item(i, out IntPtr pidl);
+            if (Gone(got)) { hr = got; return null; }
+            if (got != 0 || pidl == IntPtr.Zero) continue;                 // (an item that went meanwhile)
             try
             {
                 // (an item's place is where its image sits, centred in its cell a little below the cell's top; the label
                 // under it takes one or two lines, so the box is the cell's width and most of its height)
-                if (folder.GetItemPosition(pidl, out var at) != 0) continue;
+                got = folder.GetItemPosition(pidl, out var at);
+                if (Gone(got)) { hr = got; return null; }
+                if (got != 0) continue;
                 int left = at.X - (cell.X - icon) / 2, y0 = at.Y + top;
                 var pts = new[] { new Native.POINT { X = left, Y = y0 }, new Native.POINT { X = left + cell.X, Y = y0 + cell.Y * 4 / 5 }, new Native.POINT { X = at.X, Y = y0 } };
                 MapWindowPoints(view, IntPtr.Zero, pts, 3);   // the list view's own coordinates → the screen's
@@ -113,6 +140,11 @@ internal sealed class DeskIcons : IDisposable
         }
         return (boxes, images);
     }
+
+    /// The answer of a view whose Explorer has gone (rather than of one item that has).
+    static bool Gone(int hr) => hr is unchecked((int)0x80010108)          // RPC_E_DISCONNECTED
+        or unchecked((int)0x800706BA) or unchecked((int)0x800706BE)       // RPC_S_SERVER_UNAVAILABLE, RPC_S_CALL_FAILED
+        or unchecked((int)0x800401FD) or unchecked((int)0x80010105);      // CO_E_OBJNOTCONNECTED, RPC_E_SERVERFAULT
 
     /// The desktop's shell view: the shell's window list finds the desktop's browser, which hands over its view.
     static IFolderView? DesktopFolder()
