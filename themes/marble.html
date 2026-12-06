@@ -387,10 +387,10 @@ function ease(dt) {
         else if (L.dying && !L.collapse) { L.collapse = true; L.ta = L.tb = 1; planDirty = true; }
       }
     }
-    m.lanes = m.lanes.filter(L => { const gone = L.collapse && L.a > .999; if (gone && L.el) L.el.remove(); if (gone && L.wel) L.wel.remove(); if (gone && L.chEl) for (const e of L.chEl) e.remove(); if (gone) planDirty = true; return !gone; });
+    m.lanes = m.lanes.filter(L => { const gone = L.collapse && L.a > .999; if (gone && L.el) L.el.remove(); if (gone && L.wel) L.wel.remove(); if (gone && L.chEl) for (const e of L.chEl) e.remove(); if (gone && L.qEl) L.qEl.remove(); if (gone) planDirty = true; return !gone; });
   }
   const gone = m => m.tlife === 0 && m.fold === 2 && m.bootK < .01 && m.balls.every(b => b.sc < .02);
-  for (const m of mods) if (gone(m)) { for (const b of m.balls) b.el.remove(); for (const L of m.lanes) { if (L.el) L.el.remove(); if (L.wel) L.wel.remove(); if (L.chEl) for (const e of L.chEl) e.remove(); } if (m.scEl) m.scEl.remove(); if (m.lwEls) for (const e of m.lwEls) e.remove(); if (m.cupEl) m.cupEl.remove(); if (m.escEl) m.escEl.remove(); if (m.bootEl) m.bootEl.remove(); }
+  for (const m of mods) if (gone(m)) { for (const b of m.balls) b.el.remove(); for (const L of m.lanes) { if (L.el) L.el.remove(); if (L.wel) L.wel.remove(); if (L.chEl) for (const e of L.chEl) e.remove(); if (L.qEl) L.qEl.remove(); } if (m.scEl) m.scEl.remove(); if (m.lwEls) for (const e of m.lwEls) e.remove(); if (m.cupEl) m.cupEl.remove(); if (m.escEl) m.escEl.remove(); if (m.bootEl) m.bootEl.remove(); }
   mods = mods.filter(m => !gone(m));
   for (const f of fillers) { const blk = mods.some(m => m.life > .02 && !m.wait && hit({ x0: m.d.x0 + 2, y0: m.d.y0 + 2, x1: m.d.x1 - 2, y1: m.d.y1 - 2 }, f)); go(f, 'life', f.tlife && !blk ? 1 : 0, 1, .01, dt * 4); }   // (never over a machine still there)
   fillers = fillers.filter(f => f.tlife > 0 || f.life > .01);
@@ -1241,7 +1241,7 @@ function stepBalls(m, G, dt) {
   m.balls = m.balls.filter(b => !(b.dead && b.sc < .02));
   for (const b of m.balls) {
     if (b.trk === 'air') { b.y3 = b.y; b.z = 0; b.sc = Math.min(1, b.sc + dt * 4); const sc = b.sc * clamp(m.life, 0, 1); b.ang += b.vx * dt / RB; b.el.style.transform = `translate3d(${(b.x - 7).toFixed(2)}px,${(b.y - 7).toFixed(2)}px,0) rotate(${b.ang.toFixed(3)}rad) scale(${sc.toFixed(3)})`; continue; }
-    const T = trackOf(G, b); if (!T) continue;
+    const T = trackOf(G, b); if (!T) { if (b.dead) { b.sc = Math.max(0, b.sc - dt * 5); b.el.style.transform = `translate3d(${(b.x - 7).toFixed(2)}px,${(b.y - 7).toFixed(2)}px,0) scale(${(b.sc * clamp(m.life, 0, 1)).toFixed(3)})`; } continue; }   // (a dying marble whose track has gone shrinks away where it is: it froze there)
     const [sg, d] = onTrack(T, b.s), [x, y, tx, , behind, z, yt] = at(sg, d); b.z = z || 0; b.y3 = yt === undefined ? y : yt;
     const moved = Math.hypot(x - b.x, y - b.y); if (moved < 40) b.ang += (tx >= 0 ? 1 : -1) * moved / RB;
     b.lx = b.x; b.x = x; b.y = y;
@@ -1699,7 +1699,8 @@ function drawSections(x, f) {
 let running = false, lastT = 0, planDirty = true, inkDirty = true, errs = 0, frameDt = 1 / 60, gotWins = false;
 const bootT = performance.now();
 function wake() { if (!running && !paused) { running = true; lastT = 0; requestAnimationFrame(loop); } }
-function loop(now) { try { loop0(now); } catch (e) { running = false; post('JSERR loop ' + e.message + ' ' + (e.stack || '').split('\n')[1]); if (++errs < 5) setTimeout(wake, 1000); } }
+let errAt = 0;
+function loop(now) { try { loop0(now); if (errs && performance.now() - errAt > 60000) errs = 0; } catch (e) { running = false; errAt = performance.now(); (window.__twReport || post)('JSERR loop ' + e.message + ' ' + (e.stack || '').split('\n')[1]); setTimeout(wake, Math.min(30000, 1000 * 2 ** Math.min(errs++, 5))); } }   // (it gave up after five for good: the sheet froze)
 function loop0(now) {
   if (paused) { running = false; return; }
   const dt = lastT ? Math.min((now - lastT) / 1000, .1) : 1 / 60; lastT = now; frameDt = dt; fpsEMA = fpsEMA ? fpsEMA * .95 + .05 / dt : 1 / dt;
@@ -1755,6 +1756,7 @@ function physCheck() {
 
 /* ======================= boot + host protocol ======================= */
 function build() {
+  if (innerWidth < 2 || innerHeight < 2) { setTimeout(build, 300); return; }   // (no size yet: later)
   VW = innerWidth; VH = innerHeight; W = Span.uw || VW; H = Span.uh || VH; OX = Span.x || 0; OY = Span.y || 0; K = devicePixelRatio;
   cv.width = Math.round(VW * K); cv.height = Math.round(VH * K);
   makeBall(); for (const m of mods) { for (const b of m.balls) b.el.style.backgroundImage = ballURL; for (const L of m.lanes) { if (L.el) L.el.style.backgroundImage = flapURL; if (L.wel) L.wel.style.backgroundImage = wheelURL; } if (m.scIn) m.scIn.style.backgroundImage = screwURL; if (m.escEl) m.escEl.style.backgroundImage = flapURL; for (const k2 in bootCache) delete bootCache[k2]; if (m.bootEl) m.bootEl.dataset.u = ''; if (m.lwEls) { m.wImg = null; for (const e of m.lwEls) e.remove(); m.lwEls = null; if (m.cupEl) m.cupEl.remove(); } }
