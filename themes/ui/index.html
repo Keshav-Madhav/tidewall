@@ -561,7 +561,7 @@ addEventListener('keydown', e => {
 });
 
 /* ======================= live preview ======================= */
-let pvWatch = 0, pvRetried = false, pvIcons = '', DESK = null, mode = 'mine', VW = 1512, VH = 982, wins = [], pvReady = false, pvKey = null, pvTimer = 0, pvShowT = 0, pvGen = 0;
+let pvWatch = 0, pvRetried = false, pvIcons = '', DESK = null, mode = 'mine', VW = 1512, VH = 982, wins = [], pvReady = false, pvKey = null, pvTimer = 0, pvShowT = 0, pvGen = 0, pvNoCursor = false;
 const MARGIN = () => S.settings.margin || 140;
 const pv = $('#pv'), screenEl = $('#screen'), stageEl = $('#stage');
 const SAMPLE = () => [{ x: Math.round(VW * .15), y: Math.round(VH * .17), w: Math.round(VW * .43), h: Math.round(VH * .45), name: 'Safari' },
@@ -608,7 +608,7 @@ function loadPreview(retry) {
   pvKey = key; pvReady = false; pv.classList.remove('shown'); $('#loading').style.display = ''; $('#loadingTxt').textContent = 'Loading preview…';
   $('#loading').querySelector('.spin').style.display = '';
   clearTimeout(pvTimer); clearTimeout(pvShowT); clearTimeout(pvWatch); const gen = ++pvGen;
-  pvTimer = setTimeout(() => { if (gen !== pvGen) return; freePreview(); pv.dataset.gen = gen; pv.src = `../${t.page}.html?wallpaper=1&pdpr=${k}${v ? '&v=' + encodeURIComponent(v) : ''}${S.siteQuery || ''}`;
+  pvTimer = setTimeout(() => { if (gen !== pvGen) return; freePreview(); pv.dataset.gen = gen; pvNoCursor = false; pv.src = `../${t.page}.html?wallpaper=1&pdpr=${k}${v ? '&v=' + encodeURIComponent(v) : ''}${S.siteQuery || ''}`;
     // a preview that never says it's ready (its page failed to start) is tried once more, then said so: never a spinner forever
     pvWatch = setTimeout(() => { if (gen !== pvGen || pvReady) return;
       if (!pvRetried) { pvRetried = true; send({ t: 'log', s: 'preview of ' + sel + ' did not start; trying again' }); pvKey = null; loadPreview(true); return; }
@@ -628,20 +628,22 @@ const pvResting = on => { if (on === pvRest) return; pvRest = on; toFrame(JSON.s
 addEventListener('blur', () => { clearTimeout(pvRestT); pvRestT = setTimeout(() => pvResting(true), 8000); });
 addEventListener('focus', () => { clearTimeout(pvRestT); pvResting(false); });
 document.addEventListener('visibilitychange', () => { clearTimeout(pvRestT); pvResting(document.hidden || !document.hasFocus()); });
+const on = v => v !== false;                                          // (what the scene reacts to, as Settings says)
+const visWins = () => { const st = S.settings || {}; return wins.filter(w => w.sm ? on(st.reactStage) : w.widget ? on(st.reactWidgets) : on(st.reactWindows)); };
 function sendWins(live) {
-  if (!pvReady) return; const k = pdpr(), m = MARGIN(), R = r => r.map(v => Math.round(v * k)), st = S.settings || {};
-  const on = v => v !== false;                                          // (what the scene reacts to, as Settings says)
-  const vis = wins.filter(w => w.sm ? on(st.reactStage) : w.widget ? on(st.reactWidgets) : on(st.reactWindows));
+  if (!pvReady) return; const k = pdpr(), m = MARGIN(), R = r => r.map(v => Math.round(v * k)), st = S.settings || {}, vis = visWins();
   toFrame(JSON.stringify({ t: 'windows', live, r: vis.map(w => R([w.x, w.y, w.x + w.w, w.y + w.h])), n: vis.map(w => w.name || ''), sm: vis.map(w => w.sm ? 1 : 0) }));
-  toFrame(JSON.stringify({ t: 'icons', vis: true, r: vis.map(w => R([w.x - m, w.y - m, w.x + w.w + m, w.y + w.h + m])) }));
+  toFrame(JSON.stringify({ t: 'icons', vis: true, live, r: vis.map(w => R([w.x - m, w.y - m, w.x + w.w + m, w.y + w.h + m])) }));
   const ic = (DESK && DESK.icons && st.deskIcons) ? DESK.icons : {}, LT = ([x, y, w, h]) => R([x, y, x + w, y + h]);   // your desktop icons, as the wallpaper gets them
   const di = JSON.stringify({ t: 'dicons', r: (ic.r || []).map(LT), i: (ic.i || []).map(LT), c: (ic.c || []).map(LT) });
   if (di !== pvIcons) { pvIcons = di; toFrame(di); }                    // (not on every frame of a drag: only when they change)
 }
 addEventListener('message', e => {
   if (e.source !== pv.contentWindow || !e.data || e.data.__twFrom === undefined) return;
-  if (String(e.data.__twFrom) !== 'ready' || +pv.dataset.gen !== pvGen) return;   // an earlier preview, still finishing
-  pvReady = true; pvRetried = false; pvIcons = ''; clearTimeout(pvWatch); const sp = $('#loading').querySelector('.spin'); if (sp) sp.style.display = ''; send({ t: 'log', s: 'preview ready ' + sel });
+  if (+pv.dataset.gen !== pvGen) return;                              // an earlier preview, still finishing
+  if (String(e.data.__twFrom) === 'nocursor') { pvNoCursor = true; return; }   // (a wall that ignores the pointer: as the host, stop sending it)
+  if (String(e.data.__twFrom) !== 'ready') return;
+  pvReady = true; pvRetried = false; pvIcons = ''; wasOver = false; clearTimeout(pvWatch); const sp = $('#loading').querySelector('.spin'); if (sp) sp.style.display = ''; send({ t: 'log', s: 'preview ready ' + sel });
   toFrame(JSON.stringify({ t: 'desk', x: 0, y: 0, w: VW, h: VH, uw: VW, uh: VH, i: 0, n: 1, mx: VW / 2, my: VH / 2, mw: VW, mh: VH }));
   toFrame(JSON.stringify({ t: 'me', seed: S.seed }));
   sendWins(false);
@@ -649,23 +651,45 @@ addEventListener('message', e => {
   const gen = pvGen; clearTimeout(pvShowT);
   pvShowT = setTimeout(() => { if (gen !== pvGen) return; pv.classList.add('shown'); $('#loading').style.display = 'none'; }, 700);
 });
-let drag = null, raf = 0;
+/* the pointer over the preview, and the windows you drag there: handled once a frame (the latest position), not on
+   every event (a trackpad sends more than the screen shows) */
+let drag = null, raf = 0, ptr = null, wasOver = false, overAt = 0;
 function down(e) {
-  const el = e.currentTarget, i = +el.dataset.i; drag = { i, el, sx: e.clientX, sy: e.clientY, x0: wins[i].x, y0: wins[i].y, k: screenEl._k || 1 };
-  el.classList.add('grab'); el.setPointerCapture(e.pointerId); $('#hint').style.opacity = 0; el.parentNode.appendChild(el);
+  if (e.button !== 0 || drag) return;
+  const el = e.currentTarget, i = +el.dataset.i;
+  el.parentNode.appendChild(el);                                       // (to the front first: moving it after the capture would end it)
+  drag = { i, el, sx: e.clientX, sy: e.clientY, x0: wins[i].x, y0: wins[i].y, k: screenEl._k || 1 };
+  el.classList.add('grab'); el.setPointerCapture(e.pointerId); $('#hint').style.opacity = 0;
+  el.addEventListener('lostpointercapture', endDrag, { once: true });  // (the system took the pointer away: the drag ends there)
 }
-addEventListener('pointermove', e => {
-  const st = stageEl.getBoundingClientRect(), k = screenEl._k || 1, d = pdpr();
-  if (pvReady && e.clientX >= st.left && e.clientX <= st.right && e.clientY >= st.top && e.clientY <= st.bottom)
-    toFrame(JSON.stringify({ t: 'cursor', x: Math.round((e.clientX - st.left) / k * d), y: Math.round((e.clientY - st.top) / k * d) }));
-  if (!drag) return;
+function dragTo(p) {
   const w = wins[drag.i];
-  w.x = Math.round(clamp(drag.x0 + (e.clientX - drag.sx) / drag.k, -w.w + 120, VW - 120));
-  w.y = Math.round(clamp(drag.y0 + (e.clientY - drag.sy) / drag.k, WIN() ? 0 : 32, VH - (WIN() ? 100 : 60)));
-  placeWins();
-  if (!raf) raf = requestAnimationFrame(() => { raf = 0; sendWins(true); });
-});
-addEventListener('pointerup', () => { if (!drag) return; drag.el.classList.remove('grab'); drag = null; sendWins(false); });
+  w.x = Math.round(clamp(drag.x0 + (p.x - drag.sx) / drag.k, -w.w + 120, VW - 120));
+  w.y = Math.round(clamp(drag.y0 + (p.y - drag.sy) / drag.k, WIN() ? 0 : 32, VH - (WIN() ? 100 : 60)));
+  Object.assign(drag.el.style, { left: w.x + 'px', top: w.y + 'px' });
+}
+function endDrag() { if (!drag) return; if (ptr) dragTo(ptr); drag.el.classList.remove('grab'); drag = null; sendWins(false); }
+addEventListener('pointerup', endDrag);
+addEventListener('pointercancel', endDrag);
+addEventListener('pointermove', e => { ptr = { x: e.clientX, y: e.clientY }; if (!raf) raf = requestAnimationFrame(pointerFrame); });
+function pointerFrame() {
+  raf = 0; if (!ptr) return;
+  if (drag) { dragTo(ptr); sendWins(true); }
+  cursorTo(ptr);
+}
+// the pointer, as the host sends it to a wallpaper: not at all when Settings ▸ The pointer is off (or the wall said it
+// ignores it), and with w:1 over a window, the menu bar or the taskbar (you're working there, not watching: walls
+// leave it be), at most ten times a second while it stays there
+function cursorTo(p) {
+  if (!pvReady || pvNoCursor || !on((S.settings || {}).reactCursor)) return;
+  const st = stageEl.getBoundingClientRect();
+  if (p.x < st.left || p.x > st.right || p.y < st.top || p.y > st.bottom) return;
+  const k = screenEl._k || 1, d = pdpr(), x = (p.x - st.left) / k, y = (p.y - st.top) / k;
+  const over = (WIN() ? y >= VH - 48 : y < 32) || visWins().some(w => x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h);
+  const now = performance.now(); if (over && wasOver && now - overAt < 100) return;
+  wasOver = over; if (over) overAt = now;
+  toFrame(JSON.stringify(Object.assign({ t: 'cursor', x: Math.round(x * d), y: Math.round(y * d) }, over ? { w: 1 } : {})));
+}
 stageEl.addEventListener('pointerleave', () => pvReady && toFrame(JSON.stringify({ t: 'cursorOff' })));
 function tick() { const d = new Date(); $('#clock').textContent = d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) + '  ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   $('#clock2').innerHTML = esc(d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })) + '<br>' + esc(d.toLocaleDateString()); }
@@ -697,7 +721,8 @@ $$('.sw, .seg').forEach((el, i) => { const tx = el.closest('.rowx').querySelecto
   if (b) { b.id = b.id || 'rowT' + i; el.setAttribute('aria-labelledby', b.id); }
   if (d) { d.id = d.id || 'rowD' + i; el.setAttribute('aria-describedby', d.id); }
   if (el.classList.contains('seg')) el.setAttribute('role', 'group'); });
-function toggle(el) { const k = el.dataset.k, v = !el.classList.contains('on'); el.classList.toggle('on', v); el.setAttribute('aria-checked', String(v)); S.settings[k] = v; send({ t: 'set', key: k, value: v }); drawLive(); if (/^react|^deskIcons$/.test(k)) sendWins(false); }
+function toggle(el) { const k = el.dataset.k, v = !el.classList.contains('on'); el.classList.toggle('on', v); el.setAttribute('aria-checked', String(v)); S.settings[k] = v; send({ t: 'set', key: k, value: v }); drawLive(); if (/^react|^deskIcons$/.test(k)) sendWins(false);
+  if (k === 'reactCursor' && !v && pvReady) toFrame(JSON.stringify({ t: 'cursorOff' })); }   // (its effects fade, as when the pointer leaves)
 $$('.sw').forEach(el => { el.addEventListener('click', () => toggle(el)); el.addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggle(el); } }); });
 $$('.seg').forEach(seg => seg.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { const k = seg.dataset.k, v = +b.dataset.v; S.settings[k] = v; drawSettings(); send({ t: 'set', key: k, value: v }); if (k === 'margin') sendWins(false); })));
 function drawSettings() {
