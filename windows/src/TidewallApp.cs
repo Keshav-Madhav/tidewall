@@ -180,6 +180,7 @@ internal sealed partial class TidewallApp : ApplicationContext
 
     public void Dispatch(bool live)
     {
+        if (exiting) return;   // (a delayed redraw can land after quitting began: the tracker and the icons are gone)
         var windows = tracker.Windows;
         foreach (var w in walls)
         {
@@ -474,8 +475,11 @@ internal sealed partial class TidewallApp : ApplicationContext
         { usageLines[3].Text = u.WindowMemMB > 0 ? $"+ window {u.WindowMemMB:0} MB, freed on close" : ""; usageLines[3].Visible = u.WindowMemMB > 0; }
     }
 
+    bool exiting;
+
     protected override void ExitThreadCore()
     {
+        exiting = true;
         tray.Visible = false;
         settings?.Close();
         foreach (var s in slots) s.Close();

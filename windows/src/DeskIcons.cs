@@ -30,7 +30,7 @@ internal sealed class DeskIcons : IDisposable
     /// after, as the Mac does, rather than at the next 2-second look.
     public void Released(IntPtr list)
     {
-        if (list != view || view == IntPtr.Zero || !timer.Enabled) return;
+        if (disposed || list != view || view == IntPtr.Zero || !timer.Enabled) return;
         soon.Stop(); soon.Start();
     }
 
@@ -50,11 +50,12 @@ internal sealed class DeskIcons : IDisposable
     public bool Resting
     {
         get => !timer.Enabled;
-        set { if (value == !timer.Enabled) return; timer.Enabled = !value; if (!value) Read(); }
+        set { if (disposed || value == !timer.Enabled) return; timer.Enabled = !value; if (!value) Read(); }
     }
 
     public void Read()
     {
+        if (disposed) return;   // (the shell thread's queue is closed: adding to it throws)
         if (!Config.DeskIcons) { Set([], []); return; }
         view = ListView();
         if (view == IntPtr.Zero || !Native.IsWindowVisible(view)) { Set([], []); return; }   // icons hidden (View ▸ Show desktop icons off)
@@ -190,8 +191,11 @@ internal sealed class DeskIcons : IDisposable
         return outs;
     }
 
+    bool disposed;
+
     public void Dispose()
     {
+        disposed = true;
         timer.Dispose(); soon.Dispose();
         work.CompleteAdding();
     }
