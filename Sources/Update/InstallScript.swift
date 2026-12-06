@@ -27,13 +27,15 @@ struct InstallScript {
     EXE="$APP/Contents/MacOS/Tidewall"; T=""
     asme() { if [ "$(id -u)" = 0 ]; then /usr/bin/sudo -u "$ME" "$@"; else "$@"; fi; }
     open_app() { if [ "$(id -u)" = 0 ]; then /bin/launchctl asuser $MYUID /usr/bin/sudo -u "$ME" /usr/bin/open "$@"; else /usr/bin/open "$@"; fi; }
-    launch() { \(viaLogin)open_app "$APP" --args --background --updated-from \(q(Cfg.version)); }
+    launch() { open_app "$APP" --args --background --updated-from \(q(Cfg.version)); }
     # the outcome, for the next launch; then the private folder goes, unless the previous copy is still parked in it
     report() { asme /bin/sh -c 'echo "$1" > "$2"' sh "$1" "$RES"; [ -n "$T" ] && [ ! -e "$PREV" ] && rm -rf "$T"; }
-    # stop every Tidewall running from $APP: the pid it wrote, and any other whose executable is exactly $EXE
+    # stop this user's Tidewall running from $APP: the pid it wrote, and any other of theirs whose executable is exactly
+    # $EXE (as root, every user's copy of an app in /Applications matched that alone)
+    mine() { [ "$(ps -o uid= -p "$1" 2>/dev/null | tr -d ' ')" = "$MYUID" ] && [ "$(ps -o comm= -p "$1" 2>/dev/null)" = "$EXE" ]; }
     stop() { for sig in TERM TERM TERM KILL; do
-        ps=""; p=$(cat "$PIDF" 2>/dev/null); [ -n "$p" ] && [ "$(ps -o comm= -p "$p" 2>/dev/null)" = "$EXE" ] && ps="$p"
-        for q in $(pgrep -x Tidewall); do [ "$(ps -o comm= -p "$q" 2>/dev/null)" = "$EXE" ] && ps="$ps $q"; done
+        ps=""; p=$(cat "$PIDF" 2>/dev/null); [ -n "$p" ] && mine "$p" && ps="$p"
+        for q in $(pgrep -U "$MYUID" -x Tidewall); do mine "$q" && ps="$ps $q"; done
         [ -z "$ps" ] && return 0
         kill -$sig $ps 2>/dev/null; sleep 1; done; }
     while kill -0 \(getpid()) 2>/dev/null; do sleep 0.2; done
@@ -62,13 +64,5 @@ struct InstallScript {
     fi
     report "$outcome $V"; launch
     """
-  }
-
-  /// With the login item on, relaunch through it so launchd keeps restarting Tidewall if it ever crashes; only if
-  /// launchd's loaded copy of the job runs exactly this app (it keeps the definition it read at login).
-  private var viaLogin: String {
-    let job = "gui/\(getuid())/\(LoginItem.label)"
-    return LoginItem.enabled
-      ? "[ \"$(launchctl print \(job) 2>/dev/null | awk '/^\\tprogram = /{print substr($0, index($0, \"= \") + 2); exit}')\" = \"$EXE\" ] && launchctl kickstart \(job) >/dev/null 2>&1 || " : ""
   }
 }
