@@ -1165,9 +1165,16 @@ const ripBuf = new Float32Array(24), kayBuf = new Float32Array(16), birdBuf = ne
 const px = new Uint8Array(4);
 let paused = false;                              // 宿主通知：前台窗口最大化 / 全屏 → 暂停
 let looping = true;                               // paused: no frames at all; resuming starts them again
+let __errN = 0, __errAt = 0, __errUntil = 0;   // a frame error: reported (rate-limited), tried again after 1 s doubling to 30 s, forgiven after a clean minute
+const __errOK = () => { if (__errN && performance.now() - __errAt > 60000) __errN = 0; };
+const __errWait = e => { __errAt = performance.now(); const m = 'JSERR loop ' + (e && e.message) + ' ' + String((e && e.stack) || '').split('\n')[1]; if (window.__twReport) window.__twReport(m); else { try { webkit.messageHandlers.host.postMessage(m); } catch (_) { try { window.chrome.webview.postMessage(m); } catch (__) { } } } return Math.min(30000, 1000 * 2 ** Math.min(__errN++, 5)); };
 function frame(now) {
   if (paused) { lastT = 0; looping = false; return; }
   requestAnimationFrame(frame);
+  if (now < __errUntil) return;
+  try { frameBody(now); __errOK(); } catch (e) { __errUntil = now + __errWait(e); }
+}
+function frameBody(now) {
   if (P.cap30 && now - lastT < 31) return;
   const dt = lastT ? Math.min((now - lastT) / 1000, 0.1) : 0.03;
   if (lastT) fpsEMA = fpsEMA ? fpsEMA * 0.9 + (1 / dt) * 0.1 : 1 / dt;

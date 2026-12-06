@@ -83,10 +83,13 @@ function eSlot(s, x, y) {
   return d + (1 - s.life) * SHRINK;
 }
 function eWin(x, y) { let e = 1e5; for (const s of slots) e = Math.min(e, eSlot(s, x, y)); return e; }
-function eSeg(x, y) { let e = 1e5; for (const g of segs) { const a = nodeAt(g.a), b = nodeAt(g.b); if (a && b) e = Math.min(e, sdSeg(x, y, a[0], a[1], b[0], b[1]) - PW / 2 * g.life); } return e; }
+function eSeg(x, y) { let e = 1e5; for (const g of segs) { const a = nodeAt(g.a, g.b), b = nodeAt(g.b, g.a); if (a && b) e = Math.min(e, sdSeg(x, y, a[0], a[1], b[0], b[1]) - PW / 2 * g.life); } return e; }
 function ePond(x, y) { return pond.life > .01 ? Math.hypot(x - pond.x, y - pond.y) - pond.r * pond.life : 1e5; }
-function nodeAt(id) { if (id === 'pond') return pond.life > .01 ? [pond.x, pond.y] : null; if (id === 'gate') return [gate.x, H + 40];
-  if (id === 'gateL') return [-40, gate.ly]; if (id === 'gateR') return [W + 40, gate.ry];
+// a gate is where a walk leaves the sheet: straight down (or out to the side) from the bed or pond at its other end, as
+// that bed eases (`other`); gate.x/ly/ry were the beds' targets, so a walk's foot jumped while its top eased
+function nodeAt(id, other) { if (id === 'pond') return pond.life > .01 ? [pond.x, pond.y] : null;
+  if (typeof id === 'string' && id.startsWith('gate')) { const o = other !== undefined && !(typeof other === 'string' && other.startsWith('gate')) ? nodeAt(other) : null;
+    if (id === 'gate') return [o ? o[0] : gate.x, H + 40]; if (id === 'gateL') return [-40, o ? o[1] : gate.ly]; return [W + 40, o ? o[1] : gate.ry]; }
   const s = slots.find(s => s.id === id); return s ? [s.x + s.w / 2, s.y + s.h / 2] : null; }
 const gate = { x: 0, ly: 0, ry: 0 };
 // Stage Manager's cards and badges, grouped into strips (one per display that shows one). A card's outline is the turned
@@ -223,7 +226,7 @@ function stepLayout(dt) {
       if (mv || n !== c.shapes.length) { shapeGeom(c); moving = true; } }
   }
   slots = slots.filter(c => c.alive || c.life > 0);
-  for (const g of segs) { const lt = g.alive && nodeAt(g.a) && nodeAt(g.b) ? 1 : 0, dl = lt - g.life; if (Math.abs(dl) > .003) { g.life += dl * kl; moving = true; } else g.life = lt; }
+  for (const g of segs) { const lt = g.alive && nodeAt(g.a, g.b) && nodeAt(g.b, g.a) ? 1 : 0, dl = lt - g.life; if (Math.abs(dl) > .003) { g.life += dl * kl; moving = true; } else g.life = lt; }
   segs = segs.filter(g => g.alive || g.life > 0);
   // the pond grows as the beds clear its spot (grown at once, a new pond rose inside a bed still shrinking away, and a
   // dragged bed swept over it); a bed coming over it shrinks it back
@@ -270,7 +273,7 @@ function ornaments() {
   const arr = new Float32Array(MAXO * 4); let n = 0; ORN = [];
   const add = (x, y, kind, ang) => { if (n >= MAXO || hidden(x, y)) return; arr.set([x, y, kind, ang], n * 4); n++; ORN.push([x, y, kind]); };
   for (const g of segs) {
-    if (g.life < .7) continue; const A = nodeAt(g.a), B = nodeAt(g.b); if (!A || !B) continue;
+    if (g.life < .7) continue; const A = nodeAt(g.a, g.b), B = nodeAt(g.b, g.a); if (!A || !B) continue;
     const L = Math.hypot(B[0] - A[0], B[1] - A[1]); if (L < 1) continue;
     const ux = (B[0] - A[0]) / L, uy = (B[1] - A[1]) / L, nx = -uy, ny = ux;
     // where the walk leaves each bed's or the pond's ring: a pair of urns flanking it
@@ -559,12 +562,15 @@ function render() {
   gl.viewport(0, 0, cv.width, cv.height); gl.useProgram(PLAN);
   const R = new Float32Array(MAXR * 4), RL = new Float32Array(MAXR), RS = new Float32Array(MAXR), RI = new Float32Array(MAXR), RQ = new Float32Array(MAXR); let n = 0;
   const Q = new Float32Array(MAXQ * 8), QL = new Float32Array(MAXQ); let nq = 0;
-  for (const s of slots) { if (n >= MAXR) break; R.set([s.x, s.y, s.w, s.h], n * 4); RL[n] = s.life; RS[n] = s.style + .01; RI[n] = (s.id - 1) % 997;   // (ids start at 1: the first beds keep the plantings they always had)
+  // (over MAXR beds: the live ones first, then the dying by how much of them is left; in list order a new bed, added last,
+  // wasn't drawn while trees and gardeners already kept off it, then popped in grown)
+  const order = slots.length > MAXR ? [...slots.filter(s => s.alive), ...slots.filter(s => !s.alive).sort((a, b) => b.life - a.life)] : slots;
+  for (const s of order) { if (n >= MAXR) break; R.set([s.x, s.y, s.w, s.h], n * 4); RL[n] = s.life; RS[n] = s.style + .01; RI[n] = (s.id - 1) % 997;   // (ids start at 1: the first beds keep the plantings they always had)
     if (s.shapes && s.shapes.length && nq + s.shapes.length <= MAXQ) { const b = s.bb; R.set([b[0], b[1], b[2] - b[0], b[3] - b[1]], n * 4); RQ[n] = nq * 32 + s.shapes.length;   // a strip: its box round its cards, and the cards
       for (const q of s.shapes) { Q.set(q.qs, nq * 8); QL[nq] = q.add; nq++; } }
     n++; }
   const S = new Float32Array(MAXS * 4), SW = new Float32Array(MAXS); let m = 0;
-  for (const g of segs) { if (m >= MAXS) break; const a = nodeAt(g.a), b = nodeAt(g.b); if (!a || !b) continue; S.set([a[0], a[1], b[0], b[1]], m * 4); SW[m] = g.life; m++; }
+  for (const g of segs) { if (m >= MAXS) break; const a = nodeAt(g.a, g.b), b = nodeAt(g.b, g.a); if (!a || !b) continue; S.set([a[0], a[1], b[0], b[1]], m * 4); SW[m] = g.life; m++; }
   const E = new Float32Array(MAXE * 4); EDGES.slice(0, MAXE).forEach((e, i) => E.set(e, i * 4));
   gl.uniform4fv(PLAN.u.uE, E); gl.uniform1i(PLAN.u.uNE, Math.min(EDGES.length, MAXE)); gl.uniform2f(PLAN.u.uOff, OX, OY);
   gl.uniform2f(PLAN.u.uRes, VW, VH); gl.uniform1f(PLAN.u.uK, K); gl.uniform1f(PLAN.u.uSeed, SEED * 3.7);
@@ -705,7 +711,7 @@ function anyRing() { const ids = [...slots.filter(s => s.alive).map(s => s.id), 
   const r = id != null && ringOf(id); if (!r) return null;
   for (let k = 0; k < 12; k++) { const q = r[Math.floor(Math.random() * r.length)]; if (onGravel(q[0], q[1]) && !hidden(q[0], q[1])) return q; } return null; }
 // the garden's gates (where a walk runs off the sheet): gardeners come and go through them, not by fading in and out
-function gatePts() { const out = []; for (const g of segs) if (g.alive && g.life > .9) for (const id of [g.a, g.b]) if (typeof id === 'string' && id.startsWith('gate')) out.push(nodeAt(id)); return out; }
+function gatePts() { const out = []; for (const g of segs) if (g.alive && g.life > .9) for (const id of [g.a, g.b]) if (typeof id === 'string' && id.startsWith('gate')) out.push(nodeAt(id, id === g.a ? g.b : g.a)); return out; }
 function enterByGate(g) {
   const gs = gatePts(); if (!gs.length) return false; const G = gs[Math.floor(Math.random() * gs.length)], goal = anyRing(); if (!goal) return false;
   const path = route(G[0], G[1], goal[0], goal[1]); if (!path) return false;
@@ -886,7 +892,10 @@ function stepRipples(now) {
 /* ======================= loop: the plan is drawn only while it changes; the little lives go on ======================= */
 let running = false, lastT = 0;
 function wake(redraw = true) { if (redraw) dirty = true; if (!running && !paused) { running = true; lastT = 0; requestAnimationFrame(loop); } }
-function loop(now) { try { loop0(now); } catch (e) { running = false; post('JSERR loop ' + e.message + ' ' + (e.stack || '').split('\n')[0]); setTimeout(wake, 1000); } }
+let __errN = 0, __errAt = 0, __errUntil = 0;   // a frame error: reported (rate-limited), tried again after 1 s doubling to 30 s, forgiven after a clean minute
+const __errOK = () => { if (__errN && performance.now() - __errAt > 60000) __errN = 0; };
+const __errWait = e => { __errAt = performance.now(); const m = 'JSERR loop ' + (e && e.message) + ' ' + String((e && e.stack) || '').split('\n')[1]; if (window.__twReport) window.__twReport(m); else { try { webkit.messageHandlers.host.postMessage(m); } catch (_) { try { window.chrome.webview.postMessage(m); } catch (__) { } } } return Math.min(30000, 1000 * 2 ** Math.min(__errN++, 5)); };
+function loop(now) { try { loop0(now); __errOK(); } catch (e) { running = false; setTimeout(wake, __errWait(e)); } }
 function loop0(now) {
   if (paused) { running = false; return; }
   const gap = lastT ? (now - lastT) / 1000 : 1 / 30, dt = Math.min(gap, .1); lastT = now;

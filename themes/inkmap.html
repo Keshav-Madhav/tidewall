@@ -1099,7 +1099,10 @@ function applySea(t) {
 /* ---------- frame loop: only runs while something is due ---------- */
 let rafOn = false, lastT = 0, needMap = true;
 function wake() { needMap = true; if (!rafOn && !paused) { rafOn = true; lastT = 0; requestAnimationFrame(frame); } }
-function frame(now) { try { frame0(now); } catch (e) { rafOn = false; try { webkit.messageHandlers.host.postMessage('JSERR frame ' + e.message); } catch (_) {} setTimeout(wake, 1000); } }
+let __errN = 0, __errAt = 0, __errUntil = 0;   // a frame error: reported (rate-limited), tried again after 1 s doubling to 30 s, forgiven after a clean minute
+const __errOK = () => { if (__errN && performance.now() - __errAt > 60000) __errN = 0; };
+const __errWait = e => { __errAt = performance.now(); const m = 'JSERR loop ' + (e && e.message) + ' ' + String((e && e.stack) || '').split('\n')[1]; if (window.__twReport) window.__twReport(m); else { try { webkit.messageHandlers.host.postMessage(m); } catch (_) { try { window.chrome.webview.postMessage(m); } catch (__) { } } } return Math.min(30000, 1000 * 2 ** Math.min(__errN++, 5)); };
+function frame(now) { try { frame0(now); __errOK(); } catch (e) { rafOn = false; setTimeout(wake, __errWait(e)); } }
 let pendingCommit = false;
 function frame0(now) {
   if (paused) { rafOn = false; return; }
