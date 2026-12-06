@@ -67,6 +67,7 @@ internal sealed partial class TidewallApp : ApplicationContext
         rebuildSoon.Tick += (_, _) => { rebuildSoon.Stop(); BuildWalls(!rebuildWithoutHandOver); rebuildWithoutHandOver = false; RefreshMenu(); settings?.PushDesk(); };
         // displays plugged, moved, rescaled, or the taskbar's room changed (moved, auto-hide): the walls follow in place
         syncSoon.Tick += (_, _) => { syncSoon.Stop(); SyncDisplays(); };
+        layerRetry.Tick += (_, _) => { layerRetry.Stop(); BuildWalls(retryHandOver); RefreshMenu(); };
         SystemEvents.DisplaySettingsChanged += (_, _) => loop.BeginInvoke(SyncSoon);
         SystemEvents.UserPreferenceChanged += (_, _) => loop.BeginInvoke(SyncSoon);   // (SPI_SETWORKAREA, a scale change)
         // Explorer restarted (it crashed, or someone restarted it): the desktop window the walls lived in went with it.
@@ -196,7 +197,8 @@ internal sealed partial class TidewallApp : ApplicationContext
 
     void CheckIdle()
     {
-        if (layer != null && !Native.IsWindow(layer.Parent) && !rebuildSoon.Enabled) RebuildSoon("the desktop window is gone", handOver: false);   // (in case the broadcast was missed)
+        // (in case the broadcast was missed: the desktop window, or its icon view, has gone)
+        if (layer != null && !layer.Alive && !rebuildSoon.Enabled && !layerRetry.Enabled) RebuildSoon("the desktop window is gone", handOver: false);
         bool now = Config.IdleMinutes > 0 && Native.IdleSeconds() > Config.IdleMinutes * 60;
         if (now == idle) return;
         idle = now;

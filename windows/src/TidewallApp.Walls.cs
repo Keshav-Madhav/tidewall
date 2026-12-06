@@ -152,8 +152,21 @@ internal sealed partial class TidewallApp
     void BuildWalls(bool handOver)
     {
         if (!handOver) { foreach (var s in slots) s.Close(); slots.Clear(); }
+        layerRetry.Stop();
+        var found = DesktopLayer.Find();
+        // Explorer still starting (it just restarted): the layer again in a second, up to 20 s, rather than walls in a
+        // layer that isn't whole; after that, the walls go where they can, as before
+        if (!found.Valid && ++layerTries <= 20)
+        {
+            if (layerTries == 1) Log.Write($"desktop layer not ready (Progman {Native.FindWindow("Progman", null)}, icons {found.Icons}): looking again each second");
+            retryHandOver = handOver;
+            layerRetry.Start();
+            return;
+        }
+        if (!found.Valid) Log.Write("desktop layer still not whole after 20 s: the walls go where they can");
+        layerTries = 0;
         if (released) { released = false; restSince = DateTime.UtcNow; }
-        layer = DesktopLayer.Find();
+        layer = found;
         Log.Write($"desktop layer: {(layer.InsideProgman ? "inside Progman (24H2)" : "WorkerW")} {layer.Parent}");
         var screens = Display.All;
         // a display that's gone: its walls go (a replaced wall whose display went never had a successor)
@@ -171,6 +184,10 @@ internal sealed partial class TidewallApp
         displaySig = Display.Signature(screens);
         tracker.MinLookMs = Math.Max(4, 1000 / Math.Max(1, walls.Max(w => w.RefreshRate())));
     }
+
+    readonly System.Windows.Forms.Timer layerRetry = new() { Interval = 1000 };
+    int layerTries;
+    bool retryHandOver;
 
     string displaySig = "";
     readonly System.Windows.Forms.Timer syncSoon = new() { Interval = 800 };

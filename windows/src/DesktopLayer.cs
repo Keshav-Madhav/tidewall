@@ -9,11 +9,18 @@ internal static class DesktopLayer
 {
     const uint SpawnWorker = 0x052C;
 
-    public sealed record Host(IntPtr Parent, IntPtr Icons, bool InsideProgman);
+    /// `Valid`: the layer was found whole (Explorer just restarting may not have made its icon view, or the WorkerW, yet:
+    /// walls put in what's there then sat in the wrong layer, unseen or over the icons, for good).
+    public sealed record Host(IntPtr Parent, IntPtr Icons, bool InsideProgman, bool Valid = true)
+    {
+        /// Still there as found (Explorer didn't restart or remake it).
+        public bool Alive => Native.IsWindow(Parent) && (Icons == IntPtr.Zero || Native.IsWindow(Icons));
+    }
 
     public static Host Find()
     {
         var progman = Native.FindWindow("Progman", null);
+        if (progman == IntPtr.Zero) return new Host(Native.GetShellWindow(), IntPtr.Zero, false, Valid: false);
         Native.SendMessageTimeout(progman, SpawnWorker, new IntPtr(0xD), new IntPtr(0x1), Native.SMTO_NORMAL, 1000, out _);
         Native.SendMessageTimeout(progman, SpawnWorker, IntPtr.Zero, IntPtr.Zero, Native.SMTO_NORMAL, 1000, out _);
 
@@ -30,7 +37,7 @@ internal static class DesktopLayer
             worker = Native.FindWindowEx(IntPtr.Zero, top, "WorkerW", null);
             return false;
         }, IntPtr.Zero);
-        return new Host(worker != IntPtr.Zero ? worker : progman, iconsTop, InsideProgman: false);
+        return new Host(worker != IntPtr.Zero ? worker : progman, iconsTop, InsideProgman: false, Valid: worker != IntPtr.Zero && iconsTop != IntPtr.Zero);
     }
 
     /// A window already in the desktop layer, moved and resized to a screen rectangle (its place among the desktop's
