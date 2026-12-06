@@ -32,6 +32,8 @@ final class App: NSObject, NSApplicationDelegate {
   var releasedAway = false
   var awayTimer: Timer?
   var coverTimer: Timer?
+  var zeroIDSince: Double?   // a screen without its id yet, since (App+Walls)
+  var zeroIDRetry = false
 
   var tunnelTimer: Timer?
   private var idleTimer: Timer?

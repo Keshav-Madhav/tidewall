@@ -9,17 +9,40 @@ extension App {
       tracker.forceResend()
       return
     }
-    let ids = Set(NSScreen.screens.map { $0.displayID })
+    // While displays reconfigure, a screen can report id 0 for a moment: building then would close its page and open
+    // one for "display 0". Look again shortly (after 5 s of it, go ahead without that screen).
+    let now = ProcessInfo.processInfo.systemUptime
+    if NSScreen.screens.contains(where: { $0.displayID == 0 }) {
+      if zeroIDSince == nil { zeroIDSince = now; log("a display has no id yet (reconfiguring): the walls wait a moment") }
+      if let since = zeroIDSince, now - since < 5 {
+        if !zeroIDRetry {
+          zeroIDRetry = true
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.zeroIDRetry = false
+            self?.buildWalls()
+          }
+        }
+        return
+      }
+    } else {
+      zeroIDSince = nil
+    }
+    let ids = Set(NSScreen.screens.map { $0.displayID }).subtracting([0])
     for (id, still) in stills where !ids.contains(id) {   // a display unplugged while away
       still.close()
       stills[id] = nil
     }
+    // a display unplugged while covered: its covered clock, picture and dormancy go with it (its clock kept a cover
+    // check running every 16 s for good, and plugged back in it would have counted from the old time)
+    coveredSince = coveredSince.filter { ids.contains($0.key) }
+    pendingStills = pendingStills.filter { ids.contains($0.key) }
+    dormant.formIntersection(ids)
     if releasedAway { return }   // the pages come back when you do
     for (id, w) in walls where !ids.contains(id) {
       w.close()
       walls[id] = nil
     }
-    for s in NSScreen.screens where (!benchMode || s == NSScreen.screens.first) && !dormant.contains(s.displayID) {
+    for s in NSScreen.screens where (!benchMode || s == NSScreen.screens.first) && s.displayID != 0 && !dormant.contains(s.displayID) {
       if let w = walls[s.displayID] {
         let resized = w.window.frame.size != s.frame.size
         w.cgFrame = s.cgFrame
