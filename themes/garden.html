@@ -90,7 +90,9 @@ function ePond(x, y) { return pond.life > .01 ? Math.hypot(x - pond.x, y - pond.
 function nodeAt(id, other) { if (id === 'pond') return pond.life > .01 ? [pond.x, pond.y] : null;
   if (typeof id === 'string' && id.startsWith('gate')) { const o = other !== undefined && !(typeof other === 'string' && other.startsWith('gate')) ? nodeAt(other) : null;
     if (id === 'gate') return [o ? o[0] : gate.x, H + 40]; if (id === 'gateL') return [-40, o ? o[1] : gate.ly]; return [W + 40, o ? o[1] : gate.ry]; }
-  const s = slots.find(s => s.id === id); return s ? [s.x + s.w / 2, s.y + s.h / 2] : null; }
+  if (slotMapOf !== slots || slotMap.size !== slots.length) { slotMap = new Map(slots.map(q => [q.id, q])); slotMapOf = slots; }   // (by id, not a search: this runs per walk per tree cell every moving frame)
+  const s = slotMap.get(id); return s ? [s.x + s.w / 2, s.y + s.h / 2] : null; }
+let slotMap = new Map(), slotMapOf = null;
 const gate = { x: 0, ly: 0, ry: 0 };
 // Stage Manager's cards and badges, grouped into strips (one per display that shows one). A card's outline is the turned
 // quad the host sends; a badge's is its icon's box; from an older host, with no quads, a card is its box
