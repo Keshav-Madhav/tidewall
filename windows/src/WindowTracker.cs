@@ -18,8 +18,18 @@ internal sealed class WindowTracker : IDisposable
     readonly Native.WinEventProc onEvent;   // (held: the hooks call it from native code)
     readonly System.Windows.Forms.Timer slow = new() { Interval = 500 };
     readonly HashSet<IntPtr> ignore = [];
-    readonly Dictionary<uint, string> owners = [];
-    readonly Dictionary<IntPtr, string> classes = [];   // a window's class never changes: asked once
+    /// What's known of a window for its life: its class, its process, and that process's names (asked once a window).
+    readonly Dictionary<IntPtr, Known> known = [];
+    sealed class Known(string cls, uint pid)
+    {
+        public readonly string Class = cls;
+        public readonly uint Pid = pid;
+        public string? Owner, Name;                                        // (asked only of windows that might count)
+    }
+    /// A process's names, by its id and when it started (an id is reused once its process has gone: a new process with
+    /// an old id was named as the old one, an app taken for Explorer and left out, say).
+    readonly Dictionary<uint, (long Started, string Owner, string Name)> processes = [];
+    readonly Stopwatch sincePrune = Stopwatch.StartNew();
     readonly Stopwatch sinceLook = Stopwatch.StartNew();
     readonly System.Windows.Forms.Timer trailing = new() { Interval = 8 };
     readonly int me = Environment.ProcessId;
@@ -74,7 +84,7 @@ internal sealed class WindowTracker : IDisposable
         if (evt == EVENT_SYSTEM_CAPTUREEND) { if (hwnd != IntPtr.Zero) Released?.Invoke(hwnd); return; }
         if (evt == EVENT_SYSTEM_CAPTURESTART) return;
         else if (idObject != Native.OBJID_WINDOW || hwnd == IntPtr.Zero) return;
-        if (evt == Native.EVENT_OBJECT_DESTROY) classes.Remove(hwnd);
+        if (evt == Native.EVENT_OBJECT_DESTROY) known.Remove(hwnd);
         // a child window (a browser's page, a video, an Office pane) moving can't move a top-level window
         else if ((evt == Native.EVENT_OBJECT_LOCATIONCHANGE || evt == Native.EVENT_OBJECT_SHOW) && Native.GetAncestor(hwnd, Native.GA_ROOT) != hwnd) return;
         if (pending) return;
@@ -87,6 +97,7 @@ internal sealed class WindowTracker : IDisposable
     public void Look()
     {
         sinceLook.Restart();
+        if (sincePrune.Elapsed.TotalSeconds > 60) Prune();
         var now = Read();
         bool live = Live;
         if (now.SequenceEqual(last) && !(liveBefore && !live)) { liveBefore = live; return; }
@@ -104,50 +115,60 @@ internal sealed class WindowTracker : IDisposable
         var list = new List<TrackedWindow>();
         Native.EnumWindows((h, _) =>
         {
-            if (Counts(h, out var bounds)) list.Add(new TrackedWindow(h, bounds, Owner(h), AppName(h)));
+            if (Counts(h, out var bounds, out var k)) list.Add(new TrackedWindow(h, bounds, k.Owner!, AppName(h, k)));
             return true;
         }, IntPtr.Zero);
         return list;
     }
 
-    bool Counts(IntPtr h, out Rectangle bounds)
+    bool Counts(IntPtr h, out Rectangle bounds, out Known k)
     {
-        bounds = Rectangle.Empty;
+        bounds = Rectangle.Empty; k = null!;
         // the cheap checks first: the DWM ones (cloaked, the frame) only for windows that could count
         if (ignore.Contains(h) || !Native.IsWindowVisible(h) || Native.IsIconic(h)) return false;
         Native.GetWindowThreadProcessId(h, out uint pid);
         if (pid == me && !OwnWindows.Contains(h)) return false;
-        if ((Native.ExStyle(h) & Native.WS_EX_TOOLWINDOW) != 0) return false;
-        if (!classes.TryGetValue(h, out var cls)) classes[h] = cls = Native.ClassName(h);
-        if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "NotifyIconOverflowWindow"
+        long ex = Native.ExStyle(h);
+        if ((ex & Native.WS_EX_TOOLWINDOW) != 0) return false;
+        k = Know(h, pid);
+        if (k.Class is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "NotifyIconOverflowWindow"
             or "Windows.UI.Core.CoreWindow" or "XamlExplorerHostIslandWindow" or "TopLevelWindowForOverflowXamlIsland") return false;
-        if (Native.GetWindowTextLength(h) == 0 && cls != "ApplicationFrameWindow") return false;   // untitled helpers and overlays
+        if (Native.GetWindowTextLength(h) == 0 && k.Class != "ApplicationFrameWindow") return false;   // untitled helpers and overlays
         // Explorer's own windows are folder windows (CabinetWClass); the rest of it is the shell's furniture (taskbar
         // thumbnails, the minimise animation, flyouts), as the Dock is on a Mac
-        if (cls != "CabinetWClass" && Owner(h) == "explorer") return false;
+        if (k.Owner == null) (k.Owner, k.Name) = Names(k.Pid);
+        if (k.Class != "CabinetWClass" && k.Owner == "explorer") return false;
+        // windows you can't see or touch, as the Mac leaves out windows at alpha 0.05 or less: an overlay the mouse
+        // goes through (layered and transparent), or one drawn see-through (13 of 255)
+        if ((ex & Native.WS_EX_LAYERED) != 0)
+        {
+            if ((ex & Native.WS_EX_TRANSPARENT) != 0) return false;
+            if (Native.GetLayeredWindowAttributes(h, out _, out byte alpha, out uint how) && (how & Native.LWA_ALPHA) != 0 && alpha <= 13) return false;
+        }
         if (Native.IsCloaked(h)) return false;
         bounds = Native.VisibleBounds(h);
-        return bounds.Width >= 40 && bounds.Height >= 40;
+        if (bounds.Width < 40 || bounds.Height < 40) return false;
+        // a whole-display overlay kept on top (a recorder's or a game launcher's layer, drawn per pixel, never taking a
+        // click): the desktop shows through it, so it neither shapes nor covers a wall
+        var b = bounds;
+        if ((ex & Native.WS_EX_TOPMOST) != 0 && (ex & (Native.WS_EX_LAYERED | Native.WS_EX_NOACTIVATE)) != 0
+            && Screen.AllScreens.Any(s => b.Contains(s.Bounds))) return false;
+        return true;
     }
 
-    string Owner(IntPtr h)
-    {
-        Native.GetWindowThreadProcessId(h, out uint pid);
-        if (owners.TryGetValue(pid, out var name)) return name;
-        try { name = Process.GetProcessById((int)pid).ProcessName; } catch (ArgumentException) { name = ""; }
-        owners[pid] = name;
-        return name;
-    }
+    /// The window as known (asked once for its life; again if its handle now belongs to another process).
+    Known Know(IntPtr h, uint pid) =>
+        known.TryGetValue(h, out var k) && k.Pid == pid ? k : known[h] = new Known(Native.ClassName(h), pid);
 
-    readonly Dictionary<uint, string> names = [];
-
-    string AppName(IntPtr h)
+    /// Owner: the process ("msedge"), what Tidewall's own rules go by; Name: the app as people know it.
+    (string Owner, string Name) Names(uint pid)
     {
-        // Store apps (Settings, Calculator, Photos) all run in one frame host: the window's own title is the app's name
-        if (classes.TryGetValue(h, out var cls) && cls == "ApplicationFrameWindow") return Native.Title(h) is { Length: > 0 } t ? t : Owner(h);
-        Native.GetWindowThreadProcessId(h, out uint pid);
-        if (names.TryGetValue(pid, out var name)) return name;
-        name = Owner(h);
+        long started = Native.ProcessStarted(pid);
+        if (processes.TryGetValue(pid, out var p) && p.Started == started) return (p.Owner, p.Name);
+        string owner;
+        try { using var proc = Process.GetProcessById((int)pid); owner = proc.ProcessName; }
+        catch (Exception) { owner = ""; }                                  // (gone, or exited between the two questions)
+        string name = owner;
         try
         {
             if (Native.ImagePath(pid) is { } path)
@@ -160,8 +181,21 @@ internal sealed class WindowTracker : IDisposable
             }
         }
         catch (Exception) { }                                              // (a process that went, a file we may not read)
-        if (names.Count > 500) names.Clear();
-        return names[pid] = name;
+        processes[pid] = (started, owner, name);
+        return (owner, name);
+    }
+
+    static string AppName(IntPtr h, Known k) =>
+        // Store apps (Settings, Calculator, Photos) all run in one frame host: the window's own title is the app's name
+        k.Class == "ApplicationFrameWindow" ? (Native.Title(h) is { Length: > 0 } t ? t : k.Owner!) : k.Name!;
+
+    /// Once a minute: windows that have gone (a destroy event missed) and processes no window belongs to any more.
+    void Prune()
+    {
+        sincePrune.Restart();
+        foreach (var h in known.Keys.Where(h => !Native.IsWindow(h)).ToList()) known.Remove(h);
+        var live = known.Values.Select(k => k.Pid).ToHashSet();
+        foreach (var pid in processes.Keys.Where(p => !live.Contains(p)).ToList()) processes.Remove(pid);
     }
 
     public void Dispose()
