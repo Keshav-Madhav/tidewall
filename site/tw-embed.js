@@ -8,6 +8,8 @@
 // rests (Tidewall's own "pause"), so a page full of walls costs nothing while you aren't looking at them.
 (() => {
   const base = (document.currentScript && document.currentScript.src.replace(/[^/]*$/, '')) || '';
+  // messages go to a wall's own origin only (where it has one: not a file:// page)
+  const originOf = url => { try { const o = new URL(url, location.href).origin; return o && o !== 'null' ? o : '*'; } catch (_) { return '*'; } };
 
   function mount(host, o) {
     const dpr = o.dpr || Math.min(2, window.devicePixelRatio || 1);
@@ -17,7 +19,8 @@
       f.title = o.title || 'A live Tidewall wall';
       f.setAttribute('aria-hidden', 'true');
       f.tabIndex = -1;
-      f.src = `${base}walls/${wall}.html?wallpaper=1&pdpr=${dpr}${variant ? '&v=' + variant : ''}`;   // (as the app loads them)
+      f.src = `${base}walls/${wall}.html?wallpaper=1&pdpr=${dpr}${variant ? '&v=' + encodeURIComponent(variant) : ''}`;   // (as the app loads them)
+      f.__origin = originOf(f.src);
       f.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none;opacity:0;transition:opacity .6s ease;z-index:0';
       host.insertBefore(f, host.firstChild);
       return f;
@@ -27,7 +30,7 @@
     let frame = make(o.wall, o.variant), coming = null, wall = o.wall;
 
     let ready = false, paused = false, last = '', raf = 0, liveT = 0, seen = true;
-    const post = m => frame.contentWindow && frame.contentWindow.postMessage({ __tw: JSON.stringify(m) }, '*');
+    const post = m => frame.contentWindow && frame.contentWindow.postMessage({ __tw: JSON.stringify(m) }, frame.__origin);
     const box = () => host.getBoundingClientRect();
 
     function rects() {
@@ -60,13 +63,14 @@
     function rest(v) { if (v !== paused && ready) { paused = v; post({ t: 'pause', v }); } }
     const restIfHidden = () => rest(document.hidden || !seen);
 
+    const from = (f, e) => f && e.source === f.contentWindow && (f.__origin === '*' || e.origin === f.__origin);
     addEventListener('message', e => {
       if (!e.data || String(e.data.__twFrom) !== 'ready') return;
-      if (coming && e.source === coming.contentWindow) {
+      if (from(coming, e)) {
         const old = frame; frame = coming; coming = null;
         old.style.zIndex = 1; old.style.opacity = 0; setTimeout(() => old.remove(), 700);
         paused = false;
-      } else if (e.source !== frame.contentWindow) return;
+      } else if (!from(frame, e)) return;
       ready = true;
       desk();
       post({ t: 'me', seed: o.seed ?? 7 });
