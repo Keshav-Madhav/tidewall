@@ -72,7 +72,16 @@ internal sealed partial class TidewallApp : ApplicationContext
         else if (!Args.Has("--test") && (!Args.Has("--background") || !Config.Welcomed)) loop.BeginInvoke(() => { ShowSettings(); Config.Welcomed = true; });
 
         // (the menu's display list and the window's preview follow the displays too, as on the Mac)
-        rebuildSoon.Tick += (_, _) => { rebuildSoon.Stop(); BuildWalls(!rebuildWithoutHandOver); rebuildWithoutHandOver = false; RefreshMenu(); settings?.PushDesk(); };
+        rebuildSoon.Tick += (_, _) =>
+        {
+            rebuildSoon.Stop();
+            // (Explorer's broadcast often comes after the once-a-second check already found its desktop gone and made the
+            // walls again in the new one: if they're there, in the same whole layer, they stay)
+            if (rebuildWithoutHandOver && layer is { Alive: true, Valid: true } && slots.Count > 0 && DesktopLayer.Find() is var now
+                && now.Valid && now.Parent == layer.Parent && now.Icons == layer.Icons)
+            { rebuildWithoutHandOver = false; Log.Write("the walls are already in Explorer's new desktop: kept"); return; }
+            BuildWalls(!rebuildWithoutHandOver); rebuildWithoutHandOver = false; RefreshMenu(); settings?.PushDesk();
+        };
         // displays plugged, moved, rescaled, or the taskbar's room changed (moved, auto-hide): the walls follow in place
         syncSoon.Tick += (_, _) => { syncSoon.Stop(); SyncDisplays(); };
         layerRetry.Tick += (_, _) => { layerRetry.Stop(); BuildWalls(retryHandOver); RefreshMenu(); };
