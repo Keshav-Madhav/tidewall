@@ -204,7 +204,11 @@ function sampleWind(lon, lat, tSec, out) {
 
 /* ======================= GL ======================= */
 const gl = cv.getContext('webgl2', { antialias: false, premultipliedAlpha: true, alpha: false });
-gl.getExtension('EXT_color_buffer_float'); gl.getExtension('OES_texture_float_linear');
+// the streaks need float render targets, and the wind grid smooth float sampling. Without smoothing (some drivers,
+// software renderers) a 32-bit grid samples as zero and nothing moved: it falls back to half floats, which WebGL2
+// always smooths. Without float targets at all, the chart is drawn without the wind, and says so once (not a blank wall)
+const FLOAT_RT = !!gl.getExtension('EXT_color_buffer_float'), FLOAT_LINEAR = !!gl.getExtension('OES_texture_float_linear');
+if (!FLOAT_RT) report('wind: no float render targets (EXT_color_buffer_float): the chart is drawn without the wind');
 function sh(t, s, name) { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x);
   if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) { const e = gl.getShaderInfoLog(x); post('JSERR shader ' + name + ': ' + e); throw new Error(e); } return x; }
 function prog(vs, fs, name) {
@@ -305,7 +309,8 @@ function buildTargets() {
   for (const t of [Tt, trailT, ...Ptx]) if (t) gl.deleteTexture(t);
   for (const f of [trailF, ...Pfx]) if (f) gl.deleteFramebuffer(f);
   GW = Math.ceil(W / CELL); GH = Math.ceil(H / CELL);
-  Tt = tex(GW, GH, gl.RG32F, gl.RG, gl.FLOAT, gl.LINEAR);
+  Tt = tex(GW, GH, FLOAT_LINEAR ? gl.RG32F : gl.RG16F, gl.RG, gl.FLOAT, gl.LINEAR);
+  if (!FLOAT_RT) { trailT = tex(1, 1, gl.RG8, gl.RG, gl.UNSIGNED_BYTE, gl.NEAREST); trailF = null; Ptx = []; Pfx = []; buildTarget(true); return; }   // (no streaks: an empty trail)
   trailT = tex(dw, dh, gl.RG16F, gl.RG, gl.HALF_FLOAT, gl.LINEAR); trailF = fbo(trailT);
   gl.bindFramebuffer(gl.FRAMEBUFFER, trailF); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
   // particles start scattered, at random points in their lives
@@ -928,8 +933,9 @@ function stepCursor(now) {
 const full = () => { gl.bindVertexArray(vao); gl.drawArrays(gl.TRIANGLES, 0, 3); };
 function bindT(p, list) { list.forEach(([n, t], i) => { if (p.u[n] !== undefined) { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(p.u[n], i); } }); }
 let seed = 0;
-function render(dt) {
+function render(dt, comp = true) {
   gl.disable(gl.BLEND);
+  if (FLOAT_RT) {
   // particles ride the real wind; nothing on your desktop bends it
   gl.viewport(0, 0, PW, PH); gl.bindFramebuffer(gl.FRAMEBUFFER, Pfx[1 - pj]); gl.useProgram(PSTEP);
   gl.uniform2f(PSTEP.u.uGrid, GW, GH); gl.uniform1f(PSTEP.u.uCell, CELL); if (PSTEP.u.uDt) gl.uniform1f(PSTEP.u.uDt, dt); gl.uniform2f(PSTEP.u.uRes, W, H);
@@ -944,6 +950,8 @@ function render(dt) {
   gl.bindVertexArray(vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, NP);
   pj = 1 - pj;
   gl.disable(gl.BLEND);
+  }
+  if (!comp) return;
   // the chart
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cv.width, cv.height);
   gl.useProgram(COMP); bindT(COMP, [['uTrail', trailT], ['uMap', mapT], ['uHalo', haloT]]);
@@ -957,7 +965,11 @@ function render(dt) {
 /* ======================= loop ======================= */
 let running = false, lastT = 0, lastMinute = -1, lastTarget = 0;
 function wake() { if (!running && !paused && booted) { running = true; lastT = 0; requestAnimationFrame(loop); } }
-function loop(now) { try { loop0(now); } catch (e) { running = false; post('JSERR loop ' + e.message + ' ' + (e.stack || '').split('\n')[0]); setTimeout(wake, 1000); } }
+// a frame that throws is reported (once a minute at most) and the loop tries again after 1 s, then 2, 4 … 30 s while it
+// keeps failing; never given up for good, never a report every frame. A clean minute and the next failure starts at 1 s
+let loopFails = 0, loopFailAt = 0;
+function loop(now) { try { loop0(now); } catch (e) { running = false; report('loop ' + e.message + ' ' + (e.stack || '').split('\n')[0]);
+  if (Date.now() - loopFailAt > 60e3) loopFails = 0; loopFailAt = Date.now(); setTimeout(wake, Math.min(30e3, 1000 * 2 ** loopFails++)); } }
 function loop0(now) {
   if (paused) { running = false; return; }
   if (lastT && now - lastT < 15.5) { requestAnimationFrame(loop); return; }
@@ -973,7 +985,18 @@ function loop0(now) {
 }
 
 /* ======================= boot + host protocol ======================= */
-function build() { W = innerWidth; H = innerHeight; K = devicePixelRatio; project(); const c = loadCache(); if (c) DATA = c; buildTargets(); palette(); paintMap(); BIG = bigNames(); paintHalo(); drawCaption(); placeCaption(); }   // (the halo reads the names the map just placed)
+function build() { W = innerWidth; H = innerHeight; K = devicePixelRatio; project(); const c = loadCache(); if (c) DATA = c; buildTargets(); palette(); paintMap(); BIG = bigNames(); paintHalo(); drawCaption(); placeCaption(); builtKey = sceneKey(); stillFrame(); }   // (the halo reads the names the map just placed)
+// what the chart is built from: the host re-sends the desk whenever any display changes (or a wall is rebuilt), and an
+// unchanged one rebuilt everything: every streak vanished and grew back, and the map was painted again
+let builtKey = '';
+const sceneKey = () => [DESK.x, DESK.y, DESK.uw, DESK.uh, DESK.i, DESK.n, DESK.mx, DESK.my, DESK.mw, DESK.mh, innerWidth, innerHeight, devicePixelRatio].join('|');
+// paused (the screen covered, idle, locked), the host shows the wall's last frame and only nudges it to redraw after a
+// resize; a rebuild for anything else cleared the canvas and left it blank. So a paused rebuild draws one still frame,
+// the streaks first running a second and a half of their own time so it isn't a bare chart
+function stillFrame() {
+  if (!paused || !booted || !mapT) return;
+  for (let i = 0; i < 30; i++) render(1 / 20, i === 29);
+}
 // Stage Manager's strip as you see it: an app's badge is its rounded icon; a card is drawn turned, its corners (q: near
 // top, far top, far bottom, near bottom) kept as fractions of its box, left top first. Without corners, its box
 function stripShape(w, q, l, t, r, b) {
@@ -983,7 +1006,7 @@ function stripShape(w, q, l, t, r, b) {
   w.qn = []; for (const k of o) w.qn.push((q[k * 2] - l) / (r - l), (q[k * 2 + 1] - t) / (b - t));
 }
 const handle = m => {
-  if (m.t === 'desk') { DESK = m; deskSeen(); if (booted) build(); return; }
+  if (m.t === 'desk') { DESK = m; deskSeen(); if (booted && sceneKey() !== builtKey) build(); return; }
   if (m.t === 'pause') { paused = !!m.v; if (!paused) wake(); return; }
   if (m.t === 'area') { AREA_T = m.r[1] / K; return; }                  // the part of the screen below the menu bar
   if (m.t === 'cursor' && m.w) { cur.on = false; return; }            // over one of your windows (dragging it by its title bar, say): no reading of the air behind it
@@ -992,24 +1015,28 @@ const handle = m => {
     cur.x = x; cur.y = y; cur.t = t; cur.on = true; return; }
   if (m.t === 'cursorOff') { cur.on = false; return; }
   if (m.t === 'dicons') { const k = [m.r].join('|'); if (k === iconKey) return; iconKey = k;   // your desktop icons: haloed, and the map lettered round them
-    deskIc = (m.r || []).map(([l, t, r, b]) => [l / K, t / K, r / K, b / K]); if (booted) { paintMap(); BIG = bigNames(); paintHalo(); placeCaption(); } return; }
+    deskIc = (m.r || []).map(([l, t, r, b]) => [l / K, t / K, r / K, b / K]); if (booted) { paintMap(); BIG = bigNames(); paintHalo(); placeCaption(); stillFrame(); } return; }
   if (m.t === 'windows') { if (m.live) liveUntil = performance.now() + 250;
     setTargets(m.r.map(([l, t, r, b], i) => { const w = { x: l / K, y: t / K, w: (r - l) / K, h: (b - t) / K, owner: (m.n || [])[i] || '?', sm: !!(m.sm && m.sm[i]) };
       if (w.sm) stripShape(w, m.q && m.q[i], l, t, r, b); return w; })); }
 };
-let booted = false, bootAt = Date.now();
-Promise.all([fetch('wind/world.json').then(r => r.json()), fetch('wind/elev.bin').then(r => r.arrayBuffer()).then(b => new Int16Array(b)).catch(() => null)])
-  .then(([w, e]) => {
-    WORLD = w; COAST = w; ELEV = e;
-    COUNTRY = w.countries.find(c => c.id === VARIANT) || w.countries.find(c => c.id === 'IND');
-    HOME = { name: COUNTRY.cap[0], lon: COUNTRY.cap[1], lat: COUNTRY.cap[2] };
-    return deskKnown.then(() => { try { build(); } catch (err) { post('JSERR boot ' + err.message + ' ' + (err.stack || '').split('\n')[0]); }
-    booted = true; bootAt = Date.now(); maybeFetch(); wake(); });
-  }).catch(err => post('JSERR world ' + err.message));
+let booted = false, bootAt = Date.now(), bootTries = 0;
+// the map's data, then the first build; a load that fails (the page being replaced, a busy disk) is tried again, backing off
+function boot() {
+  Promise.all([fetch('wind/world.json').then(r => r.json()), fetch('wind/elev.bin').then(r => r.arrayBuffer()).then(b => new Int16Array(b)).catch(() => null)])
+    .then(([w, e]) => {
+      WORLD = w; COAST = w; ELEV = e;
+      COUNTRY = w.countries.find(c => c.id === VARIANT) || w.countries.find(c => c.id === 'IND');
+      HOME = { name: COUNTRY.cap[0], lon: COUNTRY.cap[1], lat: COUNTRY.cap[2] };
+      return deskKnown.then(() => { try { build(); } catch (err) { report('boot ' + err.message + ' ' + (err.stack || '').split('\n')[0]); }
+      booted = true; bootAt = Date.now(); maybeFetch(); wake(); });
+    }).catch(err => { report('world ' + err.message); setTimeout(boot, Math.min(30e3, 1000 * 2 ** bootTries++)); });
+}
+boot();
 setInterval(() => { if (!paused && booted) maybeFetch(); }, 30e3);
 // another display fetched the forecast and saved it: take it now (it used to wait up to 30 s, drawing a stand-in breeze)
 addEventListener('storage', e => { if (e.key !== 'tidewall-wind-' + VARIANT || !booted) return; const c = loadCache(); if (c && (!DATA || c.fetched > DATA.fetched)) { DATA = c; buildTarget(); drawCaption(); } });
-let rz = null; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (!booted) return; build(); maybeFetch(); }, 200); });
+let rz = null; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (!booted) return; if (sceneKey() !== builtKey) build(); maybeFetch(); }, 200); });
 window.__dbg = () => `country=${COUNTRY && COUNTRY.id} GS=${GS} elev=${ELEV ? ELEV.length : 'none'} coast=${!!COAST} relief=${window.__relief || '-'} run=${running} paused=${paused} fps=${fpsEMA | 0} ms=${fieldMs.toFixed(2)} wins=${wins.length} data=${DATA ? new Date(DATA.fetched).toISOString() : 'none'} day=${dayF.toFixed(2)}`;
 const host = window.chrome && window.chrome.webview;
 if (host) { host.addEventListener('message', ev => handle(JSON.parse(ev.data))); host.postMessage('ready'); }
