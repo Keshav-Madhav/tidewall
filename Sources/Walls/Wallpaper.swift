@@ -273,7 +273,7 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     var out = local, quads = [[CGPoint]?](repeating: nil, count: local.count)
     guard !Tracker.stageRects.isEmpty else { return (out, quads) }
     let u = (usable ?? cgFrame).offsetBy(dx: -cgFrame.minX, dy: -cgFrame.minY), vy = u.midY, s: CGFloat = 0.91
-    for i in local.indices where i < rects.count && Tracker.stageRects.contains("\(rects[i])") {
+    for i in local.indices where i < rects.count && Tracker.stageRects.contains(rects[i].key) {
       let r = local[i]
       if i < owners.count && owners[i] == "WindowManager" {
         let side = r.width * 0.5
@@ -294,10 +294,10 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     let raw = local.map { boxJSON($0, scale: k) }.joined(separator: ",")
     // Desktop widgets reach the themes under one name, whatever this Mac's language calls Notification Center.
     let named = owners.enumerated().map { i, o in
-      i < rects.count && Tracker.widgetRects.contains("\(rects[i])") ? "Notification Centre" : o
+      i < rects.count && Tracker.widgetRects.contains(rects[i].key) ? "Notification Centre" : o
     }
     let names = String(data: try! JSONSerialization.data(withJSONObject: named), encoding: .utf8)!
-    let sm = rects.map { Tracker.stageRects.contains("\($0)") ? "1" : "0" }.joined(separator: ",")
+    let sm = rects.map { Tracker.stageRects.contains($0.key) ? "1" : "0" }.joined(separator: ",")
     let q = quads.contains { $0 != nil } ? ",\"q\":[" + quads.map { c in c.map { "[" + $0.map { "\(Int($0.x * k)),\(Int($0.y * k))" }.joined(separator: ",") + "]" } ?? "0" }.joined(separator: ",") + "]" : ""
     let wins = "{\"t\":\"windows\",\"live\":\(live),\"r\":[\(raw)],\"n\":\(names),\"sm\":[\(sm)]\(q)}"
     guard wins != lastSent.windows else { return nil }

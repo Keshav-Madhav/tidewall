@@ -78,7 +78,7 @@ final class Usage {
     let t = ProcessInfo.processInfo.systemUptime, pids = family()
     var cpu: [pid_t: UInt64] = [:], mem: [pid_t: Double] = [:]
     for p in pids {
-      guard let r = rusage(p) else { continue }
+      guard let r = Self.rusage(p) else { continue }
       cpu[p] = r.ri_user_time + r.ri_system_time
       mem[p] = Double(r.ri_phys_footprint) / 1_048_576
     }
@@ -96,7 +96,8 @@ final class Usage {
     return pids
   }
 
-  private func rusage(_ pid: pid_t) -> rusage_info_v4? {
+  /// A process's resource counters (CPU time, memory footprint), nil if it can't be read.
+  static func rusage(_ pid: pid_t) -> rusage_info_v4? {
     var ri = rusage_info_v4()
     let r = withUnsafeMutablePointer(to: &ri) {
       $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }

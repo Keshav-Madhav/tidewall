@@ -13,9 +13,14 @@ final class Tracker {
   static var allHidden = false
   /// Some page on a showing screen follows the pointer (else the mouse moving needs no ticks of ours).
   static var wantsCursor = true
-  /// Stage Manager thumbnails and badges seen in the last read (macOS draws them tilted).
-  static var stageRects = Set<String>()
-  static var widgetRects = Set<String>()
+  /// Stage Manager thumbnails and badges seen in the last read (macOS draws them tilted), and desktop widgets.
+  static var stageRects = Set<RectKey>()
+  static var widgetRects = Set<RectKey>()
+  /// Notification Center as the window list names it (the spelling follows this Mac's language).
+  static let notificationCentreNames: Set<String> = ["Notification Centre", "Notification Center"]
+
+  /// An app whose windows are desktop widgets: Notification Center, or Xcode's widget simulator.
+  static func isWidgetApp(_ owner: String) -> Bool { notificationCentreNames.contains(owner) || owner == "WidgetKit Simulator" }
   private static var widgetPid: [pid_t: Bool] = [:]
 
   private static let idleInterval = 0.25
@@ -193,17 +198,17 @@ final class Tracker {
       let owner = field(w, kCGWindowOwnerName) as? String ?? ""
       let alpha = (field(w, kCGWindowAlpha) as? NSNumber)?.doubleValue ?? 1
       // desktop widgets live on a layer below the windows
-      let widget = layer < 0 && (isWidgetOwner(pid) || owner == "Notification Centre" || owner == "Notification Center")
+      let widget = layer < 0 && (isWidgetOwner(pid) || notificationCentreNames.contains(owner))
       guard layer == 0 || widget, alpha > 0.05 else { continue }
       // Stage Manager thumbnails and their apps' proxies share a rect: keep one, named after the app
       if let same = out.firstIndex(where: { $0.0 == r }) {
         if out[same].1 == "WindowManager" { out[same].1 = owner }
-        stageRects.insert("\(r)")
+        stageRects.insert(r.key)
       } else {
         out.append((r, owner))
       }
-      if owner == "WindowManager" { stageRects.insert("\(r)") }
-      if widget { widgetRects.insert("\(r)") }
+      if owner == "WindowManager" { stageRects.insert(r.key) }
+      if widget { widgetRects.insert(r.key) }
     }
     return out
   }
@@ -219,6 +224,16 @@ final class Tracker {
     widgetPid[pid] = isWidget
     return isWidget
   }
+}
+
+/// A window's box as a set key, edge for edge. (Keyed by the box's description, it cost a string format per window,
+/// per wall, at up to 120 looks a second.)
+struct RectKey: Hashable {
+  let x, y, w, h: CGFloat
+}
+
+extension CGRect {
+  var key: RectKey { RectKey(x: origin.x, y: origin.y, w: size.width, h: size.height) }
 }
 
 /// Whether less than 1 pt² of a screen shows past the windows: the uncovered area by coordinate compression, stopping

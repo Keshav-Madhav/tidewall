@@ -45,11 +45,5 @@ extension App {
     #endif
   }()
 
-  private func footprintMB(_ pid: pid_t) -> Double? {
-    var ri = rusage_info_v4()
-    let r = withUnsafeMutablePointer(to: &ri) {
-      $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
-    }
-    return r == 0 ? Double(ri.ri_phys_footprint) / 1_048_576 : nil
-  }
+  private func footprintMB(_ pid: pid_t) -> Double? { Usage.rusage(pid).map { Double($0.ri_phys_footprint) / 1_048_576 } }
 }

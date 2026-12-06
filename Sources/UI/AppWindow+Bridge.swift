@@ -100,10 +100,9 @@ extension AppWindow {
     for (i, r) in app.lastRects.enumerated() where r.intersects(frame) {
       let owner = i < app.lastOwners.count ? app.lastOwners[i] : ""
       if ["Tidewall", "tidewall", "WindowManager", "Dock"].contains(owner) { continue }
-      let widget = Tracker.widgetRects.contains("\(r)")
-        || owner == "Notification Centre" || owner == "Notification Center" || owner == "WidgetKit Simulator"
+      let widget = Tracker.widgetRects.contains(r.key) || Tracker.isWidgetApp(owner)
       windows.append(["x": r.minX - frame.minX, "y": r.minY - frame.minY, "w": r.width, "h": r.height, "name": owner,
-                      "sm": Tracker.stageRects.contains("\(r)"), "widget": widget])
+                      "sm": Tracker.stageRects.contains(r.key), "widget": widget])
     }
     return windows
   }

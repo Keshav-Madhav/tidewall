@@ -18,22 +18,33 @@ extension App {
     if wasIdle && !Tracker.idle { tracker.burst(0) }                    // back: a fresh look now, not at the next 2 s rest tick
     if resting { scheduleRelease() } else { cancelRelease() }
 
-    let hidden = NSScreen.screens.allSatisfy { dormant.contains($0.displayID) || coveredSince[$0.displayID] != nil }
+    let screens = NSScreen.screens
+    let hidden = screens.allSatisfy { dormant.contains($0.displayID) || coveredSince[$0.displayID] != nil }
     if hidden != Tracker.allHidden {
       Tracker.allHidden = hidden
       log(hidden ? "everything covered: idling" : "something visible again")
     }
 
+    // What's the same for every wall, worked out once a look (it was per wall and per window, up to 120 times a
+    // second, each time reading the screens and the settings again): the windows the scene reshapes around, and each
+    // screen's usable part.
+    let sizes = screens.map(\.frame.size), reactions = Reactions()
+    let reshapes = lastRects.indices.map { reacts($0, reactions) && !isFullScreenApp(lastRects[$0], sizes) }
+    let mainHeight = screens.first?.frame.height
+    var usable: [CGDirectDisplayID: CGRect] = [:]
+    for s in screens { usable[s.displayID] = usableFrame(s, mainHeight: mainHeight) }
+
     let now = ProcessInfo.processInfo.systemUptime
     for w in walls.values {
       let world = Cfg.spanThemes.contains(Cfg.theme(for: w.screenID)) ? worldFrames(for: w.screenID) : [w.cgFrame]
-      let shown = lastRects.indices.filter { i in world.contains { lastRects[i].intersects($0) } && reacts(i) && !isFullScreenApp(lastRects[i]) }
+      let shown = lastRects.indices.filter { i in reshapes[i] && world.contains { lastRects[i].intersects($0) } }
       w.realRects = lastRects.filter { $0.intersects(w.cgFrame) }
-      w.usable = benchMode ? nil : usableFrame(w)
+      let usableHere = usable[w.screenID] ?? w.cgFrame
+      w.usable = benchMode ? nil : usableHere
       let here = lastRects.indices.filter { lastRects[$0].intersects(w.cgFrame) }
       w.setPointerShapes(here.map { lastRects[$0] }, owners: here.map(owner))
       // never pause while windows move: a sliver of the scene may still show and must keep up
-      let onlyBehindBars = !live && isCovered(benchMode ? w.cgFrame : usableFrame(w), w.realRects)
+      let onlyBehindBars = !live && isCovered(benchMode ? w.cgFrame : usableHere, w.realRects)
       let pause = resting || power.paused || onlyBehindBars
       if !pause && w.ready && w.seenSince == nil { w.seenSince = now }
       w.update(rects: shown.map { lastRects[$0] }, owners: shown.map(owner), live: live, pause: pause)
@@ -43,32 +54,32 @@ extension App {
 
   private func owner(_ i: Int) -> String { i < lastOwners.count ? lastOwners[i] : "" }
 
-  /// A window exactly the size of a whole display, menu bar and all: a full-screen app on a Space of its own. Your
-  /// desktop can't be seen behind it, so the walls aren't told about it (it still counts for covering a screen). They
-  /// were: switching back from a full-screen app, every wall laid itself out round one giant window as it slid away,
-  /// then again round your desktop, both mid-animation (matched by size alone: it slides sideways as Spaces change).
-  private func isFullScreenApp(_ r: CGRect) -> Bool {
-    NSScreen.screens.contains { s in abs(s.frame.width - r.width) < 2 && abs(s.frame.height - r.height) < 2 }
+  /// A window exactly the size of a whole display (`sizes`), menu bar and all: a full-screen app on a Space of its
+  /// own. Your desktop can't be seen behind it, so the walls aren't told about it (it still counts for covering a
+  /// screen). They were: switching back from a full-screen app, every wall laid itself out round one giant window as it
+  /// slid away, then again round your desktop, both mid-animation (matched by size alone: it slides sideways as Spaces
+  /// change).
+  private func isFullScreenApp(_ r: CGRect, _ sizes: [CGSize]) -> Bool {
+    sizes.contains { abs($0.width - r.width) < 2 && abs($0.height - r.height) < 2 }
   }
 
-  /// Whether the scene reshapes around this window (Settings ▸ The wallpaper reacts to).
-  private func reacts(_ i: Int) -> Bool {
-    let key = "\(lastRects[i])"
-    if Tracker.stageRects.contains(key) { return Cfg.reactStage }
-    if Tracker.widgetRects.contains(key) || ["Notification Centre", "Notification Center", "WidgetKit Simulator"].contains(owner(i)) {
-      return Cfg.reactWidgets
-    }
-    return Cfg.reactWindows
+  /// Settings ▸ The wallpaper reacts to, read once a look.
+  private struct Reactions {
+    let windows = Cfg.reactWindows, stage = Cfg.reactStage, widgets = Cfg.reactWidgets
   }
 
-  /// The part of a display windows can use: below the menu bar, beside the Dock.
-  func usableFrame(_ s: NSScreen) -> CGRect {
-    let h = NSScreen.screens.first?.frame.height ?? s.frame.maxY, v = s.visibleFrame
+  /// Whether the scene reshapes around this window.
+  private func reacts(_ i: Int, _ r: Reactions) -> Bool {
+    let key = lastRects[i].key
+    if Tracker.stageRects.contains(key) { return r.stage }
+    if Tracker.widgetRects.contains(key) || Tracker.isWidgetApp(owner(i)) { return r.widgets }
+    return r.windows
+  }
+
+  /// The part of a display windows can use: below the menu bar, beside the Dock (`mainHeight`: the main display's).
+  func usableFrame(_ s: NSScreen, mainHeight: CGFloat? = nil) -> CGRect {
+    let h = mainHeight ?? NSScreen.screens.first?.frame.height ?? s.frame.maxY, v = s.visibleFrame
     return CGRect(x: v.minX, y: h - v.maxY, width: v.width, height: v.height)
-  }
-
-  func usableFrame(_ w: Wallpaper) -> CGRect {
-    NSScreen.screens.first { $0.displayID == w.screenID }.map(usableFrame) ?? w.cgFrame
   }
 
   // MARK: covered screens
