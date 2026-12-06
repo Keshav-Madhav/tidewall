@@ -377,6 +377,7 @@ const FS = `#version 300 es
 precision highp float;
 uniform sampler2D uNoise, uFA, uFB, uSand;   // Tidewall: uSand = painted sand (generated for this theme), tiling
 uniform vec2 uRes, uGrid, uOff;
+uniform float uWaveT, uLace; uniform vec2 uDrift, uDrift2;   // the waves' phase and the drifts, each already within its own period (see uTime below)
 uniform float uScale, uSeed, uStep, uMix, uTime, uSpeed, uRunup, uShallow, uShoal, uGrain, uDebug, uWave, uSigma, uSpacing, uWaves;
 uniform float uKayN;
 uniform vec4 uKay[4];          // x, y, 朝向, 划桨相位
@@ -483,7 +484,7 @@ void main() {
   // 沿岸的先后差异要很平缓：用最粗的一层噪声、放大尺度。原来 r 通道带 37px 的细节，
   // 沿岸走一百来像素浪的节奏就差四分之一拍，新浪的侧边从岸线陡直地立起来，两拍交界处白边戛然而止（像个缺口）
   float along = N(p, 4200.0).b * 1.2;
-  float u = t * uSpeed / lam + along;             // 每 1.0 = 一道浪
+  float u = uWaveT + along;                       // 每 1.0 = 一道浪 (t * uSpeed / lam, worked out on the page: it no longer jumps when uTime wraps)
   float fu = fract(u), cyc = floor(u);
 
   // 浪的能量：只有开阔海面才起浪。往陆地、往海各探一段：
@@ -525,13 +526,12 @@ void main() {
     col = seaRamp(depth + (g1 - 0.5) * 0.09 * gAmt);                               // 颗粒渐变
 
     // 斑驳光斑：扭曲后的噪声取阈值，边缘用颗粒打散；越近岸越密；缓慢流动
-    vec2 drift = vec2(t * 2.2, t * 0.9);
     // 海面不画纹理：只有极淡、缓慢流动的大块明暗；深海零星闪烁的阳光反光点
     float deepK = ss(uShallow * 0.35, uShallow * 1.1, s);
-    col *= 1.0 + (N(p + drift * 4.0, 1600.0).r - 0.5) * 0.07 * ss(0.0, uShoal + 40.0, s);
+    col *= 1.0 + (N(p + uDrift, 1600.0).r - 0.5) * 0.07 * ss(0.0, uShoal + 40.0, s);   // (drift * 4, within the noise's 1600 px period)
     // 阳光反光点：两层大小不同、互相旋转错开的格子，每格随机放一个点（位置、大小、闪烁节奏都随机），
     // 再按大尺度噪声成片聚集 → 看不出格子
-    float glitter = ss(0.45, 0.8, N(p + drift * 3.0, 520.0).g) * deepK;   // Tidewall: only in the patches, so open water stays clean in a still
+    float glitter = ss(0.45, 0.8, N(p + uDrift2, 520.0).g) * deepK;   // Tidewall: only in the patches, so open water stays clean in a still
     float spark = 0.0;
     for (int L = 0; L < 2; L++) {
       float fl = float(L), cs = L == 0 ? 23.0 : 37.0;
@@ -541,7 +541,7 @@ void main() {
       vec2 seedc = cell + fl * 51.7 + uSeed * 0.1;
       if (hash2(seedc) > (L == 0 ? 0.11 : 0.16) * glitter) continue;
       vec2 c = 0.15 + 0.7 * vec2(hash2(seedc + 1.3), hash2(seedc + 2.9));
-      float life = fract(t * (0.3 + 0.35 * hash2(seedc + 8.1)) + hash2(seedc + 5.7));
+      float life = fract(t * (floor((0.3 + 0.35 * hash2(seedc + 8.1)) * 16384.0 + 0.5) / 16384.0) + hash2(seedc + 5.7));   // (its rate a whole number of cycles per 16384 s: the twinkle carries on through uTime's wrap)
       float tw = ss(0.0, 0.1, life) * (1.0 - ss(0.2, 0.45, life));
       // Tidewall: a glint is a short dash laid along the sun's path, not a lone white pixel (in a still those read as dead
       // pixels or stars)
@@ -589,7 +589,7 @@ void main() {
     // ---------- 海里的浪 ----------
     float dd = s - 2.0;
     // 远一点的浪线：向岸推进，到岸的那一刻正好推出一层薄水
-    float ph = (s + t * uSpeed) / lam + along;
+    float ph = s / lam + uWaveT + along;
     float fr = fract(ph);
     float dpx = min(fr, 1.0 - fr) * lam;
     // 浪从远处推进到岸边：离岸约 1.35 个浪距处淡淡出现，越近越实（海里平时只有一道浪线）；一直推到水边才消失（不提前淡出，
@@ -633,7 +633,7 @@ void main() {
     float onSand = step(s, 4.0);                                                  // 前沿白边只画在沙滩上
     // 薄水退去时留下的网状碎沫（跟着回流的水往海里漂）
     vec2 wl = worley((p - nrm * fu * 8.0) / 7.0);
-    float laceNet = (1.0 - ss(0.03, 0.1, wl.y - wl.x)) * ss(0.4, 0.62, N(p + vec2(t * 2.0, 0.0), 120.0).g);
+    float laceNet = (1.0 - ss(0.03, 0.1, wl.y - wl.x)) * ss(0.4, 0.62, N(p + vec2(uLace, 0.0), 120.0).g);
     float wetMem = 0.0, filmA = 0.0;
     vec4 layers[3];
     for (int j = 0; j < 3; j++) {
@@ -1228,6 +1228,10 @@ function configureBeachPass(now, pass) {
   gl.uniform1f(U.uStep, STEP);
   gl.uniform1f(U.uMix, curMix);
   gl.uniform1f(U.uTime, Span.secs(16384));                            // the world's clock: every display's waves in step
+  // (uTime wraps every 16384 s to stay precise in float32, and the waves jumped there, every 4.5 hours: their phase and the
+  // drifts are worked out here in float64 from the unwrapped clock, each kept within its own period, so the wrap moves nothing)
+  { const T = Span.secs(1e12), md = (v, m) => ((v % m) + m) % m;
+    gl.uniform1f(U.uWaveT, md(T * P.speed / P.spacing, 1024)); gl.uniform1f(U.uLace, md(T * 2, 120)); gl.uniform2f(U.uDrift, md(T * 8.8, 1600), md(T * 3.6, 1600)); gl.uniform2f(U.uDrift2, md(T * 6.6, 520), md(T * 2.7, 520)); }
   gl.uniform1f(U.uSpeed, P.speed); gl.uniform1f(U.uRunup, P.runup);
   gl.uniform1f(U.uShallow, P.shallow); gl.uniform1f(U.uShoal, P.shoal); gl.uniform1f(U.uGrain, P.grain);
   gl.uniform1f(U.uWave, P.wave); gl.uniform1f(U.uSigma, P.sigma);
