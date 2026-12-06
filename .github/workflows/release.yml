@@ -22,7 +22,7 @@ jobs:
       # the certificate's SHA-1 (public: assets/tidewall-signing-cert.pem). A release must carry exactly this identity
       SIGN_SHA1: 1873ADEDF0C5887F95CACECD56B3083687235F7A
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
         with:
           persist-credentials: false
       - name: Check the version
@@ -95,7 +95,7 @@ jobs:
             rm -rf "prev-$prev" "prev-$prev.zip"
           done
           echo "patches from: $(tr '\n' ' ' < patch-from.txt)"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f   # v6.0.0
         with:
           name: release
           path: |
@@ -115,10 +115,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9   # v4.3.1
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1   # v5.4.0
         with:
           dotnet-version: 10.0.x
       - name: Velopack
@@ -134,7 +134,7 @@ jobs:
           windows/pack.sh "$v" win-x64 win-arm64
           mkdir upload && cp windows/Releases/*/Tidewall-*-Setup.exe windows/Releases/*/Tidewall-$v-*.nupkg windows/Releases/*/releases.*.json windows/Releases/*/RELEASES-* upload/
           ls -la upload
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f   # v6.0.0
         with:
           name: windows
           path: upload/*
@@ -148,17 +148,17 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2 (only the signer and the public keys are used)
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0 (only the signer and the public keys are used)
         with:
           persist-credentials: false
           sparse-checkout: |
             tools/update-sign.swift
             Sources/Update/Updater.swift
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131   # v7.0.0
         with:
           name: release
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131   # v7.0.0
         with:
           name: windows
           path: windows

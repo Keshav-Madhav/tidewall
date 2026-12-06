@@ -9,14 +9,14 @@ jobs:
   build:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
       - name: Build Tidewall.app
         run: ./build.sh
       - name: Check every page's scripts parse
         run: tools/check-pages.sh
       - name: Zip
         run: ditto -c -k --keepParent build/Tidewall.app Tidewall.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f   # v6.0.0
         with:
           name: Tidewall
           path: Tidewall.zip
