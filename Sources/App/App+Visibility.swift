@@ -4,8 +4,8 @@ import Cocoa
 ///
 /// - A page rests (keeps its last frame, draws nothing) while paused, asleep, locked, idle, paused on battery, or when
 ///   nothing of it shows but through the menu bar and Dock.
-/// - A screen covered by a full-screen app for 15 s has its page closed; one covered but for its menu bar and Dock
-///   (a maximized window) for 30 s swaps its page for a still picture of it.
+/// - A screen covered by a full-screen app for 15 s, or but for its menu bar and Dock (a maximized window) for 30 s,
+///   swaps its page for a still picture of it as it was covered.
 /// - Away for a while (paused, locked or asleep 90 s, idle at the desk 10 minutes), every page is let go, all of its
 ///   memory with it, and a still picture stays on each screen until you're back.
 extension App {
@@ -82,7 +82,7 @@ extension App {
       if covered {
         if coveredSince[id] == nil {
           coveredSince[id] = now
-          if !full, let w = walls[id] { keepStill(id, w) }
+          if let w = walls[id] { keepStill(id, w) }
         }
       } else {
         coveredSince[id] = nil
@@ -91,10 +91,14 @@ extension App {
 
       if covered, let since = coveredSince[id], now - since > (full ? 15 : 30), let w = walls[id] {
         if full {
-          w.close()
-          walls[id] = nil
-          dormant.insert(id)
-          log("screen \(id) fully covered: released its page")
+          // the picture taken as it was covered stays behind the full-screen app, so coming back the new page takes
+          // over from it (with none, the bare window showed beige until the page had drawn)
+          if let img = pendingStills[id] { releaseToStill(id, w, img) } else {
+            w.close()
+            walls[id] = nil
+            dormant.insert(id)
+          }
+          log("screen \(id) fully covered: released its page\(stills[id] != nil ? " (a still picture behind)" : "")")
         } else if let img = pendingStills[id] {
           releaseToStill(id, w, img)
           log("screen \(id) covered but for its menu bar: a still picture, page released")
@@ -118,8 +122,8 @@ extension App {
     }
   }
 
-  /// The moment a display is covered but for its menu bar and Dock: a picture of its page as last seen. A page covered
-  /// all along has nothing worth keeping (WebKit doesn't render a hidden window).
+  /// The moment a display is covered (a full-screen app, or a window over all but its menu bar and Dock): a picture of
+  /// its page as last seen. A page covered all along has nothing worth keeping (WebKit doesn't render a hidden window).
   private func keepStill(_ id: CGDirectDisplayID, _ w: Wallpaper) {
     guard let t = w.seenSince, ProcessInfo.processInfo.systemUptime - t > 5 else { return }
     w.web.takeSnapshot(with: nil) { [weak self] img, _ in
