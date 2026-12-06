@@ -11,7 +11,7 @@ namespace Tidewall;
 internal sealed class SettingsWindow : Form
 {
     readonly TidewallApp app;
-    readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(245, 245, 243) };
+    WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(245, 245, 243) };
     readonly System.Windows.Forms.Timer usageTimer = new() { Interval = 3000 };
     readonly Usage usage = new();
     string? pendingPage;
@@ -57,7 +57,7 @@ internal sealed class SettingsWindow : Form
         else HandleCreated += (_, _) => Native.DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int));
     }
 
-    async Task Start()
+    async Task<bool> Start()
     {
         try
         {
@@ -72,10 +72,38 @@ internal sealed class SettingsWindow : Form
             await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.Bridge);
             core.WebMessageReceived += (_, e) => Received(e.TryGetWebMessageAsString());
             core.NewWindowRequested += (_, e) => { e.Handled = true; OpenUrl(e.Uri); };   // links open in the browser, never in here
+            core.ProcessFailed += (_, e) =>
+            {
+                if (e.ProcessFailedKind is CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+                { Log.Write($"[ui] page process failed ({e.ProcessFailedKind}): reloading"); try { core.Reload(); } catch (Exception) { } }
+                else if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) BeginInvoke(Recover);
+            };
             core.Navigate($"https://{Wallpaper.Host}/ui/index.html");
             usageTimer.Start();
+            return true;
         }
-        catch (Exception e) { Log.Write($"JSERR settings window: {e.Message}"); }
+        catch (Exception e) { Log.Write($"JSERR settings window: {e.Message}"); return false; }
+    }
+
+    /// The browser this window shared with the walls went: a new web view in a new browser (the walls are made again too).
+    async void Recover()
+    {
+        if (IsDisposed) return;
+        Log.Write("[ui] its browser went: the window's page again");
+        loaded = false;
+        var old = web;
+        web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = old.DefaultBackgroundColor };
+        Controls.Add(web);
+        Controls.Remove(old);
+        old.Dispose();
+        // (the dead browser lets go of its folder first; a new one that can't start yet is tried again a little later)
+        for (int i = 0, wait = 1500; i < 6 && !IsDisposed; i++, wait *= 2)
+        {
+            await Task.Delay(wait);
+            if (IsDisposed) return;
+            Wallpaper.ForgetEnvironmentIfDead();
+            if (await Start()) return;
+        }
     }
 
     public void ShowPage(string page)

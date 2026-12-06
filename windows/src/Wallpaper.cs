@@ -9,13 +9,39 @@ namespace Tidewall;
 internal sealed class Wallpaper : Form
 {
     public const string Host = "tidewall.local";
-    static CoreWebView2Environment? environment;
-    public static CoreWebView2Environment? SharedEnvironment => environment;
+    static Task<CoreWebView2Environment>? environment;
+    public static CoreWebView2Environment? SharedEnvironment => environment is { IsCompletedSuccessfully: true } t ? t.Result : null;
 
-    /// One browser for every wall and the Settings window (its data in %LOCALAPPDATA%\TidewallData\WebView2).
-    public static async Task<CoreWebView2Environment> EnvironmentAsync() => environment ??= await CoreWebView2Environment.CreateAsync(null,
-        Path.Combine(Config.DataDir, "WebView2"), new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required --disable-features=msSmartScreenProtection" +
-            (Args.Value("--cdp") is { } port ? $" --remote-debugging-port={int.Parse(port)}" : "")));   // tests: drive the pages from outside
+    /// One browser for every wall and the Settings window (its data in %LOCALAPPDATA%\TidewallData\WebView2). Made once
+    /// (walls starting together share the one being made), and again after its browser has gone or failed to start.
+    public static Task<CoreWebView2Environment> EnvironmentAsync()
+    {
+        if (environment is null || environment.IsFaulted || environment.IsCanceled) environment = Create();
+        return environment;
+
+        static async Task<CoreWebView2Environment> Create()
+        {
+            var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Config.DataDir, "WebView2"),
+                new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required --disable-features=msSmartScreenProtection" +
+                    (Args.Value("--cdp") is { } port ? $" --remote-debugging-port={int.Parse(port)}" : "")));   // tests: drive the pages from outside
+            // its browser ended (it failed, or every page using it closed: away, all still pictures): the next page needs a new one
+            env.BrowserProcessExited += (_, e) => { Log.Write($"browser process {e.BrowserProcessId} ended ({e.BrowserProcessExitKind})"); Forget(env); };
+            return env;
+        }
+    }
+
+    static void Forget(CoreWebView2Environment env) { if (SharedEnvironment == env) environment = null; }
+
+    /// A wall couldn't start: if that's because the shared browser has gone, the next start makes a new one.
+    public static void ForgetEnvironmentIfDead()
+    {
+        if (environment is { IsCompleted: false }) return;                // (still being made)
+        if (SharedEnvironment is not { } env) { environment = null; return; }
+        try { if (env.GetProcessInfos().Any(p => p.Kind == CoreWebView2ProcessKind.Browser)) return; }
+        catch (Exception) { }
+        Log.Write("the shared browser has gone: a new one for the next wall");
+        Forget(env);
+    }
 
     readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Paper };
     readonly string theme;
@@ -26,9 +52,14 @@ internal sealed class Wallpaper : Form
     public bool Paused { get; private set; }
     public bool WantsCursor { get; private set; } = true;
     public string Theme => theme;
-    /// The variant the page was opened with (a change of it, or of its default, starts this wall again).
-    public string? LoadedVariant { get; private set; }
+    /// The variant the page opens with, decided when the wall is made (a change of it, or of its default, starts this wall
+    /// again; unset until the page loaded, a wall still starting read as stale and was replaced again, and again).
+    public string? LoadedVariant { get; }
     public event Action<Wallpaper>? BecameReady;
+    /// Its browser went (the browser process itself, not only the page's): this wall can't come back, only be replaced.
+    public event Action<Wallpaper>? Died;
+    /// Its page has shown (it was ready once): what's on screen is this wall's, not the wallpaper it faded in over.
+    public bool Seen { get; private set; }
 
     string lastWindows = "", lastIcons = "", lastDesk = "";
     DateTime started = DateTime.UtcNow;
@@ -37,6 +68,7 @@ internal sealed class Wallpaper : Form
     {
         Screen = screen;
         this.theme = theme;
+        LoadedVariant = Config.Variant(theme);
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
@@ -61,21 +93,24 @@ internal sealed class Wallpaper : Form
 
     bool fadeIn;
     string? hideScript;
+    CoreWebView2Environment? browser;   // (the browser this wall's page lives in)
     readonly List<DateTime> crashes = [];
     static readonly Color Paper = Color.FromArgb(239, 228, 204);
 
     public async Task StartAsync(DesktopLayer.Host layer)
     {
         var t0 = DateTime.UtcNow;
-        // the first wall on a display (not one replacing another): until its page is ready, what was there before (your
-        // own wallpaper) rather than a blank colour, and then the wall fades in over it, as on the Mac
-        fadeIn = Replacing is not { IsDisposed: false } && !Args.Has("--test");
+        // the first wall on a display (not one replacing another, or replacing one whose page never showed): until its
+        // page is ready, what was there before (your own wallpaper) rather than a blank colour, and then the wall fades in
+        // over it, as on the Mac
+        fadeIn = Replacing is not { IsDisposed: false, Seen: true } && !Args.Has("--test");
         if (fadeIn) ShowDesktopPicture();
         Show();
         DesktopLayer.Attach(Handle, layer, Screen.Bounds, Replacing is { IsDisposed: false } r ? r.Handle : default);
         started = t0;
 
-        await web.EnsureCoreWebView2Async(await EnvironmentAsync());
+        browser = await EnvironmentAsync();
+        await web.EnsureCoreWebView2Async(browser);
         var core = web.CoreWebView2;
         // (the page's root doesn't exist yet when this runs: it's hidden as soon as it does; and only on this first load,
         // so a reload later, a lost GPU context say, never starts hidden)
@@ -96,16 +131,29 @@ internal sealed class Wallpaper : Form
         await WatchConsole(core);
         core.ProcessFailed += (_, e) =>
         {
+            Ready = false;
+            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+            {
+                // the browser itself went: this web view is closed for good (Reload throws); the app makes the wall again,
+                // in a new browser
+                Log.Write($"[{theme}] its browser process ended ({e.Reason}, exit code {e.ExitCode})");
+                if (browser != null) Forget(browser);
+                BeginInvoke(() => Died?.Invoke(this));
+                return;
+            }
             // as on the Mac: failing over and over (three times in a minute), give the system 10 s before trying again
             var now = DateTime.UtcNow;
             crashes.RemoveAll(t => (now - t).TotalSeconds > 60); crashes.Add(now);
             int wait = crashes.Count > 2 ? 10000 : 0;
             Log.Write($"[{theme}] web process failed ({e.ProcessFailedKind}); reloading{(wait > 0 ? " in 10 s" : "")}");
-            Ready = false;
-            _ = Task.Delay(wait).ContinueWith(_ => BeginInvoke(() => { if (!IsDisposed && web.CoreWebView2 != null) web.CoreWebView2.Reload(); }));
+            _ = Task.Delay(wait).ContinueWith(_ => BeginInvoke(() =>
+            {
+                if (IsDisposed || web.CoreWebView2 == null) return;
+                try { web.CoreWebView2.Reload(); }
+                catch (Exception x) { Log.Write($"[{theme}] could not reload ({x.GetType().Name}): made again"); Died?.Invoke(this); }
+            }));
         };
 
-        LoadedVariant = Config.Variant(theme);
         var variant = LoadedVariant is { } v ? "&v=" + Uri.EscapeDataString(v) : "";
         core.Navigate($"https://{Host}/{Config.Page(theme)}.html?wallpaper=1{variant}{Home.Query}");   // (the place: Celestial Atlas draws its sky)
     }
@@ -139,7 +187,7 @@ internal sealed class Wallpaper : Form
         switch (body)
         {
             case "ready":
-                Ready = true;
+                Ready = true; Seen = true;
                 lastWindows = lastIcons = lastDesk = lastDeskIcons = lastArea = "";
                 SendDesk();
                 Send($"{{\"t\":\"me\",\"seed\":{Config.Seed}}}");
