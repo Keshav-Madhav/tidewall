@@ -580,17 +580,19 @@ function drawWins() {
 }
 function placeWins() { $$('.mw').forEach(el => { const w = wins[+el.dataset.i]; Object.assign(el.style, { left: w.x + 'px', top: w.y + 'px', width: w.w + 'px', height: w.h + 'px' }); }); }
 function pdpr() { return Math.round(clamp(stageEl.clientWidth * devicePixelRatio / VW, .6, 2) * 20) / 20; }   // the frame renders at the pixels it's shown at
-function loadPreview() {
+function loadPreview(retry) {
   if (!sel || !$('#themes').classList.contains('on')) return;
   const t = byId[sel], v = S.variants[sel] || (VARS[sel] && VARS[sel].default), k = pdpr();
   const key = [sel, v, VW, VH, k].join('|');
   if (pvKey === key && pv.getAttribute('src')) return;
+  if (!retry) pvRetried = false;                                      // every preview gets its own second try
   pvKey = key; pvReady = false; pv.classList.remove('shown'); $('#loading').style.display = ''; $('#loadingTxt').textContent = 'Loading preview…';
+  $('#loading').querySelector('.spin').style.display = '';
   clearTimeout(pvTimer); clearTimeout(pvShowT); clearTimeout(pvWatch); const gen = ++pvGen;
   pvTimer = setTimeout(() => { if (gen !== pvGen) return; freePreview(); pv.dataset.gen = gen; pv.src = `../${t.page}.html?wallpaper=1&pdpr=${k}${v ? '&v=' + encodeURIComponent(v) : ''}${S.siteQuery || ''}`;
     // a preview that never says it's ready (its page failed to start) is tried once more, then said so: never a spinner forever
     pvWatch = setTimeout(() => { if (gen !== pvGen || pvReady) return;
-      if (!pvRetried) { pvRetried = true; send({ t: 'log', s: 'preview of ' + sel + ' did not start; trying again' }); pvKey = null; loadPreview(); return; }
+      if (!pvRetried) { pvRetried = true; send({ t: 'log', s: 'preview of ' + sel + ' did not start; trying again' }); pvKey = null; loadPreview(true); return; }
       $('#loadingTxt').textContent = 'This preview didn’t start. Choose another wall, or Settings ▸ Reload wallpapers.'; $('#loading').querySelector('.spin').style.display = 'none';
       send({ t: 'log', s: 'preview of ' + sel + ' did not start' }); }, 10000); }, 140);
 }
