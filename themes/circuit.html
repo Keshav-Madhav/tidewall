@@ -76,6 +76,7 @@ function gridInit() {
   gx0 = OX - (((OX % G) + G) % G); gy0 = OY - (((OY % G) + G) % G);
   GWc = Math.ceil((OX + VW - gx0) / G); GHc = Math.ceil((OY + VH - gy0) / G); NC = GWc * GHc;
   pen = new Float32Array(NC); penOf = new Int32Array(NC); occ = new Int32Array(NC); rsv = new Int32Array(NC); dgm = new Uint8Array(NC); gsc = new Float32Array(NC); par = new Int32Array(NC); pdir = new Int8Array(NC); stp = new Uint32Array(NC); cls = new Uint32Array(NC); prevK = new Int32Array(NC);
+  FMEMO = new Map(); memoBytes = 0; netCache = new Map(); failCache = new Map();   // (routes kept from the last grid would name the wrong cells)
 }
 const ccx = i => gx0 + (i + .5) * G, ccy = j => gy0 + (j + .5) * G;
 const cellAt = (x, y) => { const i = Math.floor((x - gx0) / G), j = Math.floor((y - gy0) / G); return i < 0 || j < 0 || i >= GWc || j >= GHc ? -1 : j * GWc + i; };
@@ -93,11 +94,17 @@ function hpop() {
   if (n) { let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i, mf = lf; if (l < n && HF[l] < mf) { m = l; mf = HF[l]; } if (r < n && HF[r] < mf) { m = r; mf = HF[r]; } if (m === i) break; HX[i] = HX[m]; HF[i] = HF[m]; i = m; } HX[i] = lc; HF[i] = lf; }
   return top;
 }
-let stamp = 1, stats = { exp: 0, fail: 0, nopin: 0 };
+let stamp = 1, stats = { exp: 0, fail: 0, nopin: 0, memo: 0 };
 // A* from cell s (heading sd, or -1 for any) to cell t (to be left heading td, or -1): 45° and 90° turns only, never
 // through another net, a pad or a window, never crossing a diagonal; cheaper beside other traces (they bundle) and
 // along this net's own path from the last frame (so routes hold still)
 function astar(net, key, s, sd, t, td, ta, tb, soft) {
+  // most of the router's time went on searches that fail (a pin walled in, a part with no way out), and the same ones
+  // were tried again and again: by each pass of a settle, and by the next settle. A settle's failure is remembered with the
+  // board as the search saw it (every cell it could have read); while that part of the board is the same, the same
+  // search fails the same way, so it isn't run again. Exact: a search that could now succeed always runs
+  const mk = s + ',' + sd + ',' + t + ',' + td + ',' + (soft ? 1 : 0) + ',' + key, memo = FMEMO.get(mk);
+  if (memo && memoSame(memo, net, key, ta, tb)) { stats.fail++; stats.memo++; FMEMO.delete(mk); FMEMO.set(mk, memo); return false; }
   if (++stamp > 4e9) { stp.fill(0); cls.fill(0); stamp = 1; }
   HX.length = 0; HF.length = 0;
   const tx = t % GWc, ty = (t / GWc) | 0;
@@ -105,11 +112,13 @@ function astar(net, key, s, sd, t, td, ta, tb, soft) {
   const bad = a => occ[a] < 0 || (!soft && occ[a] > 0 && occ[a] !== net) || (rsv[a] && rsv[a] !== ta && rsv[a] !== tb);
   stp[s] = stamp; gsc[s] = 0; par[s] = -1; pdir[s] = sd; hpush(s, h(s));
   let n = 0; const cap = Math.min(5000, 400 + 40 * h(s));
+  if (EXP.length < cap + 2) EXP = new Int32Array(cap + 64);
   while (HX.length) {
     const u = hpop();
     if (cls[u] === stamp) continue; cls[u] = stamp;
     if (u === t) { stats.exp += n; return true; }
-    if (++n > cap) { stats.exp += n; stats.fail++; return false; }
+    if (++n > cap) { stats.exp += n; stats.fail++; if (memoPuts) memoPut(mk, n - 1, net, key, ta, tb); return false; }
+    EXP[n - 1] = u;
     const ux = u % GWc, uy = (u / GWc) | 0, ud = pdir[u], gu = gsc[u];
     for (let d = 0; d < 8; d++) {
       let c = d & 1 ? 1.4142 : 1;
@@ -133,7 +142,41 @@ function astar(net, key, s, sd, t, td, ta, tb, soft) {
       if (stp[v] !== stamp || ng < gsc[v]) { stp[v] = stamp; gsc[v] = ng; par[v] = u; pdir[v] = d; hpush(v, ng + h(v)); }
     }
   }
+  stats.fail++; if (memoPuts) memoPut(mk, n, net, key, ta, tb);
   return false;
+}
+// The failures remembered: for each, the rows of cells the search could have read (every cell it expanded, grown by
+// two: a neighbour, and that neighbour's own neighbours for the bundling bonus) and, per cell, what the search makes of
+// it (free, blocked, its own net or another's; reserved for its own ends or another's; diagonals taken; the penalty
+// before a waiting pin; its own route last time). Least recently used ones go first; a new grid forgets them all
+let FMEMO = new Map(), memoBytes = 0, memoPuts = true, liveSolves = 0, EXP = new Int32Array(5100), MROW0 = new Int32Array(1), MROW1 = new Int32Array(1);
+const cellCode = (v, net, key, ta, tb) => { const o = occ[v], r = rsv[v];
+  return (o === 0 ? 0 : o < 0 ? 1 : o === net ? 2 : 3) | (r === 0 ? 0 : r === ta ? 4 : r === tb ? 8 : 12) | (dgm[v] << 4) | (pen[v] && penOf[v] !== ta && penOf[v] !== tb ? 64 : 0) | (prevK[v] === key ? 128 : 0); };
+function memoPut(mk, cnt, net, key, ta, tb) {
+  if (cnt < 1) return;
+  if (MROW0.length !== GHc) { MROW0 = new Int32Array(GHc); MROW1 = new Int32Array(GHc); }
+  MROW0.fill(GWc); MROW1.fill(-1); let y0 = GHc, y1 = -1;
+  for (let i = 0; i < cnt; i++) { const u = EXP[i], x = u % GWc, y = (u / GWc) | 0;
+    if (x < 2 || x > GWc - 3) return;                   // (beside the grid's edge a neighbour's neighbour wraps to another row: not remembered)
+    if (x < MROW0[y]) MROW0[y] = x; if (x > MROW1[y]) MROW1[y] = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  const ry0 = Math.max(0, y0 - 2), ry1 = Math.min(GHc - 1, y1 + 2), rows = new Int32Array((ry1 - ry0 + 1) * 2);
+  let total = 0;
+  for (let y = ry0; y <= ry1; y++) {
+    let lo = GWc, hi = -1; for (let r = Math.max(y0, y - 2); r <= Math.min(y1, y + 2); r++) if (MROW1[r] >= 0) { if (MROW0[r] < lo) lo = MROW0[r]; if (MROW1[r] > hi) hi = MROW1[r]; }
+    if (hi >= 0) { lo = Math.max(0, lo - 2); hi = Math.min(GWc - 1, hi + 2); total += hi - lo + 1; } else { lo = 0; hi = -1; }
+    rows[(y - ry0) * 2] = lo; rows[(y - ry0) * 2 + 1] = hi;
+  }
+  const codes = new Uint8Array(total); let k = 0;
+  for (let y = ry0; y <= ry1; y++) { const lo = rows[(y - ry0) * 2], hi = rows[(y - ry0) * 2 + 1], b = y * GWc; for (let x = lo; x <= hi; x++) codes[k++] = cellCode(b + x, net, key, ta, tb); }
+  const old = FMEMO.get(mk); if (old) { memoBytes -= old.codes.length + old.rows.length * 4; FMEMO.delete(mk); }
+  FMEMO.set(mk, { ry0, rows, codes }); memoBytes += total + rows.length * 4;
+  while (FMEMO.size > 1200 || memoBytes > 5e6) { const [k0, m0] = FMEMO.entries().next().value; FMEMO.delete(k0); memoBytes -= m0.codes.length + m0.rows.length * 4; }
+}
+function memoSame(m, net, key, ta, tb) {
+  const { ry0, rows, codes } = m; let k = 0;
+  for (let i = 0; i < rows.length; i += 2) { const lo = rows[i], hi = rows[i + 1], b = (ry0 + (i >> 1)) * GWc;
+    for (let x = lo; x <= hi; x++) if (cellCode(b + x, net, key, ta, tb) !== codes[k++]) return false; }
+  return true;
 }
 function release(net, cells) {                         // give a route's cells and diagonals back
   for (let i = 0; i < cells.length; i++) {
@@ -224,6 +267,7 @@ function buildBoard() {
     x.strokeStyle = C.silk; x.globalAlpha = .75; x.lineWidth = 1.2; x.beginPath(); x.arc(hx, hy, 25, 0, 7); x.stroke(); x.globalAlpha = 1; }
   GQX = gx0 + 3 * G; GQY = gy0 + 3 * G; QC = Math.ceil((VW - 48) / 256); QR = Math.ceil((VH - 48) / 256);
   qCache.clear(); shownQ = new Set(); icoCache = new Map(); REFN = { U: 9, J: 19 };   // (windows are U1.., icons J1..)
+  for (const k of [...fade.keys()]) if (k[0] === 'Q' || k[0] === 'I') fade.delete(k);   // (the old board's parts are gone with it)
   makeGrain();
 }
 function makeGrain() {
@@ -239,7 +283,7 @@ let qCache = new Map(), shownQ = new Set();
 const LVC = [32, 16, 8, 4];                                // cell sizes in grid steps (256, 128, 64 px)
 const qRect = (lv, i, j) => ({ x: GQX + i * LVC[lv] * G, y: GQY + j * LVC[lv] * G, w: LVC[lv] * G, h: LVC[lv] * G });
 function mod(key, ci, cj, s = 0, fx = false, fy = false) {   // (fx, fy: the design mirrored, so repeats don't look copied)
-  const M = { key, ci, cj, pads: [], parts: [], blk: [], nets: [], ports: [], lports: [], bports: [], silk: [], rings: [], txt: [], ng: 0, tol: {}, hide: new Set() };
+  const M = { key, ci, cj, pads: [], parts: [], blk: [], nets: [], ports: [], lports: [], bports: [], silk: [], rings: [], txt: [], ng: 0, tol: {}, hide: new Set(), gfade: new Map(), a: 0 };
   const FI = i => fx ? s - 1 - i : i, FJ = j => fy ? s - 1 - j : j;
   const X = i => gx0 + (ci + FI(i) + .5) * G, Y = j => gy0 + (cj + FJ(j) + .5) * G;
   M.pad = (i, j, o = {}) => { M.pads.push(Object.assign({ i: ci + FI(i), j: cj + FJ(j), x: X(i), y: Y(j), w: 7, h: 7, g: 0 }, o)); return M.pads.length - 1; };
@@ -476,24 +520,28 @@ function sidePins(c, side) {
 }
 
 /* ======================= layout + routing: everything that connects, re-solved whenever windows change ======================= */
-let routed = { nets: [], fills: [], chipPins: new Map() }, netCache = new Map(), failCache = new Map(), lastRerouted = 0, badMod = new Set();
-function layoutRoute(alive, mods, blocks, live) {
-  const t0 = performance.now();
-  occ.fill(0); rsv.fill(0); dgm.fill(0); pen.fill(0); stats = { exp: 0, fail: 0, nopin: 0 };
+let routed = { nets: [], fills: [], chipPins: new Map(), items: [] }, netCache = new Map(), failCache = new Map(), lastRerouted = 0, badMod = new Set();
+// A live solve (a window under your hand) runs at once, every frame; a settle runs as steps a few milliseconds a frame
+// (routeSteps yields after every search), so no frame waits on it
+function layoutRoute(alive, mods, blocks, live, hid = M => M.hide) { const it = routeSteps(alive, mods, blocks, live, hid); for (;;) { const r = it.next(); if (r.done) return r.value; } }
+function* routeSteps(alive, mods, blocks, live, hid) {
+  const t0 = performance.now(); memoPuts = !live; if (live) liveSolves++;
+  occ.fill(0); rsv.fill(0); dgm.fill(0); pen.fill(0); stats = { exp: 0, fail: 0, nopin: 0, memo: 0 };
   // the board's edge, the holes, the icons, every window's footprint, every part's body
   blockRect(gx0 - 99, gy0 - 99, OX + 18, OY + VH + 99, -1); blockRect(OX + VW - 18, gy0 - 99, OX + VW + 99, OY + VH + 99, -1);
   blockRect(gx0 - 99, gy0 - 99, OX + VW + 99, OY + 18, -1); blockRect(gx0 - 99, OY + VH - 18, OX + VW + 99, OY + VH + 99, -1);
   for (const z of blocks) blockRect(z.x, z.y, z.x + z.w, z.y + z.h, -1);
   for (const c of alive) { blockRect(c.x - BLK, c.y - BLK, c.x + c.w + BLK, c.y + c.h + BLK, -2); const L = c.labelBox; if (L) blockRect(L.x, L.y, L.x + L.w, L.y + L.h, -1); }
-  for (const M of mods) for (const [i0, j0, i1, j1, g] of M.blk) if (!M.hide.has(g)) for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (i >= 0 && j >= 0 && i < GWc && j < GHc) occ[j * GWc + i] = -1;
+  for (const M of mods) for (const [i0, j0, i1, j1, g] of M.blk) if (!hid(M).has(g)) for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (i >= 0 && j >= 0 && i < GWc && j < GHc) occ[j * GWc + i] = -1;
   // terminals: every module pad, and (once assigned) chip pins; a terminal's cells are only for its own nets
   let tid = 1;
   const term = new Map();                              // terminal id -> { cell, dir, out, tip, owner }
-  for (const M of mods) M.tids = M.pads.map(p => { const cell = cellAt(p.x, p.y); if (M.hide.has(p.g) || cell < 0 || occ[cell] < 0) return 0; const id = tid++; rsv[cell] = id; term.set(id, { cell, dir: -1, out: -1, x: p.x, y: p.y }); return id; });
+  for (const M of mods) { const hs = hid(M); M.tids = M.pads.map(p => { const cell = cellAt(p.x, p.y); if (hs.has(p.g) || cell < 0 || occ[cell] < 0) return 0; const id = tid++; rsv[cell] = id; term.set(id, { cell, dir: -1, out: -1, x: p.x, y: p.y }); return id; }); }
   // the parts' silkscreen labels: traces keep off them
-  for (const M of mods) for (const t of M.txt) { if (M.hide.has(t.g)) continue; const w = t.s.length * t.size * .62, x0 = t.align === 'right' ? t.x - w : t.align === 'left' ? t.x : t.x - w / 2;
+  for (const M of mods) for (const t of M.txt) { if (hid(M).has(t.g)) continue; const w = t.s.length * t.size * .62, x0 = t.align === 'right' ? t.x - w : t.align === 'left' ? t.x : t.x - w / 2;
     const i0 = Math.max(0, Math.floor((x0 - gx0) / G)), i1 = Math.min(GWc - 1, Math.floor((x0 + w - gx0) / G)), j0 = Math.max(0, Math.floor((t.y - t.size / 2 - gy0) / G)), j1 = Math.min(GHc - 1, Math.floor((t.y + t.size / 2 - gy0) / G));
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const c = j * GWc + i; if (occ[c] === 0 && !rsv[c]) occ[c] = -1; } }
+  yield;
   // chip pins, and requests on them: buses to neighbours, then the board parts' signals
   const pins = new Map();                              // chip id -> side -> pin list (usable ones flagged)
   for (const c of alive) { const m = {}; for (const s of SIDES) { m[s] = sidePins(c, s); for (const p of m[s]) p.ok = p.run.slice(0, 4).every(q => q >= 0 && occ[q] === 0 && !rsv[q]); } pins.set(c.id, m); }
@@ -529,6 +577,7 @@ function layoutRoute(alive, mods, blocks, live) {
     busReq.push([key, p, q, sp, sq, ra, rb, N]);
   }
   const hubs = alive.some(c => !c.sm) ? alive.filter(c => !c.sm) : alive;
+  yield;
   // windows close together: facing pins bridged straight across a gap too narrow for a routed bus
   const bridges = [], opp = { right: 'left', left: 'right', top: 'bottom', bottom: 'top' };
   for (let i = 0; i < alive.length; i++) for (let j = i + 1; j < alive.length; j++) {
@@ -546,11 +595,17 @@ function layoutRoute(alive, mods, blocks, live) {
   }
   for (const b of bridges) for (let i = 1; i < b.pts.length; i++) { const [ax, ay] = b.pts[i - 1], [bx, by] = b.pts[i], n = Math.ceil(Math.hypot(bx - ax, by - ay) / 2);
     for (let k = 0; k <= n; k++) { const c = cellAt(ax + (bx - ax) * k / n, ay + (by - ay) * k / n); if (c >= 0 && occ[c] === 0) occ[c] = -8; } }
+  yield;
   // the parts' own links: each local port to the nearest local port of another part close by
   const lpl = []; for (const M of mods) for (const a of M.lports) if (M.tids[a]) lpl.push([M, a]);
-  const pairsL = []; for (let i = 0; i < lpl.length; i++) for (let j = i + 1; j < lpl.length; j++) if (lpl[i][0] !== lpl[j][0]) { const p = lpl[i][0].pads[lpl[i][1]], q = lpl[j][0].pads[lpl[j][1]], d = Math.hypot(p.x - q.x, p.y - q.y); if (d < 300) pairsL.push([d, i, j]); }
-  pairsL.sort((u, v) => u[0] - v[0]); const usedL = new Set(), localNets = [];
+  const pairsL = [], LB = new Map(), lbk = (x, y) => Math.floor(x / 300) + ',' + Math.floor(y / 300);   // (ports in 300 px buckets: each looks only in the nine round it)
+  lpl.forEach(([M, a], i) => { const p = M.pads[a], k = lbk(p.x, p.y); if (LB.has(k)) LB.get(k).push(i); else LB.set(k, [i]); });
+  for (let i = 0; i < lpl.length; i++) { const p = lpl[i][0].pads[lpl[i][1]], bx = Math.floor(p.x / 300), by = Math.floor(p.y / 300);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const j of LB.get((bx + dx) + ',' + (by + dy)) || []) if (j > i && lpl[i][0] !== lpl[j][0]) {
+      const q = lpl[j][0].pads[lpl[j][1]], d = Math.hypot(p.x - q.x, p.y - q.y); if (d < 300) pairsL.push([d, i, j]); } }
+  pairsL.sort((u, v) => u[0] - v[0] || u[1] - v[1] || u[2] - v[2]); const usedL = new Set(), localNets = [];
   for (const [d, i, j] of pairsL) { if (usedL.has(i) || usedL.has(j)) continue; usedL.add(i); usedL.add(j); localNets.push([lpl[i][0], lpl[i][1], lpl[j][0], lpl[j][1]]); }
+  yield;
   // the parts' signals: each port (and any local port left unpaired) to the nearest window
   const chipPorts = []; for (const M of mods) for (const a of M.ports) chipPorts.push([M, a]); lpl.forEach(([M, a], i) => { if (!usedL.has(i)) chipPorts.push([M, a]); });
   const portReq = [];
@@ -571,6 +626,7 @@ function layoutRoute(alive, mods, blocks, live) {
     const side = sideFor(best, cx, cy), hz = side === 'top' || side === 'bottom', sorted = ok.slice().sort((u, v) => hz ? M.pads[u].x - M.pads[v].x : M.pads[u].y - M.pads[v].y);
     grpReq.push([M, sorted, best, ask(best, side, clamp(along(best, side, cx, cy), 0, hz ? best.w : best.h), sorted.length, M.key + '#' + list[0])]);
   }
+  yield;
   // assign pins along each side in the order of what they reach for, so nets fan out without crossing
   for (const [k, list] of req) {
     const [cid, side] = k.split(':'), pl = pins.get(+cid)[side], n = pl.length; if (n < 8) continue;
@@ -589,6 +645,7 @@ function layoutRoute(alive, mods, blocks, live) {
       if (best < 0) { stats.nopin++; continue; } pl[best].used = true; r.got = [pl[best]]; last = Math.max(last, best);
     }
   }
+  yield;
   // nets: (terminal a, terminal b, key, wide)
   const nets = [];
   // a chip terminal: its corridor (the escape cell and two more, straight out) is its own; the two cells beyond are
@@ -610,7 +667,7 @@ function layoutRoute(alive, mods, blocks, live) {
   for (const [M1, a1, M2, a2] of localNets) { nets.push({ key: M1.key + '/' + a1 + '~' + M2.key + '/' + a2, a: M1.tids[a1], b: M2.tids[a2], order: 4, owner: M1, owner2: M2 }); M1.connected.add(a1); M2.connected.add(a2); }
   // ports with no window near pair up with one another
   const lone = []; for (const M of mods) for (const a of M.ports) if (!M.connected.has(a) && M.tids[a] && !alive.some(c => rdist(M.pads[a].x, M.pads[a].y, c) < 760)) lone.push([M, a]);
-  const pairsO = []; for (let i = 0; i < lone.length; i++) for (let j = i + 1; j < lone.length; j++) if (lone[i][0] !== lone[j][0]) { const p = lone[i][0].pads[lone[i][1]], q = lone[j][0].pads[lone[j][1]], d = Math.hypot(p.x - q.x, p.y - q.y); if (d < 420) pairsO.push([d, i, j]); }
+  const pairsO = []; for (let i = 0; i < lone.length; i++) for (let j = i + 1; j < lone.length; j++) if (lone[i][0] !== lone[j][0]) { const p = lone[i][0].pads[lone[i][1]], q = lone[j][0].pads[lone[j][1]]; if (Math.abs(p.x - q.x) >= 420 || Math.abs(p.y - q.y) >= 420) continue; const d = Math.hypot(p.x - q.x, p.y - q.y); if (d < 420) pairsO.push([d, i, j]); }
   pairsO.sort((u, v) => u[0] - v[0]); const usedO = new Set();
   for (const [d, i, j] of pairsO) { if (usedO.has(i) || usedO.has(j)) continue; usedO.add(i); usedO.add(j); const [M1, a1] = lone[i], [M2, a2] = lone[j];
     nets.push({ key: M1.key + '/' + a1 + '~' + M2.key + '/' + a2, a: M1.tids[a1], b: M2.tids[a2], order: 4, owner: M1, owner2: M2 }); M1.connected.add(a1); M2.connected.add(a2); }
@@ -637,8 +694,11 @@ function layoutRoute(alive, mods, blocks, live) {
   for (const lv of [0, 1, 2, 3, 4]) {
     const L = nets.filter(n => n.order === lv);
     for (const n of L) { const old = netCache.get(n.key); if (old && old.sig === n.sig && old.cells[0] === n.A.cell && old.cells[old.cells.length - 1] === n.B.cell && keepOk(n, old.cells)) { claim(n.id, old.cells); n.cells = old.cells; n.ok = true; } }
-    for (const n of L) { if (n.ok) continue; if (live && failCache.get(n.key) === n.sig) continue;   // (failed with these ends last time: not again mid-drag)
-      rerouted++; const cells = tryRoute(n, false); if (cells) { claim(n.id, cells); n.cells = cells; n.ok = true; } }
+    // mid-drag, a net that failed last frame isn't tried again with the same ends; with new ends (a pin that moved with
+    // its window) only every fourth frame, each net in its turn: those tries were a third of a drag frame, and nine in
+    // ten failed again. One that becomes routable still shows within four frames, and the settle tries everything
+    for (const n of L) { if (n.ok) continue; if (live) { const f = failCache.get(n.key); if (f !== undefined && (f === n.sig || ((liveSolves + (n.kh >>> 1)) & 3))) continue; }
+      rerouted++; n.tried = true; const cells = tryRoute(n, false); if (cells) { claim(n.id, cells); n.cells = cells; n.ok = true; } yield; }
     if (lv === 3 && !live) {                           // a signal whose chip pin is walled in tries the free pins beside it
       let tries = 80;
       for (const n of L) {
@@ -647,10 +707,13 @@ function layoutRoute(alive, mods, blocks, live) {
         const cands = pl.filter(q => !q.used && q.ok && !q.tid && Math.abs(q.i - i0) <= 6 && q.i >= 3 && q.i <= pl.length - 4).sort((u, v) => Math.abs(u.i - i0) - Math.abs(v.i - i0)).slice(0, 4);
         const b0 = n.b, B0 = n.B;                          // (none fits: it keeps its own pin)
         for (const q of cands) {
+          // (its corridor must still be clear: nets routed since the pins were dealt out may run through it, and taking
+          // it then drew this signal over theirs: two traces in one cell)
+          if (!q.run.slice(0, 4).every(c => c >= 0 && occ[c] === 0 && !rsv[c])) continue;
           if (--tries < 0) break;
           const tb = pinTerm(q, n.chip), B = term.get(tb);
           for (const c of B.pre) occ[c] = n.id; n.b = tb; n.B = B;
-          const cells = tryRoute(n, false);
+          const cells = tryRoute(n, false); yield;
           if (cells) { claim(n.id, cells); n.cells = cells; n.ok = true; q.used = true; n.sig = `${n.A.cell}|${n.A.esc}|${B.cell}|${B.esc}`; break; }
           for (const c of B.pre) if (occ[c] === n.id) occ[c] = 0; for (let k = 0; k < 4; k++) if (rsv[q.run[k]] === tb) rsv[q.run[k]] = 0; q.tid = 0;
         }
@@ -659,9 +722,11 @@ function layoutRoute(alive, mods, blocks, live) {
     }
     if (lv === 1 || lv === 2) {                         // a bus that didn't all fit: lift it and lay its lanes the other way round
       const g = new Map(); for (const n of L) { const k = n.key.replace(/:\d+$/, ''); if (!g.has(k)) g.set(k, []); g.get(k).push(n); }
-      for (const lanes of g.values()) if (lanes.some(n => !n.ok)) {
+      // (mid-drag, only a bundle with a lane that was tried this frame: one whose lanes all failed last frame was lifted
+      // and laid again every frame, a quarter of a drag frame on a big screen, and failed the same way)
+      for (const lanes of g.values()) if (lanes.some(n => !n.ok) && (!live || lanes.some(n => !n.ok && n.tried))) {
         for (const n of lanes) if (n.ok) { release(n.id, n.cells); n.ok = false; }
-        for (const n of lanes.slice().reverse()) { const cells = tryRoute(n, false); if (cells) { claim(n.id, cells); n.cells = cells; n.ok = true; } }
+        for (const n of lanes.slice().reverse()) { const cells = tryRoute(n, false); if (cells) { claim(n.id, cells); n.cells = cells; n.ok = true; } yield; }
         if (lv === 1 && lanes.some(n => !n.ok)) for (const n of lanes) if (n.ok) { release(n.id, n.cells); n.ok = false; }
       }
     }
@@ -671,14 +736,14 @@ function layoutRoute(alive, mods, blocks, live) {
   let budget = live ? 0 : 14;
   for (const n of nets) {
     if (n.ok || budget <= 0) continue; budget--;
-    const way = tryRoute(n, true); if (!way) continue;
+    const way = tryRoute(n, true); yield; if (!way) continue;
     const hit = new Set(); for (let i = 0; i < way.length; i++) { const c = way[i]; if (occ[c] > 0 && occ[c] !== n.id) hit.add(occ[c]);
       if (i) { const a = way[i - 1], ax = a % GWc, ay = (a / GWc) | 0, bx = c % GWc, by = (c / GWc) | 0; if (ax !== bx && ay !== by) for (const q of [ay * GWc + bx, by * GWc + ax]) if (occ[q] > 0 && occ[q] !== n.id) hit.add(occ[q]); } }
     const lifted = [...hit].map(id => byId.get(id)).filter(m => m && m.ok && m.cells && m.order >= Math.max(1, n.order)); if (lifted.length > 6 || lifted.length < hit.size) continue;
     const was = lifted.map(m => m.cells);
     for (const m of lifted) { release(m.id, m.cells); m.ok = false; }
-    const cells = tryRoute(n, false); if (cells) { claim(n.id, cells); n.cells = cells; n.ok = true; }
-    for (const m of lifted.slice().sort((u, v) => u.id - v.id)) { const c2 = tryRoute(m, false); if (c2) { claim(m.id, c2); m.cells = c2; m.ok = true; } rerouted++; }   // (sorts a copy: was[k] stays lifted[k]'s)
+    const cells = tryRoute(n, false); if (cells) { claim(n.id, cells); n.cells = cells; n.ok = true; } yield;
+    for (const m of lifted.slice().sort((u, v) => u.id - v.id)) { const c2 = tryRoute(m, false); if (c2) { claim(m.id, c2); m.cells = c2; m.ok = true; } rerouted++; yield; }   // (sorts a copy: was[k] stays lifted[k]'s)
     if ((n.ok ? 1 : 0) + lifted.filter(m => m.ok).length <= lifted.length) {          // no better off: put it all back
       if (n.ok) { release(n.id, n.cells); n.ok = false; } for (const m of lifted) if (m.ok) { release(m.id, m.cells); m.ok = false; }
       lifted.forEach((m, k) => { m.cells = was[k]; claim(m.id, m.cells); m.ok = true; });
@@ -693,6 +758,7 @@ function layoutRoute(alive, mods, blocks, live) {
 
   netCache = new Map(); for (const n of nets) if (n.ok) netCache.set(n.key, { sig: n.sig, cells: n.cells });
   failCache = new Map(); for (const n of nets) if (!n.ok) failCache.set(n.key, n.sig);
+  yield;
   // a part's signal that found no chip goes down a via to an inner layer instead: a short trace to clear ground
   const okT = new Set(); for (const n of nets) if (n.ok) { okT.add(n.a); okT.add(n.b); }
   const stubs = [];
@@ -711,7 +777,7 @@ function layoutRoute(alive, mods, blocks, live) {
     if (found < 0) continue;
     const cells = []; for (let u = found; u >= 0; u = prev.get(u)) cells.push(u); cells.reverse();
     for (const c of cells) occ[c] = -6; okT.add(t); M.connected.add(a);
-    stubs.push({ pts: simplify(cells.map(c => [ccx(c % GWc), ccy((c / GWc) | 0)])), via: [ccx(found % GWc), ccy((found / GWc) | 0)], owner: M });
+    stubs.push({ pts: simplify(cells.map(c => [ccx(c % GWc), ccy((c / GWc) | 0)])), via: [ccx(found % GWc), ccy((found / GWc) | 0)], owner: M, cells });
   }
   for (const n of nets) if (n.ok) {
     const A = n.A, B = n.B, pts = [];
@@ -722,6 +788,7 @@ function layoutRoute(alive, mods, blocks, live) {
     n.pts = simplify(pts);
   }
   lastRerouted = rerouted;
+  yield;
   // spare pins fan out to vias (dog-bone escapes), where the grid is clear
   const fills = [];
   for (const c of alive) for (const s of SIDES) {
@@ -761,15 +828,17 @@ function layoutRoute(alive, mods, blocks, live) {
   return { nets, fills, pins, term, stubs, okT, sprinkle, bridges };
 }
 // at rest: any sub-circuit with a broken internal net, or (unless it's a chip) a signal left unwired, steps aside
-function judge(mods, R) {
-  const okT = R.okT;
+function judge(mods, R, hid = M => M.hide) {
+  const okT = R.okT, fails = new Map();                // (each part's failed nets, gathered once: every part used to scan every net)
+  for (const n of R.nets) if (!n.ok) for (const M of n.owner2 && n.owner2 !== n.owner ? [n.owner, n.owner2] : [n.owner]) if (M) { const l = fails.get(M); if (l) l.push(n); else fails.set(M, [n]); }
   let changed = false;
   for (const M of mods) {
     const bad = new Set();
-    for (const n of R.nets) if (!n.ok && (n.owner === M || n.owner2 === M)) { const inner = n.key.startsWith(M.key + ':');
+    for (const n of fails.get(M) || []) { const inner = n.key.startsWith(M.key + ':');
       for (const t of [n.a, n.b]) { const i = M.tids.indexOf(t); if (i >= 0) { const g = M.pads[i].g; if (inner || !M.tol[g]) bad.add(g); } } }
-    for (const a of M.ports.concat(M.lports, M.bports.flat())) { const g = M.pads[a].g; if (!M.tol[g] && !M.hide.has(g) && !okT.has(M.tids[a])) bad.add(g); }
-    for (const g of bad) if (!M.hide.has(g)) { M.hide.add(g); changed = true; }
+    const hs = hid(M);
+    for (const a of M.ports.concat(M.lports, M.bports.flat())) { const g = M.pads[a].g; if (!M.tol[g] && !hs.has(g) && !okT.has(M.tids[a])) bad.add(g); }
+    for (const g of bad) if (!hs.has(g)) { hs.add(g); changed = true; }
   }
   return changed;
 }
@@ -785,7 +854,65 @@ function eased(key, want, dt) {
   const v = fade.has(key) ? fade.get(key) : 0, n = Math.abs(want - v) < .01 ? want : v + (want - v) * (1 - Math.exp(-dt * 7));
   if (n !== want) busy = true; fade.set(key, n); seen.add(key); return n;
 }
-let settled = false, lastSolve = 0, needSolve = true, settleNow = false;
+let settled = false, needSolve = true;
+// The settle (the full-quality solve once windows stop: every route tried again, sub-circuits that can't be wired
+// stepped aside) ran in one frame, three solves deep: 65-115 ms on a laptop, 225-370 ms on a 3008 px screen. It runs
+// now as a job, a few milliseconds a frame, while the last routes stay drawn, and what it changes cross-fades in when
+// it's done (every route used to swap in one frame, after the stall). A change that came without a drag (a window
+// shown, hidden or moved by the system, an icon) fades out at once the traces it made wrong, and the parts now in its way
+let job = null, routedSig = '', settledSig = '', outItems = [], stillMode = false, jobCpu = 0;
+const SOLVE_MS = 6;
+const layoutSig = (alive, blocks) => alive.map(c => `${c.id}:${c.x},${c.y},${c.w},${c.h}${c.sm ? ',' + c.face : ''}${c.labelBox ? `,${c.labelBox.x},${c.labelBox.y}` : ''}`).join(';')
+  + '|' + blocks.map(z => `${z.x},${z.y},${z.w},${z.h}`).join(';');
+function* settleSteps(alive, mods, blocks, H) {
+  const hid = M => H.get(M);
+  let R = yield* routeSteps(alive, mods, blocks, false, hid);
+  for (let k = 0; k < 2; k++) { yield; if (!judge(mods, R, hid)) break; R = yield* routeSteps(alive, mods, blocks, false, hid); }
+  return R;
+}
+function stepJob(ms) {
+  const t0 = performance.now(), end = t0 + ms;
+  try { for (;;) { const r = job.it.next(); if (r.done) return r.value; if (performance.now() > end) return null; } }
+  finally { job.cpu += performance.now() - t0; }
+}
+// what a solve draws: every trace, fan-out, stub and bridge, as an item that can fade, known by what it is and where it runs
+const ptsKey = pts => pts.map(p => Math.round(p[0] * 2) + ',' + Math.round(p[1] * 2)).join(' ');
+const chipKey = cs => cs.map(c => `${c.id}:${c.x},${c.y},${c.w},${c.h}`).join(';');
+function itemsOf(R) {
+  const out = [];
+  for (const n of R.nets) if (n.ok) { const ch = [R.term.get(n.a), R.term.get(n.b)].filter(t => t && t.chip).map(t => t.chip);
+    out.push({ sig: 'n' + n.key + '|' + ptsKey(n.pts), pts: [n.pts], w: n.wide ? 5.5 : TW, own: [n.owner, n.owner2].filter(Boolean), chips: ch, ck: chipKey(ch), cells: (n.A.pre || []).concat(n.cells, n.B.pre || []), f: 1, to: 1 }); }
+  for (const f of R.fills) out.push({ sig: 'f' + f.chip.id + '|' + ptsKey(f.pts) + (f.pts2 ? '|' + ptsKey(f.pts2) : ''), pts: f.pts2 ? [f.pts, f.pts2] : [f.pts], w: TW, own: [], chips: [f.chip], ck: chipKey([f.chip]), via: f.via, cap: f.cap, f: 1, to: 1 });
+  for (const t of R.stubs || []) out.push({ sig: 's' + ptsKey(t.pts), pts: [t.pts], w: TW, own: [t.owner], chips: [], ck: '', cells: t.cells, via: t.via, f: 1, to: 1 });
+  for (const b of R.bridges || []) out.push({ sig: 'b' + b.a.id + '-' + b.b.id + '|' + ptsKey(b.pts), pts: [b.pts], w: TW, own: [], chips: [b.a, b.b], ck: chipKey([b.a, b.b]), f: 1, to: 1 });
+  return out;
+}
+const itemA = it => { let a = it.f; for (const M of it.own) if (M.a < a) a = M.a; for (const c of it.chips) if (c.life < a) a = c.life; return a; };
+// a change without a drag: what it made wrong (on a chip that moved or went, or running where a chip or an icon now
+// stands) starts fading now, not once the settle is done (it hung off a moved chip's old pins meanwhile)
+function markStale(alive, blocks) {
+  const m = new Uint8Array(NC), mark = (x0, y0, x1, y1) => {
+    const i0 = Math.max(0, Math.ceil((x0 - gx0) / G - .5)), i1 = Math.min(GWc - 1, Math.floor((x1 - gx0) / G - .5)), j0 = Math.max(0, Math.ceil((y0 - gy0) / G - .5)), j1 = Math.min(GHc - 1, Math.floor((y1 - gy0) / G - .5));
+    for (let j = j0; j <= j1; j++) m.fill(1, j * GWc + i0, j * GWc + i1 + 1); };
+  for (const c of alive) mark(c.x - BLK, c.y - BLK, c.x + c.w + BLK, c.y + c.h + BLK);
+  for (const z of blocks) mark(z.x, z.y, z.x + z.w, z.y + z.h);
+  for (const it of routed.items) { if (it.to === 0) continue;
+    if (it.chips.length && (it.chips.some(c => !c.alive) || chipKey(it.chips) !== it.ck)) it.to = 0;
+    else if (it.cells && it.cells.some(q => q >= 0 && q < NC && m[q])) it.to = 0; }
+}
+function commitJob(R) {
+  const j = job; job = null; jobCpu = j.cpu;
+  // a sub-circuit stepping aside (or back) fades, rather than going in a frame
+  for (const M of j.mods) { const nh = j.H.get(M);
+    if ((fade.get(modKey(M)) || 0) > .01) for (const g of new Set([...M.hide, ...nh])) if (M.hide.has(g) !== nh.has(g) && !M.gfade.has(g)) M.gfade.set(g, M.hide.has(g) ? 0 : 1);
+    M.hide = nh; }
+  const prev = new Map(); for (const it of routed.items) prev.set(it.sig, it); for (const it of outItems) if (!prev.has(it.sig)) prev.set(it.sig, it);
+  const items = itemsOf(R);
+  for (const it of items) { const p = prev.get(it.sig); it.f = p ? p.f : 0; prev.delete(it.sig); }   // (the same trace, where it was: kept as it is)
+  outItems = [...prev.values()].filter(it => it.f > .01); for (const it of outItems) it.to = 0;
+  R.items = items; routed = R; shownQ = j.shownNext; routedSig = settledSig = j.sig;
+}
+const modKey = M => (M.icon ? 'I' : 'Q') + M.key;
 function render(dt) {
   const t0 = performance.now(), live = t0 < liveUntil;
   buildBoard();
@@ -813,8 +940,10 @@ function render(dt) {
     const li = c.sm ? -1 : c.spots.findIndex(s => s.box.x > OX + 20 && s.box.y > OY + 20 && s.box.x + s.box.w < OX + VW - 20 && s.box.y + s.box.h < OY + VH - 20 && !others.some(o => rectsOverlap(s.box, o)) && !blocks.some(z => rectsOverlap(s.box, z)) && !placed.some(b => rectsOverlap(s.box, b, 4)));
     c.li = li; c.labelBox = li >= 0 ? c.spots[li].box : null; if (c.alive && c.labelBox) placed.push(c.labelBox);
   }
-  // your desktop icons: each one a part on the board, wired like any other
-  const heads = deskIc.map((z, i) => { const key = `J:${Math.round(z.x)}:${Math.round(z.y)}:${Math.round(z.w)}:${Math.round(z.h)}:${i + 1}`; let M = icoCache.get(key); if (!M) { M = iconPart(key, z, i + 1); icoCache.set(key, M); } M.a = 1; return M; });
+  // your desktop icons: each one a part on the board, wired like any other (it fades in and out with its icon, and
+  // while a window stands over it: they popped)
+  const heads = deskIc.map((z, i) => { const key = `J:${Math.round(z.x)}:${Math.round(z.y)}:${Math.round(z.w)}:${Math.round(z.h)}:${i + 1}`; let M = icoCache.get(key); if (!M) { M = iconPart(key, z, i + 1); icoCache.set(key, M); } return M; });
+  const headKeys = new Set(heads.map(M => M.key)), wanted = heads.filter(M => !alive.some(c => rectsOverlap(M.icon, c, TIP)));
   // the board's own parts: the largest free cell everywhere, keeping clear of windows by a routing margin
   // and a clear lane between windows that face each other (a card and its stage, near neighbours): their bus goes there
   const lanesZ = [];
@@ -825,51 +954,69 @@ function render(dt) {
     else { const [lo, hi] = band(Math.max(a.x, b.x) + 4 * PITCH, Math.min(a.x + a.w, b.x + b.w) - 4 * PITCH), y0 = b.y > a.y ? a.y + a.h : b.y + b.h, y1 = b.y > a.y ? b.y : a.y; lanesZ.push({ x: lo, y: y0, w: hi - lo, h: y1 - y0 }); }
   }
   const zones = alive.map(c => grow(c, BLK + 4 * G)).concat(blocks, lanesZ, alive.filter(c => c.labelBox).map(c => grow(c.labelBox, 8)), heads.map(M => M.box));
+  const sig = layoutSig(alive, blocks);
+  if (live && job) job = null;                             // (a window under your hand: routed as it moves, below)
   if (live || !settled) {
     const fc = new Map(), isFree = (lv, i, j) => { const k = lv + ':' + i + ':' + j; if (fc.has(k)) return fc.get(k); const r = qRect(lv, i, j);
       const f = r.x + r.w <= OX + VW - 24 && r.y + r.h <= OY + VH - 24 && !zones.some(z => rectsOverlap(r, z)); fc.set(k, f); return f; };
-    const keep = live ? [...shownQ].filter(k => { const [lv, i, j] = k.split(':').map(Number); return isFree(lv, i, j); }) : [];
+    const freeK = k => { const [lv, i, j] = k.split(':').map(Number); return isFree(lv, i, j); };
+    const keep = live ? [...shownQ].filter(freeK) : [];
     const keepS = new Set(keep), anc = new Set();
     for (const k of keep) { let [lv, i, j] = k.split(':').map(Number); while (lv > 0) { lv--; i >>= 1; j >>= 1; anc.add(lv + ':' + i + ':' + j); } }
     const out = new Set(), visit = (lv, i, j) => { const k = lv + ':' + i + ':' + j;
       if (keepS.has(k) || (!anc.has(k) && isFree(lv, i, j))) { out.add(k); return; }
       if (lv < 3) for (const [di, dj] of [[0, 0], [1, 0], [0, 1], [1, 1]]) visit(lv + 1, 2 * i + di, 2 * j + dj); };
     for (let j = 0; j < QR; j++) for (let i = 0; i < QC; i++) visit(0, i, j);
-    if (live) for (const k of keep) out.add(k);
-    if (!live || out.size !== shownQ.size || [...out].some(k => !shownQ.has(k))) needSolve = true;
-    shownQ = out; settled = !live; if (!live) settleNow = true;
+    if (live) { for (const k of keep) out.add(k); if (out.size !== shownQ.size || [...out].some(k => !shownQ.has(k))) needSolve = true; shownQ = out; }
+    else if (sig !== settledSig && !(job && job.sig === sig)) {
+      shownQ = new Set([...shownQ].filter(freeK));          // (parts now in the way go at once; new ones come with the settle's routes)
+      if (sig !== routedSig) markStale(alive, blocks);
+      const mods = [...out].map(qMod).concat(wanted), H = new Map(mods.map(M => [M, new Set()]));
+      job = { sig, shownNext: out, mods, H, it: settleSteps(alive.slice(), mods, blocks, H), cpu: 0 };
+    }
+    settled = !live;
   }
   const mods = [];
   for (const k of new Set([...shownQ, ...[...fade.keys()].filter(k => k[0] === 'Q').map(k => k.slice(1))])) {
-    const a = eased('Q' + k, shownQ.has(k) ? 1 : 0, dt); if (a < .01) continue;
-    const M = qMod(k); M.a = a; mods.push(M);
+    const on = shownQ.has(k), a = eased('Q' + k, on ? 1 : 0, dt), M = qMod(k); M.a = a;
+    if (a < .01) { if (!on) fade.delete('Q' + k); continue; }          // (gone: forgotten, not eased at zero for ever)
+    mods.push(M);
   }
-  for (const M of heads) if (!alive.some(c => rectsOverlap(M.icon, c, TIP))) mods.push(M);
-
-  // re-route whenever the layout changed
-  if (needSolve) {                                     // (parts on their way out don't count: they'd block the grid)
-    const rmods = mods.filter(M => M.key[0] === 'J' || shownQ.has(M.key));
-    if (settleNow) for (const M of rmods) M.hide = new Set();
-    routed = layoutRoute(alive, rmods, blocks, live); needSolve = false;
-    for (let k = 0; k < 2 && settleNow && judge(rmods, routed); k++) routed = layoutRoute(alive, rmods, blocks, live);
-    settleNow = false;
+  for (const k of new Set([...headKeys, ...[...fade.keys()].filter(k => k[0] === 'I').map(k => k.slice(1))])) {
+    const M = icoCache.get(k); if (!M) { fade.delete('I' + k); continue; }
+    const on = headKeys.has(k) && wanted.includes(M), a = eased('I' + k, on ? 1 : 0, dt); M.a = a;
+    if (a < .01) { if (!headKeys.has(k)) fade.delete('I' + k); continue; }
+    mods.push(M);
   }
-  // traces: shadow, copper, highlight (the mask over raised copper)
-  const strokes = [], alphaOf = n => Math.min(n.owner ? n.owner.a : 1, n.owner2 ? n.owner2.a : 1, ...[routed.term.get(n.a), routed.term.get(n.b)].map(t => t && t.chip ? t.chip.life : 1));
-  for (const n of routed.nets) if (n.ok) strokes.push([n.pts, n.wide ? 5.5 : TW, alphaOf(n)]);
-  for (const f of routed.fills) { strokes.push([f.pts, TW, f.chip.life]); if (f.pts2) strokes.push([f.pts2, TW, f.chip.life]); }
-  for (const t of routed.stubs || []) strokes.push([t.pts, TW, t.owner.a]);
-  for (const b of routed.bridges || []) strokes.push([b.pts, TW, Math.min(b.a.life, b.b.life)]);
+  // under your hand: re-routed at once whenever the layout changed; otherwise the settle job takes its few ms
+  if (live && needSolve) {
+    const rmods = mods.filter(M => M.icon ? wanted.includes(M) : shownQ.has(M.key));
+    routed = layoutRoute(alive, rmods, blocks, true); routed.items = itemsOf(routed); outItems = []; routedSig = sig; settledSig = ''; needSolve = false;
+  } else if (!live && job) {
+    let R = null; try { R = stepJob(stillMode ? 1e9 : SOLVE_MS); }
+    catch (e) { job = null; settledSig = sig; report('settle ' + e.message + ' ' + (e.stack || '').split('\n')[1]); }   // (the last routes stay; tried again when the layout next changes)
+    if (R) commitJob(R); else if (job) busy = true;
+  }
+  // traces: shadow, copper, highlight (the mask over raised copper); what a settle changed, cross-fading
+  const k7 = 1 - Math.exp(-dt * 7), step = it => { if (it.f !== it.to) { it.f = Math.abs(it.to - it.f) < .01 ? it.to : it.f + (it.to - it.f) * k7; if (it.f !== it.to) busy = true; } };
+  for (const it of routed.items) step(it);
+  if (outItems.length) { for (const it of outItems) step(it); outItems = outItems.filter(it => it.f > .01); }
+  const all = outItems.length ? routed.items.concat(outItems) : routed.items, strokes = [];
+  for (const it of all) { const a = itemA(it); if (a >= .01) for (const p of it.pts) strokes.push([p, it.w, a]); }
   drawTraces(x, strokes);
-  // vias at the fan-outs, then the board's parts, then the chips
-  x.globalAlpha = 1; for (const f of routed.fills) { x.globalAlpha = f.chip.life; drawVia(x, f.via[0], f.via[1]);
-    if (f.cap) { const { a, b, mid, vert } = f.cap; for (const q of [a, b]) silverRect(x, q[0] - 3.5, q[1] - 3.5, 7, 7); drawPart(x, { k: 'C', x: mid[0], y: mid[1], w: vert ? 9 : 21, h: vert ? 21 : 9, vert }); } }
-  for (const t of routed.stubs || []) { x.globalAlpha = t.owner.a; drawVia(x, t.via[0], t.via[1]); } x.globalAlpha = 1;
+  // vias at the fan-outs and stubs, then the board's parts, then the chips
+  for (const it of all) { if (!it.via) continue; const a = itemA(it); if (a < .01) continue; x.globalAlpha = a; drawVia(x, it.via[0], it.via[1]);
+    if (it.cap) { const { a: ca, b: cb, mid, vert } = it.cap; for (const q of [ca, cb]) silverRect(x, q[0] - 3.5, q[1] - 3.5, 7, 7); drawPart(x, { k: 'C', x: mid[0], y: mid[1], w: vert ? 9 : 21, h: vert ? 21 : 9, vert }); } }
+  x.globalAlpha = 1;
   for (const [vx, vy] of routed.sprinkle || []) drawVia(x, vx, vy, 3.2);
-  for (const M of mods) drawMod(x, M);
+  for (const M of mods) {
+    for (const [g, a] of M.gfade) { const to = M.hide.has(g) ? 0 : 1, n = Math.abs(to - a) < .01 ? to : a + (to - a) * k7; if (n === to) M.gfade.delete(g); else { M.gfade.set(g, n); busy = true; } }
+    drawMod(x, M);
+  }
   for (const c of livec) drawChip(x, c, alive, dt, icz);
   x.globalAlpha = 1;
   for (const k of fade.keys()) if (!seen.has(k)) fade.delete(k);
+  for (const k of icoCache.keys()) if (!headKeys.has(k) && !fade.has('I' + k)) icoCache.delete(k);   // (a part per icon place ever used, until the board was rebuilt)
   if (live) busy = true;
   fieldMs = fieldMs * .8 + (performance.now() - t0) * .2;
 }
@@ -884,24 +1031,30 @@ function drawTraces(x, strokes) {
   }
   x.globalAlpha = 1;
 }
+// a part: its sub-circuits shown at full strength, then any fading in or out (stepping aside, or back)
 function drawMod(x, M) {
-  if (M.a < .01) return; x.globalAlpha = M.a;
-  const H = M.hide;
+  if (M.a < .01) return;
+  const H = M.hide, GF = M.gfade;
+  drawModPart(x, M, g => !H.has(g) && !GF.has(g), M.a);
+  for (const [g, a] of GF) if (a > .01) drawModPart(x, M, q => q === g, M.a * a);
+  x.globalAlpha = 1;
+}
+function drawModPart(x, M, on, alpha) {
+  x.globalAlpha = alpha;
   for (const p of M.pads) {
-    if (H.has(p.g)) continue;
+    if (!on(p.g)) continue;
     if (p.via) drawVia(x, p.x, p.y);
     else if (p.round) { x.fillStyle = C.mask; x.beginPath(); x.arc(p.x, p.y, p.round + 1.5, 0, 6.2832); x.fill(); x.fillStyle = C.pad; x.beginPath(); x.arc(p.x, p.y, p.round, 0, 6.2832); x.fill(); if (p.drill) { x.fillStyle = C.drill; x.beginPath(); x.arc(p.x, p.y, p.round * .45, 0, 6.2832); x.fill(); } else { x.fillStyle = C.padHi; x.beginPath(); x.arc(p.x - p.round * .3, p.y - p.round * .3, p.round * .35, 0, 6.2832); x.fill(); } }
     else silverRect(x, p.x - p.w / 2, p.y - p.h / 2, p.w, p.h);
   }
-  for (const p of M.parts) { if (H.has(p.g)) continue; if (p.k === 'lead') { x.fillStyle = '#c3c9c5'; x.fillRect(p.x - p.w / 2, p.y - p.h / 2, p.w, p.h); } else drawPart(x, p); }
+  for (const p of M.parts) { if (!on(p.g)) continue; if (p.k === 'lead') { x.fillStyle = '#c3c9c5'; x.fillRect(p.x - p.w / 2, p.y - p.h / 2, p.w, p.h); } else drawPart(x, p); }
   if (M.silk.length || M.rings.length) {
     x.strokeStyle = C.silk; x.lineWidth = 1.2; x.beginPath();
-    for (const s of M.silk) { if (H.has(s.g)) continue; x.moveTo(s.pts[0][0], s.pts[0][1]); for (let i = 1; i < s.pts.length; i++) x.lineTo(s.pts[i][0], s.pts[i][1]); if (s.closed) x.closePath(); }
-    for (const [rx, ry, r, g] of M.rings) { if (H.has(g)) continue; x.moveTo(rx + r, ry); x.arc(rx, ry, r, 0, 6.2832); }
+    for (const s of M.silk) { if (!on(s.g)) continue; x.moveTo(s.pts[0][0], s.pts[0][1]); for (let i = 1; i < s.pts.length; i++) x.lineTo(s.pts[i][0], s.pts[i][1]); if (s.closed) x.closePath(); }
+    for (const [rx, ry, r, g] of M.rings) { if (!on(g)) continue; x.moveTo(rx + r, ry); x.arc(rx, ry, r, 0, 6.2832); }
     x.stroke();
   }
-  if (M.txt.length) { x.fillStyle = C.silk; x.textBaseline = 'middle'; let f = ''; for (const t of M.txt) { if (H.has(t.g)) continue; const nf = `${t.bold ? 700 : 600} ${t.size}px Menlo, monospace`; if (nf !== f) x.font = f = nf; x.textAlign = t.align; x.fillText(t.s, t.x, t.y); } }
-  x.globalAlpha = 1;
+  if (M.txt.length) { x.fillStyle = C.silk; x.textBaseline = 'middle'; let f = ''; for (const t of M.txt) { if (!on(t.g)) continue; const nf = `${t.bold ? 700 : 600} ${t.size}px Menlo, monospace`; if (nf !== f) x.font = f = nf; x.textAlign = t.align; x.fillText(t.s, t.x, t.y); } }
 }
 function drawChip(x, c, alive, dt, icz) {
   x.globalAlpha = c.life;
@@ -938,9 +1091,24 @@ function drawChip(x, c, alive, dt, icz) {
 
 /* ======================= loop: drawn only while something changes ======================= */
 let running = false, lastT = 0, dirty = true;
-function wake() { dirty = true; needSolve = true; if (!running && !paused) { running = true; lastT = 0; requestAnimationFrame(loop); } }
-let errs = 0;
-function loop(now) { try { loop0(now); } catch (e) { running = false; post('JSERR loop ' + e.message + ' ' + (e.stack || '').split('\n')[1]); if (++errs < 5) setTimeout(wake, 1000); } }
+function wake() { dirty = true; needSolve = true; if (paused) { stillFrame(); return; } if (!running) { running = true; lastT = 0; requestAnimationFrame(loop); } }
+// a problem is reported once a minute at most (the same one every frame, or every retry, flooded the log)
+const errAt = new Map();
+function report(msg) { const k = String(msg).slice(0, 160), t = Date.now(); if (t - (errAt.get(k) ?? -1e9) < 60e3) return; if (errAt.size > 64) errAt.clear(); errAt.set(k, t); post('JSERR ' + msg); }
+// a frame that throws is retried after 1 s, then 2, 4 … 30 s while it keeps failing, and never given up (after five
+// errors in its whole life the board used to freeze for good); a clean minute and the next failure starts at 1 s again
+let loopFails = 0, loopFailAt = 0;
+function loop(now) { try { loop0(now); } catch (e) { running = false; job = null; settled = false; report('loop ' + e.message + ' ' + (e.stack || '').split('\n')[1]);
+  if (Date.now() - loopFailAt > 60e3) loopFails = 0; loopFailAt = Date.now(); setTimeout(wake, Math.min(30e3, 1000 * 2 ** loopFails++)); } }
+// paused (the screen covered, idle, locked), the host shows the last frame and nudges a paused wall only after a
+// resize: anything else that re-lays the board while paused (a display arranged, an icon moved) settles it at once and
+// draws it, rather than leaving the canvas cleared or out of date
+function stillFrame() {
+  if (stillMode) return;
+  stillMode = true; try { busy = false; render(5); render(5); dirty = true; }
+  catch (e) { job = null; settled = false; report('still ' + e.message + ' ' + (e.stack || '').split('\n')[1]); }
+  finally { stillMode = false; }
+}
 function loop0(now) {
   if (paused) { running = false; return; }
   const dt = lastT ? Math.min((now - lastT) / 1000, .1) : 1 / 60; lastT = now; fpsEMA = fpsEMA ? fpsEMA * .95 + .05 / dt : 1 / dt;
@@ -952,21 +1120,28 @@ function loop0(now) {
 function build() {
   VW = innerWidth; VH = innerHeight; W = Span.uw || VW; H = Span.uh || VH; OX = Span.x || 0; OY = Span.y || 0; K = devicePixelRatio;
   cv.width = Math.round(VW * K); cv.height = Math.round(VH * K); boardKey = ''; settled = false; gridInit();
+  for (const it of routed.items) it.to = 0;                     // (a new grid: everything is routed afresh, the old fading out)
+  job = null; routedSig = settledSig = ''; lastWinKey = '';
   wake();
 }
-let deskKey = '';
+let deskKey = '', lastWinKey = '', lastWinAt = -1e9;
 const handle = m => {
   if (m.t === 'pause') { paused = !!m.v; Span.paused(paused); if (!paused) wake(); return; }
   if (m.t === 'desk') { const k = [m.i, m.x, m.y, m.w, m.h, JSON.stringify(m.fr || [])].join('|'); if (k === deskKey) return; deskKey = k;
     Span.desk(m); SEED = m.i | 0; build(); if (lastWinMsg) handle(lastWinMsg); return; }
   if (m.t === 'dicons') { const k = devicePixelRatio; deskIc = (m.r || []).map(([l, t, r, b]) => ({ x: l / k + OX, y: t / k + OY, w: (r - l) / k, h: (b - t) / k })).filter(z => z.w > 4 && z.h > 4); settled = false; wake(); return; }
-  if (m.t === 'windows') { lastWinMsg = m; const k = devicePixelRatio; if (m.live) liveUntil = performance.now() + 260; settled = false;
-    setTargets(m.r.map(([l, t, r, b], i) => ({ x: l / k + OX, y: t / k + OY, w: (r - l) / k, h: (b - t) / k, owner: (m.n || [])[i] || '?', sm: !!(m.sm && m.sm[i]) })).filter(t => t.w >= 80 && t.h >= 60)); }
+  if (m.t === 'windows') { lastWinMsg = m; const k = devicePixelRatio, now = performance.now();
+    const list = m.r.map(([l, t, r, b], i) => ({ x: l / k + OX, y: t / k + OY, w: (r - l) / k, h: (b - t) / k, owner: (m.n || [])[i] || '?', sm: !!(m.sm && m.sm[i]) })).filter(t => t.w >= 80 && t.h >= 60);
+    const key = JSON.stringify(list); if (key === lastWinKey && !m.live) return; lastWinKey = key;   // (the same windows again: nothing to do)
+    // a window under your hand, or changes coming fast (the system moving windows: Stage Manager, minimising): routed
+    // as they come, like a drag; the settle follows once they stop
+    if (m.live || now - lastWinAt < 200) liveUntil = now + 260; lastWinAt = now; settled = false;
+    setTargets(list); }
 };
 build();
 addEventListener('resize', () => { clearTimeout(window.__rz); window.__rz = setTimeout(build, 200); });
 window.__fails = () => routed.nets.filter(n => !n.ok).map(n => `${n.key} (${n.A.x | 0},${n.A.y | 0})${n.A.pre ? 'pin' : 'pad'} -> (${n.B.x | 0},${n.B.y | 0})${n.B.pre ? 'pin' : 'pad'}`);
-window.__dbg = () => `exp=${stats.exp} fail=${stats.fail} nopin=${stats.nopin} chips=${chips.length} nets=${routed.nets.length} routed=${routed.nets.filter(n => n.ok).length} rerouted=${lastRerouted} fills=${routed.fills.length} cells=${shownQ.size} route=${routeMs.toFixed(1)}ms draw=${fieldMs.toFixed(1)}ms fps=${fpsEMA.toFixed(0)}`;
+window.__dbg = () => `exp=${stats.exp} fail=${stats.fail} memo=${stats.memo} (${FMEMO.size}, ${(memoBytes / 1e6).toFixed(1)} MB) nopin=${stats.nopin} chips=${chips.length} nets=${routed.nets.length} routed=${routed.nets.filter(n => n.ok).length} rerouted=${lastRerouted} fills=${routed.fills.length} cells=${shownQ.size} route=${routeMs.toFixed(1)}ms job=${job ? 'running ' + job.cpu.toFixed(0) : 'last ' + jobCpu.toFixed(0)}ms draw=${fieldMs.toFixed(1)}ms fps=${fpsEMA.toFixed(0)}`;
 const host = window.chrome && window.chrome.webview;
 if (host) { host.addEventListener('message', ev => handle(JSON.parse(ev.data))); host.postMessage('ready'); }
 else handle({ t: 'windows', r: [[VW * .14 * K, VH * .2 * K, VW * .44 * K, VH * .6 * K], [VW * .62 * K, VH * .34 * K, VW * .86 * K, VH * .66 * K]], n: ['Safari', 'Notes'] });
