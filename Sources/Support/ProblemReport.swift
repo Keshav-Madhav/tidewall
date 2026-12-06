@@ -91,8 +91,7 @@ enum ProblemReport {
 
   /// The last lines of the log that fit in `max` characters, leaving out the twice-a-second pacing lines.
   private static func logTail(_ max: Int) -> String {
-    let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Tidewall.log")
-    guard let handle = try? FileHandle(forReadingFrom: url) else { return "(no log yet)" }
+    guard let handle = try? FileHandle(forReadingFrom: logFile) else { return "(no log yet)" }
     let readBack: UInt64 = 150_000
     let end = (try? handle.seekToEnd()) ?? 0
     try? handle.seek(toOffset: end > readBack ? end - readBack : 0)
@@ -102,7 +101,7 @@ enum ProblemReport {
     if end > readBack, !lines.isEmpty { lines.removeFirst() }
     var kept: [Substring] = []
     var used = 0
-    for fullLine in lines.reversed() where !fullLine.hasPrefix("HOST polls") {
+    for fullLine in lines.reversed() where !fullLine.contains("HOST polls") {   // (lines start with their time)
       let line = fullLine.prefix(300)
       if used + line.count + 1 > max { break }
       kept.append(line)

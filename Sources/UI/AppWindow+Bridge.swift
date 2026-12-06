@@ -123,7 +123,7 @@ extension AppWindow {
   func userContentController(_ u: WKUserContentController, didReceive m: WKScriptMessage) {
     if m.name == "host" {
       let s = "\(m.body)"
-      if s.hasPrefix("JSERR") || s.hasPrefix("NOTE") { log("[preview] \(s)") }
+      if s.hasPrefix("JSERR") || s.hasPrefix("NOTE") { for line in previewLines.pass(s) { log("[preview] \(line)") } }
       return
     }
     guard m.frameInfo.isMainFrame, let app, let str = m.body as? String, let data = str.data(using: .utf8),

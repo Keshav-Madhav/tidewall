@@ -56,6 +56,7 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
   private var wasOverWindow = false
   private var lastOverSend = 0.0
   private var crashes: [Double] = []
+  private let logLines = LineLimiter()
 
   private static let pageFiles = [
     "beach": "flat", "meadow": "meadow", "inkmap": "inkmap", "celestial": "celestial", "snow": "snow", "reef": "reef",
@@ -148,7 +149,7 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
       if window.alphaValue < 1 { fadeIn() }
       pageReady()
     default:
-      if Self.isWorthLogging(message) { log("[\(screenID)] \(message)") }
+      if Self.isWorthLogging(message) { for line in logLines.pass(message) { log("[\(screenID)] \(line)") } }
     }
   }
 

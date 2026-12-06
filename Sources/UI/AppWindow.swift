@@ -30,6 +30,7 @@ final class AppWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNav
   var window: NSWindow?
   var web: WKWebView?
   var pendingPage: String?
+  let previewLines = LineLimiter()   // what the preview's page logs (AppWindow+Bridge)
   private var usageTimer: Timer?
 
   init(app: App) { self.app = app }
