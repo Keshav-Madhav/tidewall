@@ -14,17 +14,55 @@ static class Home
     // (lazy: the tables below must exist first; a static initialised in order hit them before they did)
     static readonly Lazy<Place?> zone = new(Find);
     /// Where the sky is drawn from: where Windows' location service says you are (Locator), else your time zone's city.
-    /// Windows has no free way to name the town, so the time zone's city's name stays only if it's near (~120 km);
-    /// further off, the walls get the coordinates alone. The country (Wind Map's region) is always the time zone's.
+    /// The place is named, as the Mac's geocoder names it, by a town of 15,000 people or more within 35 km (GeoNames'
+    /// list, bundled: Windows names places only through a paid map service, and Tidewall makes no call for it); else the
+    /// time zone's city if it's near (~120 km); further off, the walls get the coordinates alone. The
+    /// country (Wind Map's region) is always the time zone's.
     public static Place? Current
     {
         get
         {
             if (Config.Here is not { } h) return zone.Value;
             var z = zone.Value;
-            string name = z is { } c && Km(c.Lat, c.Lon, h.Lat, h.Lon) < 120 ? c.Name : "";
+            string name = Town(h.Lat, h.Lon) ?? (z is { } c && Km(c.Lat, c.Lon, h.Lat, h.Lon) < 120 ? c.Name : "");
             return new Place(name, h.Lat, h.Lon, z?.Tz ?? "", z?.Cc ?? "");
         }
+    }
+
+    static (double Lat, double Lon, string? Name)? town;
+
+    /// The town you're at: of the towns of 15,000 people or more within 35 km (cities.tsv.gz: GeoNames' cities15000,
+    /// CC BY 4.0: name, latitude, longitude, population), the one that's biggest for how far it is (each 10 km off costs
+    /// it a factor of ten in people). Where you are is rounded to ~10 km, so the nearest alone named suburbs (Maywood
+    /// for Los Angeles), while a small town you're in still beats a city 30 km away. Read through once per place you're
+    /// at (nothing kept in memory but the answer).
+    static string? Town(double lat, double lon)
+    {
+        if (town is { } t && t.Lat == lat && t.Lon == lon) return t.Name;
+        string? best = null; double bestScore = double.MinValue;
+        try
+        {
+            using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("cities.tsv.gz");
+            if (s != null)
+            {
+                using var r = new StreamReader(new System.IO.Compression.GZipStream(s, System.IO.Compression.CompressionMode.Decompress));
+                for (string? line; (line = r.ReadLine()) != null;)
+                {
+                    if (line.StartsWith('#')) continue;
+                    int a = line.IndexOf('\t'), b = line.IndexOf('\t', a + 1), c = line.IndexOf('\t', b + 1);
+                    if (a <= 0 || b <= a || c <= b) continue;
+                    double la = double.Parse(line.AsSpan(a + 1, b - a - 1), CultureInfo.InvariantCulture);
+                    if (Math.Abs(la - lat) > 0.4) continue;                   // (cheap first: more than ~45 km north or south)
+                    double km = Km(lat, lon, la, double.Parse(line.AsSpan(b + 1, c - b - 1), CultureInfo.InvariantCulture));
+                    if (km > 35) continue;
+                    double score = Math.Log10(Math.Max(1, double.Parse(line.AsSpan(c + 1), CultureInfo.InvariantCulture))) - km / 10;
+                    if (score > bestScore) { bestScore = score; best = line[..a]; }
+                }
+            }
+        }
+        catch (Exception e) { Log.Write("site: no town list (" + e.Message + ")"); }
+        town = (lat, lon, best);
+        return best;
     }
     static double Km(double la1, double lo1, double la2, double lo2)
     {
