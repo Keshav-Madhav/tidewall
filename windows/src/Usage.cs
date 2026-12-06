@@ -5,7 +5,7 @@ namespace Tidewall;
 /// What Tidewall costs: CPU and memory of this process and the browser processes behind the walls (WebView2's, found
 /// by their data folder: Windows' Widgets and Search run WebView2 too), and their GPU from Windows' own GPU counters.
 /// Measured between two calls; the Settings window's own processes can be counted apart.
-internal sealed class Usage
+internal sealed class Usage : IDisposable
 {
     readonly Dictionary<int, TimeSpan> cpuBefore = [];
     readonly Dictionary<string, PerformanceCounter> gpu = [];
@@ -48,6 +48,7 @@ internal sealed class Usage
     {
         var now = DateTime.UtcNow; double dt = Math.Max(.5, (now - at).TotalSeconds); at = now;
         var pids = Pids();
+        foreach (var gone in cpuBefore.Keys.Where(p => !pids.Contains(p)).ToList()) cpuBefore.Remove(gone);   // (processes that went)
         double avg = -1;
         if (marks.Count > 0 && (now - marks.Peek().At).TotalSeconds >= 30)
             avg = Math.Max(0, (CpuSeconds(pids, window) - marks.Peek().CpuSeconds) / (now - marks.Peek().At).TotalSeconds * 100);
@@ -74,7 +75,12 @@ internal sealed class Usage
         {
             var cat = new PerformanceCounterCategory("GPU Engine");
             var byType = new Dictionary<string, double>();
-            foreach (var name in cat.GetInstanceNames())
+            var names = cat.GetInstanceNames();
+            // counters for engines or processes that have gone are let go (each process's engines are counters of their
+            // own: kept, they piled up all day)
+            var now = names.ToHashSet();
+            foreach (var gone in gpu.Keys.Where(n => !now.Contains(n)).ToList()) { gpu[gone].Dispose(); gpu.Remove(gone); }
+            foreach (var name in names)
             {
                 int i = name.IndexOf("pid_"), j = name.IndexOf('_', i + 4);
                 if (i < 0 || j < 0 || !int.TryParse(name[(i + 4)..j], out int pid) || !pids.Contains(pid)) continue;
@@ -84,6 +90,12 @@ internal sealed class Usage
             }
             return byType.Count == 0 ? 0 : Math.Round(byType.Values.Max(), 2);
         }
-        catch (Exception) { gpuMissing = true; return -1; }
+        catch (Exception) { gpuMissing = true; Dispose(); return -1; }
+    }
+
+    public void Dispose()
+    {
+        foreach (var c in gpu.Values) c.Dispose();
+        gpu.Clear();
     }
 }

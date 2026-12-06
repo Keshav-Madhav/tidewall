@@ -6,7 +6,7 @@ namespace Tidewall;
 /// whether they draw: a maximised or full-screen app over a display, the screen locked, the PC asleep, nobody at it,
 /// battery, the user's pause. Away a while, or hidden a while behind a window, a wall becomes a still picture and lets
 /// go of its memory (as on the Mac).
-internal sealed class TidewallApp : ApplicationContext
+internal sealed partial class TidewallApp : ApplicationContext
 {
     readonly Control loop = new();
     readonly WindowTracker tracker;
@@ -15,7 +15,6 @@ internal sealed class TidewallApp : ApplicationContext
     readonly NotifyIcon tray;
     readonly System.Windows.Forms.Timer clock = new() { Interval = 1000 };
     readonly System.Windows.Forms.Timer pointer = new() { Interval = 16 };
-    readonly List<Wallpaper> walls = [];
     DesktopLayer.Host? layer;
     bool locked, idle, asleep, displaysOff, released;
     PowerState power = PowerState.Current();
@@ -24,6 +23,14 @@ internal sealed class TidewallApp : ApplicationContext
     int ticks;
     public PowerState Power => power;
     bool Resting => Config.Paused || locked || idle || asleep || displaysOff || power.Paused;
+    /// Whether every wall rests, for the Settings window: and why, the first that holds of paused (by you), battery or
+    /// lowpower (Settings ▸ On battery ▸ Pause, on battery or with Battery saver on while plugged in), idle, locked,
+    /// asleep (the PC, or its displays); "" while they draw. (A wall resting only because a window covers it isn't
+    /// counted: the others may draw.)
+    public bool IsResting => Resting;
+    public string RestReason => Config.Paused ? "paused" : power.Paused ? (power.OnBattery ? "battery" : "lowpower")
+        : idle ? "idle" : locked ? "locked" : asleep || displaysOff ? "asleep" : "";
+    string lastRestReason = "";
     Point lastPointer = new(-1, -1);
     Wallpaper? pointerWall;
 
@@ -49,22 +56,37 @@ internal sealed class TidewallApp : ApplicationContext
             settings?.PushDesk();                                          // (the preview's desk shows them too)
             retune.Stop(); retune.Start();                                 // Wind Tunnel's default follows whether there are icons
         };
-        retune.Tick += (_, _) => { retune.Stop(); ReloadStale("desktop icons came or went"); };
+        retune.Tick += (_, _) => { retune.Stop(); ReloadStale("desktop icons came or went", byUser: false); };
         tray = new NotifyIcon { Icon = AppIcon(), Text = "Tidewall", Visible = !Args.Has("--test") };
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowSettings(); };   // a click opens the window; right-click, the menu
         if (Config.NotesSeen == null && !Config.Welcomed) Config.NotesSeen = Config.Version;   // a fresh install: nothing to announce
         RebuildMenu();
+        // started while the screen is locked (an update installs then): the lock came before us, so ask (as the Mac does)
+        if (Native.SessionLocked()) { locked = true; Log.Write("started while the screen is locked: resting"); }
         BuildWalls();
         // where you are, for the walls that draw the real sky (Windows asks once); a move redraws them
-        locator = new Locator(() => loop.BeginInvoke(() => { foreach (var w in walls.ToList()) ReplaceWall(w, "you moved"); RefreshMenu(); }));
+        locator = new Locator(() => loop.BeginInvoke(() => { if (!released) foreach (var s in slots) s.Replace("you moved"); RefreshMenu(); }));   // (away: made where you are when you're back)
         // opened by hand (Start menu, the desktop shortcut, the installer's last step), or for the first time ever: the window,
         // as on the Mac; started at login (--background) it stays out of the way
         if (Args.Has("--settings")) loop.BeginInvoke(() => ShowSettings(Args.Value("--settings")));
         else if (!Args.Has("--test") && (!Args.Has("--background") || !Config.Welcomed)) loop.BeginInvoke(() => { ShowSettings(); Config.Welcomed = true; });
 
         // (the menu's display list and the window's preview follow the displays too, as on the Mac)
-        rebuildSoon.Tick += (_, _) => { rebuildSoon.Stop(); BuildWalls(!rebuildWithoutHandOver); rebuildWithoutHandOver = false; RefreshMenu(); settings?.PushDesk(); };
-        SystemEvents.DisplaySettingsChanged += (_, _) => loop.BeginInvoke(() => RebuildSoon("displays changed"));
+        rebuildSoon.Tick += (_, _) =>
+        {
+            rebuildSoon.Stop();
+            // (Explorer's broadcast often comes after the once-a-second check already found its desktop gone and made the
+            // walls again in the new one: if they're there, in the same whole layer, they stay)
+            if (rebuildWithoutHandOver && layer is { Alive: true, Valid: true } && slots.Count > 0 && DesktopLayer.Find() is var now
+                && now.Valid && now.Parent == layer.Parent && now.Icons == layer.Icons)
+            { rebuildWithoutHandOver = false; Log.Write("the walls are already in Explorer's new desktop: kept"); return; }
+            BuildWalls(!rebuildWithoutHandOver); rebuildWithoutHandOver = false; RefreshMenu(); settings?.PushDesk();
+        };
+        // displays plugged, moved, rescaled, or the taskbar's room changed (moved, auto-hide): the walls follow in place
+        syncSoon.Tick += (_, _) => { syncSoon.Stop(); SyncDisplays(); };
+        layerRetry.Tick += (_, _) => { layerRetry.Stop(); BuildWalls(retryHandOver); RefreshMenu(); };
+        SystemEvents.DisplaySettingsChanged += (_, _) => loop.BeginInvoke(SyncSoon);
+        SystemEvents.UserPreferenceChanged += (_, _) => loop.BeginInvoke(SyncSoon);   // (SPI_SETWORKAREA, a scale change)
         // Explorer restarted (it crashed, or someone restarted it): the desktop window the walls lived in went with it.
         // It says so to every top-level window ("TaskbarCreated"); the walls are made again in the new one.
         explorerWatch = new ExplorerWatch(() => loop.BeginInvoke(() => RebuildSoon("Explorer restarted", handOver: false)), () => loop.BeginInvoke(() => ShowSettings()),
@@ -95,19 +117,20 @@ internal sealed class TidewallApp : ApplicationContext
         menuTimer.Tick += (_, _) => RefreshUsageLines();
         usageMarks.Tick += (_, _) => menuUsage.Mark(settings is { IsDisposed: false } s ? s.OwnProcesses : null);
         usageMarks.Start(); menuUsage.Mark();
-        clock.Tick += (_, _) => { CheckIdle(); if (++ticks % 10 == 0) CheckPower(); CheckAway(); CheckCovered(); };
+        clock.Tick += (_, _) =>
+        {
+            CheckIdle(); if (++ticks % 10 == 0) CheckPower(); CheckAway(); CheckCovered(); CheckPointerEvents(); MemoryTick();
+            // (a change no event told of, a scale change say: every 5 s, the displays as they are now; cheap)
+            if (ticks % 5 == 0 && !syncSoon.Enabled && Display.Signature(Display.All) != displaySig) SyncSoon();
+        };
         clock.Start();
         pointer.Tick += (_, _) => FollowPointer();
+        // the pointer moving: followed (at most once a frame) while it moves, nothing at all while it's still
+        tracker.PointerMoved += () => { lastPointerEvent = Environment.TickCount64; if (pointerWanted && !pointer.Enabled) { stillTicks = 0; pointer.Start(); } };
         Log.Write($"Tidewall {Config.Version} on Windows {Environment.OSVersion.Version}; themes {Config.ThemesRoot}{(Args.Has("--restarted") ? " (restarted after a crash)" : "")}");
         // crashed or hung (after its first minute): Windows starts it again, quietly, as the Mac's login agent does. A
         // quit, an update or the uninstaller stopping it isn't a crash. (Not for a Windows Update restart: that's login's.)
         if (!Args.Has("--test")) Native.RegisterApplicationRestart("--background --restarted", 4 | 8);   // RESTART_NO_PATCH | RESTART_NO_REBOOT
-    }
-
-    /// A wall whose desktop window has gone (Explorer restarted) can't be closed cleanly: WebView2 throws, and it's let go.
-    static void CloseWall(Wallpaper w)
-    {
-        try { w.Close(); } catch (Exception e) { Log.Write($"a wall closed uncleanly ({e.GetType().Name}): its desktop had gone"); }
     }
 
     /// From the uninstaller: the running copy quits (it's being removed); if it hasn't within 5 s, it's stopped.
@@ -136,48 +159,15 @@ internal sealed class TidewallApp : ApplicationContext
     }
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(uint pid);
 
-    public static Icon AppIcon()
+    /// The app's icon: one, shared by the tray and the window (a new one for every opening of the window was never freed).
+    public static Icon AppIcon() => appIcon.Value;
+    static readonly Lazy<Icon> appIcon = new(() =>
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Tidewall.ico");
         return File.Exists(path) ? new Icon(path) : SystemIcons.Application;
-    }
+    });
 
-    // MARK: walls
-
-    /// Every wall made again. `handOver`: each new wall starts beneath the one it replaces, which stays (its picture
-    /// showing) until the new one is ready, so the desktop never shows bare between them; not when the old ones are
-    /// already gone (Explorer restarted).
-    void BuildWalls() => BuildWalls(true);
-
-    void BuildWalls(bool handOver)
-    {
-        var old = walls.ToList();
-        walls.Clear();
-        if (!handOver) { foreach (var w in old) CloseWall(w); old.Clear(); }
-        coveredSince.Clear(); released = false;
-        pointerWall = null;                                               // (it was one of those)
-        layer = DesktopLayer.Find();
-        Log.Write($"desktop layer: {(layer.InsideProgman ? "inside Progman (24H2)" : "WorkerW")} {layer.Parent}");
-        foreach (var screen in Display.All)
-        {
-            var wall = new Wallpaper(screen, Config.ThemeFor(screen)) { Replacing = old.FirstOrDefault(o => o.Screen.Name == screen.Name) };
-            Watch(wall);
-            walls.Add(wall);
-            _ = StartWall(wall);
-        }
-        // a replaced wall whose successor never came up (a display gone, a page that failed) goes after 20 s anyway
-        foreach (var o in old.Where(o => !walls.Any(w => w.Replacing == o))) CloseWall(o);
-        var leftovers = old.Where(o => walls.Any(w => w.Replacing == o)).ToList();
-        if (leftovers.Count > 0) _ = Task.Delay(20000).ContinueWith(_ => loop.BeginInvoke(() => { foreach (var o in leftovers) if (!o.IsDisposed) CloseWall(o); }));
-        tracker.MinLookMs = Math.Max(4, 1000 / Math.Max(1, walls.Max(w => w.RefreshRate())));
-    }
-
-    async Task StartWall(Wallpaper wall)
-    {
-        try { await wall.StartAsync(layer!); }
-        catch (Exception e) when (wall.IsDisposed) { Log.Write($"a {wall.Theme} wall closed while it started ({e.GetType().Name})"); }   // (replaced by a newer one)
-        catch (Exception e) { Log.Write($"JSERR could not start the {wall.Theme} wall: {e.Message}"); }
-    }
+    // MARK: walls (their lives: TidewallApp.Walls.cs)
 
     /// One world across the displays that show a spanning wall, measured in points so displays at different scales
     /// still join up (a laptop at 150% beside a monitor at 100%), as on the Mac.
@@ -198,8 +188,10 @@ internal sealed class TidewallApp : ApplicationContext
             w.SendDeskIcons(deskIcons, WorldFor(w));
             // nothing of the wall shows but behind the taskbar (a maximised window, a full-screen app): it rests, as on a Mac
             bool covered = !live && Covered.IsCovered(w.Screen.WorkingArea, windows.Select(t => t.Bounds));
-            if (covered) coveredSince.TryAdd(w, DateTime.UtcNow); else coveredSince.Remove(w);
+            // (just covered: a picture of it now, while it still draws, for when it's let go)
+            if (covered) { if (coveredSince.TryAdd(w, DateTime.UtcNow)) w.KeepStill(); } else coveredSince.Remove(w);
             bool rest = Resting || covered;
+            if (!rest) w.MarkShown();
             // windows off: it carries on as if they weren't there. A wall that comes up resting lays itself out round the
             // windows once first, then rests (as on the Mac), rather than resting on an empty desk
             bool first = !w.LaidOut;
@@ -208,9 +200,16 @@ internal sealed class TidewallApp : ApplicationContext
             if (rest && first) _ = Task.Delay(1500).ContinueWith(_ => loop.BeginInvoke(() => Dispatch(false)));
             else w.SetPaused(rest);
         }
-        // nothing to follow the pointer for: no ticks at all (it ran 60 times a second all day, paused or not)
-        pointer.Enabled = walls.Any(w => w.Ready && !w.Paused && w.WantsCursor) && !Resting;
+        // nothing to follow the pointer for: no ticks at all (it ran 60 times a second all day, paused or not); something
+        // to follow it for: ticks only while it moves (or, where Windows sends no pointer events, all the time)
+        pointerWanted = Config.ReactCursor && walls.Any(w => w.Ready && !w.Paused && w.WantsCursor) && !Resting;
+        if (!pointerWanted) pointer.Stop(); else if (pointerPolling) pointer.Start();
         tracker.Resting = deskIcons.Resting = Resting;
+        // nothing of any wall to see: the tracker stops hearing every move on the system (not while the window is open:
+        // its preview shows your windows)
+        if (!live) tracker.Quiet = (Resting || walls.Count > 0 && walls.All(w => w.Frozen || coveredSince.ContainsKey(w))) && settings == null;
+        // the Settings window shows whether the walls rest, and why: told again whenever that changes
+        if (RestReason != lastRestReason) { lastRestReason = RestReason; settings?.PushState(); }
     }
 
     readonly ExplorerWatch explorerWatch;
@@ -228,7 +227,8 @@ internal sealed class TidewallApp : ApplicationContext
 
     void CheckIdle()
     {
-        if (layer != null && !Native.IsWindow(layer.Parent) && !rebuildSoon.Enabled) RebuildSoon("the desktop window is gone", handOver: false);   // (in case the broadcast was missed)
+        // (in case the broadcast was missed: the desktop window, or its icon view, has gone)
+        if (layer != null && !layer.Alive && !rebuildSoon.Enabled && !layerRetry.Enabled) RebuildSoon("the desktop window is gone", handOver: false);
         bool now = Config.IdleMinutes > 0 && Native.IdleSeconds() > Config.IdleMinutes * 60;
         if (now == idle) return;
         idle = now;
@@ -255,18 +255,22 @@ internal sealed class TidewallApp : ApplicationContext
         bool away = Config.Paused || locked || asleep || displaysOff || power.Paused;
         if (away || idle)
         {
-            restSince ??= DateTime.UtcNow;
-            if (!released && (DateTime.UtcNow - restSince.Value).TotalSeconds >= (away ? 90 : 600))
+            // (just rested: a picture of each wall now, while the screen still shows it, for when they're let go)
+            if (restSince == null) { restSince = DateTime.UtcNow; foreach (var w in walls) w.KeepStill(); }
+            if (!released && (DateTime.UtcNow - restSince!.Value).TotalSeconds >= (away ? 90 : 600))
             {
                 released = true;
                 Log.Write("away a while: the walls let go");
+                foreach (var slot in slots) slot.DropPending();
                 foreach (var w in walls) _ = w.FreezeAsync();
             }
+            // let go, but a wall still a page (it wasn't ready then, or gave no picture): tried again (each a minute apart)
+            else if (released) foreach (var w in walls) if (!w.Frozen && w.Ready && w.LaidOut) _ = w.FreezeAsync();
         }
         else
         {
             restSince = null;
-            if (released) { Log.Write("back: the walls again"); BuildWalls(); }
+            if (released) { released = false; Log.Write("back: the walls again"); BuildWalls(); }
         }
     }
 
@@ -280,7 +284,7 @@ internal sealed class TidewallApp : ApplicationContext
             if (w.Frozen) { if (!Covered.IsCovered(w.Screen.WorkingArea, rects)) ReplaceWall(w); continue; }
             // as on the Mac: under a full-screen app (the taskbar hidden too) it lets go after 15 s, under maximised windows 30 s
             double after = Covered.IsCovered(w.Screen.Bounds, rects) ? 15 : 30;
-            if (coveredSince.TryGetValue(w, out var since) && (DateTime.UtcNow - since).TotalSeconds >= after) { coveredSince.Remove(w); _ = w.FreezeAsync(); }
+            if (coveredSince.TryGetValue(w, out var since) && (DateTime.UtcNow - since).TotalSeconds >= after) _ = w.FreezeAsync();   // (once: it keeps itself from trying again soon)
         }
     }
 
@@ -288,8 +292,10 @@ internal sealed class TidewallApp : ApplicationContext
 
     /// Only the walls a change touches start again, as on the Mac (a theme or variant chosen for one display, or a
     /// default that moved): the others carry on undisturbed.
-    public void ReloadStale(string why)
+    public void ReloadStale(string why, bool byUser = true)
     {
+        // away: something you chose brings the pages back (they're made as chosen); anything else waits for you
+        if (released) { if (byUser && ComeBackIfAway(why)) RefreshMenu(); return; }
         foreach (var w in walls.Where(w => w.Theme != Config.ThemeFor(w.Screen) || w.LoadedVariant != Config.Variant(w.Theme)).ToList())
             ReplaceWall(w, why);
         RefreshMenu();
@@ -308,37 +314,38 @@ internal sealed class TidewallApp : ApplicationContext
         }
     }));
 
-    /// One wall made again (its still picture replaced by the live page, or a new theme or variant).
-    void ReplaceWall(Wallpaper old, string why = "uncovered")
-    {
-        int i = walls.IndexOf(old);
-        if (i < 0) return;
-        if (pointerWall == old) pointerWall = null;
-        coveredSince.Remove(old);
-        var wall = new Wallpaper(old.Screen, Config.ThemeFor(old.Screen)) { Replacing = old };
-        Watch(wall);
-        walls[i] = wall;
-        Log.Write($"{why}: the {wall.Theme} wall again on {wall.Screen.Name}");
-        _ = StartWall(wall);
-    }
-
-    /// A new wall: once its page is ready the walls are told the desk, and the one it replaces goes.
-    void Watch(Wallpaper wall) => wall.BecameReady += w =>
-    {
-        if (w.Replacing is { } r) { w.Replacing = null; if (!r.IsDisposed) CloseWall(r); }
-        Dispatch(false);
-    };
+    bool pointerWanted, pointerPolling;
+    long lastPointerEvent;
+    int stillTicks;
+    Point pointerAtLastTick = new(-1, -1);
 
     void FollowPointer()
     {
         if (!Config.ReactCursor || !Native.GetCursorPos(out var p)) return;
         var pt = new Point(p.X, p.Y);
-        if (pt == lastPointer) return;
+        // still for 0.1 s: no more ticks until it moves again (the next pointer event starts them)
+        if (pt == lastPointer) { if (!pointerPolling && ++stillTicks > 6) pointer.Stop(); return; }
+        stillTicks = 0;
         lastPointer = pt;
         var wall = walls.FirstOrDefault(w => w.Frame.Contains(pt));
         if (pointerWall != null && pointerWall != wall) pointerWall.CursorOff();
         pointerWall = wall;
         wall?.SendCursor(pt, tracker.Windows.Any(t => t.Bounds.Contains(pt)));
+    }
+
+    /// Windows normally says each time the pointer moves; if it moved but nothing was heard for 2 s, it's followed by
+    /// asking 60 times a second instead, as before.
+    void CheckPointerEvents()
+    {
+        if (!pointerWanted || pointerPolling || !Native.GetCursorPos(out var p)) { pointerAtLastTick = new(-1, -1); return; }   // (compared only while wanted)
+        var pt = new Point(p.X, p.Y);
+        if (pointerAtLastTick.X >= 0 && pt != pointerAtLastTick && Environment.TickCount64 - lastPointerEvent > 2000)
+        {
+            pointerPolling = true;
+            Log.Write("the pointer: Windows sends no move events here, so it's asked where it is instead");
+            pointer.Start();
+        }
+        pointerAtLastTick = pt;
     }
 
     // MARK: the Settings window
@@ -351,6 +358,11 @@ internal sealed class TidewallApp : ApplicationContext
         {
             settings = new SettingsWindow(this, page);
             settings.FormClosed += (_, _) => settings = null;   // closed: it and its preview let go of everything
+            // the walls keep clear of Tidewall's own window too, as on the Mac (the tracker skips this process's windows
+            // unless they're named here)
+            var own = settings; var handle = IntPtr.Zero;
+            own.HandleCreated += (_, _) => { handle = own.Handle; tracker.OwnWindows.Add(handle); tracker.Look(); };
+            own.HandleDestroyed += (_, _) => { tracker.OwnWindows.Remove(handle); tracker.Look(); };
             settings.Show();
         }
         else
@@ -364,7 +376,7 @@ internal sealed class TidewallApp : ApplicationContext
     public SettingsWindow? Settings => settings;
 
     /// After a change of walls, displays or frame rate: every wall again, and the menu and window told.
-    public void RebuildWalls() { BuildWalls(); RefreshMenu(); }
+    public void RebuildWalls() { if (!ComeBackIfAway("the walls asked for again")) BuildWalls(); RefreshMenu(); }
 
     public void RefreshMenu() { RebuildMenu(); settings?.PushState(); }
 
@@ -387,10 +399,12 @@ internal sealed class TidewallApp : ApplicationContext
         return it;
     }
 
+    Font? boldFont;
+
     void RebuildMenu()
     {
         var menu = new ContextMenuStrip();
-        var bold = new Font(menu.Font, FontStyle.Bold);
+        var bold = boldFont ??= new Font(menu.Font, FontStyle.Bold);   // (one for good: a menu's items don't free their fonts)
         // notices: what's new, an update
         if (Config.HasNewNotes)
         {
@@ -410,13 +424,13 @@ internal sealed class TidewallApp : ApplicationContext
         if (several)
             for (int i = 0; i < displays.Count; i++)
             {
-                var d = displays[i]; bool own = Config.OwnTheme(d.Name) != null;
+                var d = displays[i]; bool own = Config.OwnTheme(d) != null;
                 var sub = new ToolStripMenuItem($"{DisplayName(d, i)} — {LabelOf(Config.ThemeFor(d))}");
-                sub.DropDownItems.Add(ThemeItem(d.Primary ? $"Default ({LabelOf(Config.Theme)})" : $"Same as Main ({LabelOf(Config.Theme)})", !own, () => { Config.SetOwnTheme(d.Name, null); ReloadStale("theme chosen"); }));
-                foreach (var (id, label) in Config.Themes) sub.DropDownItems.Add(ThemeItem(label, own && Config.ThemeFor(d) == id, () => { Config.SetOwnTheme(d.Name, id); ReloadStale("theme chosen"); }));
+                sub.DropDownItems.Add(ThemeItem(d.Primary ? $"Default ({LabelOf(Config.Theme)})" : $"Same as Main ({LabelOf(Config.Theme)})", !own, () => { Config.SetOwnTheme(d, null); ReloadStale("theme chosen"); }));
+                foreach (var (id, label) in Config.Themes) sub.DropDownItems.Add(ThemeItem(label, own && Config.ThemeFor(d) == id, () => { Config.SetOwnTheme(d, id); ReloadStale("theme chosen"); }));
                 menu.Items.Add(sub);
             }
-        bool anyOwn = displays.Any(d => Config.OwnTheme(d.Name) != null);
+        bool anyOwn = displays.Any(d => Config.OwnTheme(d) != null);
         var all = new ToolStripMenuItem(several ? "All Displays" : "Wall");
         foreach (var (id, label) in Config.Themes)
             all.DropDownItems.Add(ThemeItem(label, Config.Theme == id && !anyOwn, () => { Config.ClearDisplayThemes(); Config.Theme = id; ReloadStale("theme chosen"); }));
@@ -464,7 +478,7 @@ internal sealed class TidewallApp : ApplicationContext
     {
         tray.Visible = false;
         settings?.Close();
-        foreach (var w in walls) CloseWall(w);
+        foreach (var s in slots) s.Close();
         tracker.Dispose();
         deskIcons.Dispose();
         explorerWatch.Close();

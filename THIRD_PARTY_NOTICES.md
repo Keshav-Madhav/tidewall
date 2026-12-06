@@ -23,6 +23,11 @@ Coastlines and lakes cropped and simplified from Natural Earth 1:50m "land" and 
 Wind data fetched at runtime from api.open-meteo.com, licensed CC BY 4.0. Weather data by Open-Meteo.com.
 
 
+## Windows host data (windows/)
+- `cities.tsv.gz`: place names and positions from GeoNames' `cities15000` (places of 15,000 people or more, geonames.org), licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); reduced to name, latitude, longitude and population. Used offline, inside the app, to name the town you're at.
+- `zone.tab`: from the IANA Time Zone Database, public domain.
+- `windowsZones.tsv`, `countries.tsv`: from the Unicode CLDR (windowsZones, territory codes), Unicode License v3.
+
 ## three.js (themes/lib/three)
 three.js r169 (core module, GLTFLoader, DRACOLoader, RoomEnvironment, BufferGeometryUtils and the Draco decoder), MIT License, © 2010–2024 three.js authors. See themes/lib/three/LICENSE. Used by the Wind Tunnel to render its models once.
 

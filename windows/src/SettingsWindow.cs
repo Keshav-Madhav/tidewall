@@ -11,7 +11,7 @@ namespace Tidewall;
 internal sealed class SettingsWindow : Form
 {
     readonly TidewallApp app;
-    readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(245, 245, 243) };
+    WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(245, 245, 243) };
     readonly System.Windows.Forms.Timer usageTimer = new() { Interval = 3000 };
     readonly Usage usage = new();
     string? pendingPage;
@@ -37,7 +37,7 @@ internal sealed class SettingsWindow : Form
         Icon = TidewallApp.AppIcon();
         Controls.Add(web);
         usageTimer.Tick += (_, _) => PushUsage();
-        FormClosed += (_, _) => { usageTimer.Dispose(); web.Dispose(); };
+        FormClosed += (_, _) => { usageTimer.Dispose(); usage.Dispose(); web.Dispose(); };
         _ = Start();
     }
 
@@ -57,7 +57,7 @@ internal sealed class SettingsWindow : Form
         else HandleCreated += (_, _) => Native.DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int));
     }
 
-    async Task Start()
+    async Task<bool> Start()
     {
         try
         {
@@ -68,14 +68,44 @@ internal sealed class SettingsWindow : Form
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsZoomControlEnabled = false;
             core.SetVirtualHostNameToFolderMapping(Wallpaper.Host, Config.ThemesRoot, CoreWebView2HostResourceAccessKind.Allow);
+            core.SetVirtualHostNameToFolderMapping(Wallpaper.PreviewHost, Config.ThemesRoot, CoreWebView2HostResourceAccessKind.Allow);   // (the preview's own origin)
             await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.Frame);
             await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.Bridge);
-            core.WebMessageReceived += (_, e) => Received(e.TryGetWebMessageAsString());
+            // (only the Settings page itself speaks for the window, as on the Mac: never a frame inside it)
+            core.WebMessageReceived += (_, e) => { if (e.Source.StartsWith($"https://{Wallpaper.Host}/ui/", StringComparison.OrdinalIgnoreCase)) Received(e.TryGetWebMessageAsString()); };
             core.NewWindowRequested += (_, e) => { e.Handled = true; OpenUrl(e.Uri); };   // links open in the browser, never in here
+            core.ProcessFailed += (_, e) =>
+            {
+                if (e.ProcessFailedKind is CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+                { Log.Write($"[ui] page process failed ({e.ProcessFailedKind}): reloading"); try { core.Reload(); } catch (Exception) { } }
+                else if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) BeginInvoke(Recover);
+            };
             core.Navigate($"https://{Wallpaper.Host}/ui/index.html");
             usageTimer.Start();
+            return true;
         }
-        catch (Exception e) { Log.Write($"JSERR settings window: {e.Message}"); }
+        catch (Exception e) { Log.Write($"JSERR settings window: {e.Message}"); return false; }
+    }
+
+    /// The browser this window shared with the walls went: a new web view in a new browser (the walls are made again too).
+    async void Recover()
+    {
+        if (IsDisposed) return;
+        Log.Write("[ui] its browser went: the window's page again");
+        loaded = false;
+        var old = web;
+        web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = old.DefaultBackgroundColor };
+        Controls.Add(web);
+        Controls.Remove(old);
+        old.Dispose();
+        // (the dead browser lets go of its folder first; a new one that can't start yet is tried again a little later)
+        for (int i = 0, wait = 1500; i < 6 && !IsDisposed; i++, wait *= 2)
+        {
+            await Task.Delay(wait);
+            if (IsDisposed) return;
+            Wallpaper.ForgetEnvironmentIfDead();
+            if (await Start()) return;
+        }
     }
 
     public void ShowPage(string page)
@@ -106,6 +136,7 @@ internal sealed class SettingsWindow : Form
         {
             ["t"] = "state", ["platform"] = "windows", ["current"] = Config.Theme, ["displays"] = Displays(), ["variants"] = variants,
             ["seed"] = Config.Seed, ["version"] = Config.Version, ["siteQuery"] = Home.Query,
+            ["previewOrigin"] = $"https://{Wallpaper.PreviewHost}",            // (the page loads and sandboxes its preview there)
             ["spanThemes"] = new JsonArray(Config.SpanThemes.Select(t => (JsonNode)t).ToArray()),
             ["settings"] = new JsonObject
             {
@@ -115,7 +146,10 @@ internal sealed class SettingsWindow : Form
                 ["reactWindows"] = Config.ReactWindows, ["reactStage"] = true, ["reactWidgets"] = true, ["reactCursor"] = Config.ReactCursor,
                 ["idleMinutes"] = Config.IdleMinutes > 0 ? Config.IdleMinutes : 0, ["battery"] = Config.Battery,
                 ["onBattery"] = app.Power.OnBattery, ["lowPower"] = app.Power.Saver,
+                ["resting"] = app.IsResting, ["restReason"] = app.RestReason,
             },
+            // whether the walls rest now, and why ("paused", "battery", "lowpower", "idle", "locked", "asleep"; "" while they draw)
+            ["resting"] = app.IsResting, ["restReason"] = app.RestReason,
             ["update"] = new JsonObject { ["s"] = app.Updates.State, ["v"] = app.Updates.Version, ["err"] = app.Updates.Error, ["checked"] = app.Updates.Checked,
                 ["notes"] = app.Updates.Notes, ["auto"] = Config.AutoUpdate, ["admin"] = false },   // (installed per user: never an administrator's password)
             ["newNotes"] = Config.HasNewNotes, ["notesSeen"] = Config.NotesSeen ?? "",
@@ -140,7 +174,7 @@ internal sealed class SettingsWindow : Form
             {
                 ["id"] = IdOf(s), ["name"] = DisplayNames.Of(s) ?? (s.Primary ? "Main display" : $"Display {IdOf(s)}"),
                 ["x"] = b.X / k, ["y"] = b.Y / k, ["w"] = b.Width / k, ["h"] = b.Height / k,
-                ["theme"] = theme, ["own"] = Config.OwnTheme(s.Name) != null, ["main"] = s.Primary, ["world"] = new JsonArray(world),
+                ["theme"] = theme, ["own"] = Config.OwnTheme(s) != null, ["main"] = s.Primary, ["world"] = new JsonArray(world),
             });
         }
         return list;
@@ -185,6 +219,10 @@ internal sealed class SettingsWindow : Form
         Js(JsonSerializer.Serialize(new { t = "usage", cpu = u.Cpu, gpu = u.Gpu, mem = u.MemMB, winCpu = u.WindowCpu, winMem = u.WindowMemMB }));
     }
 
+    /// A frame of this window's: its page, or its preview (at the preview's own origin).
+    public static bool Ours(string source) =>
+        source.Contains("/ui/index.html") || source.StartsWith($"https://{Wallpaper.PreviewHost}/", StringComparison.OrdinalIgnoreCase);
+
     /// This window's own browser processes (the page and its preview), by the pages they draw.
     public HashSet<int> OwnProcesses { get; private set; } = [];
 
@@ -195,7 +233,7 @@ internal sealed class SettingsWindow : Form
             if (Wallpaper.SharedEnvironment is not { } env) return;
             var mine = new HashSet<int>();
             foreach (var p in await env.GetProcessExtendedInfosAsync())
-                if (p.AssociatedFrameInfos.Any(f => f.Source.Contains("/ui/index.html"))) mine.Add(p.ProcessInfo.ProcessId);
+                if (p.AssociatedFrameInfos.Any(f => Ours(f.Source))) mine.Add(p.ProcessInfo.ProcessId);
             OwnProcesses = mine;
         }
         catch (Exception) { }                                              // (an older WebView2: counted in with the walls)
@@ -263,7 +301,7 @@ internal sealed class SettingsWindow : Form
                 var theme = o["theme"]?.GetValue<string>();
                 if (theme != null && !Config.IsTheme(theme)) break;
                 if (o["display"]?.GetValue<int>() is not int d || ScreenOf(d) is not { } s) { Toast("That display isn't connected any more."); break; }
-                Config.SetOwnTheme(s.Name, theme);
+                Config.SetOwnTheme(s, theme);
                 app.ReloadStale("theme chosen");
                 break;
             case "variant":

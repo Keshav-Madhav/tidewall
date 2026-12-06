@@ -32,6 +32,7 @@
     <EmbeddedResource Include="zone.tab" LogicalName="zone.tab" />
     <EmbeddedResource Include="windowsZones.tsv" LogicalName="windowsZones.tsv" />
     <EmbeddedResource Include="countries.tsv" LogicalName="countries.tsv" />
+    <EmbeddedResource Include="cities.tsv.gz" LogicalName="cities.tsv.gz" />
   </ItemGroup>
 
 </Project>

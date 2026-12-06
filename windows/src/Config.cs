@@ -16,17 +16,48 @@ internal static class Args
     }
 }
 
+/// Tidewall's log (%LOCALAPPDATA%\TidewallData\Tidewall.log): kept open and written in the background each second
+/// (at once for a crash, and at exit), started afresh past 5 MB (the last one kept as Tidewall.old.log), and a line
+/// repeated over and over (a page's warning every frame) written only its first 5 times a minute, then counted.
 internal static class Log
 {
     static readonly object gate = new();
     static string? path;
+    static StreamWriter? writer;
+    static long size;
+    static System.Threading.Timer? flusher;
+    const long Cap = 5_000_000;
+    static readonly Dictionary<string, int> thisMinute = [];
+    static long minute;
     public static string Path => path ?? "";
 
     public static void Init()
     {
         path = Args.Value("--log") ?? System.IO.Path.Combine(Config.DataDir, "Tidewall.log");
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
-        try { if (File.Exists(path) && new FileInfo(path).Length > 5_000_000) File.Delete(path); } catch (IOException) { }
+        lock (gate) Open();
+        flusher = new System.Threading.Timer(_ => Flush(), null, 1000, 1000);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => Flush();
+    }
+
+    static void Open()
+    {
+        try
+        {
+            if (File.Exists(path) && new FileInfo(path!).Length > Cap) Roll();
+            // (others may read it meanwhile: a problem report, a test)
+            var f = new FileStream(path!, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+            size = f.Length;
+            writer = new StreamWriter(f, new System.Text.UTF8Encoding(false), 16384);
+        }
+        catch (IOException) { writer = null; }
+        catch (UnauthorizedAccessException) { writer = null; }
+    }
+
+    static void Roll()
+    {
+        try { File.Move(path!, System.IO.Path.ChangeExtension(path!, ".old.log"), overwrite: true); }
+        catch (IOException) { try { File.Delete(path!); } catch (IOException) { } }
     }
 
     public static void Write(string line)
@@ -34,8 +65,41 @@ internal static class Log
         if (path == null) return;
         lock (gate)
         {
-            try { File.AppendAllText(path, $"{DateTime.Now:HH:mm:ss.fff} {line}{Environment.NewLine}"); } catch (IOException) { }
+            long now = Environment.TickCount64 / 60000;
+            if (now != minute) { Summarise(); minute = now; }
+            int n = thisMinute.TryGetValue(line, out var c) ? c + 1 : 1;
+            if (thisMinute.Count < 2000 || n > 1) thisMinute[line] = n;
+            if (n > 5) return;
+            Put(line);
+            if (n == 5) Put("(that line again: only counted for the rest of this minute)");
+            if (line.StartsWith("CRASH") || line == "TEST DONE") Flush();
         }
+    }
+
+    /// The lines held back last minute, counted.
+    static void Summarise()
+    {
+        foreach (var (line, n) in thisMinute) if (n > 5) Put($"(repeated {n - 5} more times: {(line.Length > 160 ? line[..160] + "…" : line)})");
+        thisMinute.Clear();
+    }
+
+    static void Put(string line)
+    {
+        if (writer == null) return;
+        var text = $"{DateTime.Now:HH:mm:ss.fff} {line}";
+        try
+        {
+            writer.WriteLine(text);
+            size += text.Length + 2;
+            if (size > Cap) { writer.Dispose(); writer = null; Roll(); Open(); }
+        }
+        catch (IOException) { }
+        catch (ObjectDisposedException) { writer = null; }
+    }
+
+    public static void Flush()
+    {
+        lock (gate) { try { writer?.Flush(); } catch (IOException) { } catch (ObjectDisposedException) { writer = null; } }
     }
 }
 
@@ -77,11 +141,40 @@ internal static class Config
         catch (JsonException) { data = []; }
     }
 
+    static System.Windows.Forms.Timer? saveSoon;
+    static bool dirty;
+
+    /// Settings are written half a second after the last change (a burst of them, one write; all on the UI thread),
+    /// and at exit. Each write goes to a temporary file first, moved over the old one in one step: written in place, a
+    /// crash or a full disk mid-write left a broken settings.json, read back as no settings at all.
     static void Save()
     {
         if (Args.Has("--test")) return;   // test runs never touch your settings
-        Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
-        File.WriteAllText(SettingsPath, data.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        dirty = true;
+        if (saveSoon == null)
+        {
+            saveSoon = new System.Windows.Forms.Timer { Interval = 500 };
+            saveSoon.Tick += (_, _) => { saveSoon.Stop(); Flush(); };
+            Application.ApplicationExit += (_, _) => Flush();
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => Flush();   // (an update restarting Tidewall exits from under the loop)
+        }
+        saveSoon.Stop(); saveSoon.Start();
+    }
+
+    /// Writes the settings now, if they changed since they were last written.
+    public static void Flush()
+    {
+        if (!dirty) return;
+        dirty = false;
+        var tmp = SettingsPath + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+            var bytes = System.Text.Encoding.UTF8.GetBytes(data.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None)) { f.Write(bytes); f.Flush(true); }
+            File.Move(tmp, SettingsPath, overwrite: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"settings not saved: {e.Message}"); }
     }
 
     static T Get<T>(string key, T fallback)
@@ -132,12 +225,27 @@ internal static class Config
     public static bool IconsPresent { get => Get("iconsPresent", false); set { if (value != IconsPresent) Set("iconsPresent", value); } }
     public static void SetVariant(string theme, string id) => Set("variant." + theme, id);
 
-    /// A display's own wall, if it has one (else it shows the main wall). Keyed by the display's device name.
-    public static string? OwnTheme(string device) => ThemeOverride == null ? data["theme.display." + device]?.GetValue<string>() : null;
-    public static string ThemeFor(Display s) => OwnTheme(s.Name) ?? Theme;
-    public static void SetOwnTheme(string device, string? theme)
+    /// A display's own wall, if it has one (else it shows the main wall). Keyed by the monitor itself (its device path,
+    /// DisplayNames.KeyOf): the device name (\\.\DISPLAY2) it was keyed by once is only an order, and moved to
+    /// another monitor after a replug or a dock. A choice still under its device name moves to the monitor that has the
+    /// name now (the one it showed on) the first time that display is asked about.
+    public static string? OwnTheme(Display d)
     {
-        if (theme == null) data.Remove("theme.display." + device); else data["theme.display." + device] = theme;
+        if (ThemeOverride != null) return null;
+        var key = "theme.display." + DisplayNames.KeyOf(d);
+        if (data[key]?.GetValue<string>() is { } own) return own;
+        var old = "theme.display." + d.Name;
+        if (old == key || data[old]?.GetValue<string>() is not { } was) return null;
+        data[key] = was; data.Remove(old); Save();
+        Log.Write($"display theme: {d.Name}'s ({was}) now kept by its monitor");
+        return was;
+    }
+    public static string ThemeFor(Display s) => OwnTheme(s) ?? Theme;
+    public static void SetOwnTheme(Display d, string? theme)
+    {
+        string key = "theme.display." + DisplayNames.KeyOf(d), old = "theme.display." + d.Name;
+        if (theme == null) data.Remove(key); else data[key] = theme;
+        if (old != key) data.Remove(old);
         Save();
     }
     public static void ClearDisplayThemes()

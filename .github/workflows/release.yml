@@ -180,6 +180,22 @@ jobs:
           swift tools/update-sign.swift sign "$@" > update.json
           pub=$(sed -n 's/.*static let publicKeys = \["\([^"]*\)".*/\1/p' Sources/Update/Updater.swift)
           swift tools/update-sign.swift verify "$z" update.json "$pub" ${zips[@]+"${zips[@]}"}   # the app will accept it
+      - name: Sign the Windows update feeds
+        env:
+          TIDEWALL_UPDATE_KEY: ${{ secrets.TIDEWALL_UPDATE_KEY }}
+        run: |
+          # each processor's Velopack feed (every package's name, version, size, SHA-1 and SHA-256), signed exactly as it
+          # will be published, with the same key and checked against the same public key as update.json: Windows copies
+          # from 1.6.1 on take an update only from a feed whose releases.CHANNEL.json.sig verifies (windows/src/Updater.cs)
+          pub=$(sed -n 's/.*static let publicKeys = \["\([^"]*\)".*/\1/p' Sources/Update/Updater.swift)
+          n=0
+          for f in windows/releases.*.json; do
+            [ -f "$f" ] || continue
+            swift tools/update-sign.swift sign-feed "$f" > "$f.sig"
+            swift tools/update-sign.swift verify-feed "$f" "$f.sig" "$pub"
+            n=$((n + 1))
+          done
+          [ "$n" -eq 2 ] || { echo "::error::expected the win-x64 and win-arm64 feeds, signed $n"; exit 1; }
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -84,6 +84,7 @@ internal static class ProblemReport
     {
         try
         {
+            Log.Flush();                                                   // (the last second's lines too)
             if (!File.Exists(Log.Path)) return "(no log yet)";
             using var f = new FileStream(Log.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             long back = Math.Min(f.Length, 150_000); f.Seek(-back, SeekOrigin.End);

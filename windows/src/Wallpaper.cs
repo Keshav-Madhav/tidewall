@@ -9,26 +9,72 @@ namespace Tidewall;
 internal sealed class Wallpaper : Form
 {
     public const string Host = "tidewall.local";
-    static CoreWebView2Environment? environment;
-    public static CoreWebView2Environment? SharedEnvironment => environment;
+    /// The Settings window's preview: the same pages, served at an origin of their own, so the page can sandbox it (a
+    /// wall page in the preview then can't reach the Settings page around it).
+    public const string PreviewHost = "preview.tidewall.local";
+    static Task<CoreWebView2Environment>? environment;
+    public static CoreWebView2Environment? SharedEnvironment => environment is { IsCompletedSuccessfully: true } t ? t.Result : null;
 
-    /// One browser for every wall and the Settings window (its data in %LOCALAPPDATA%\TidewallData\WebView2).
-    public static async Task<CoreWebView2Environment> EnvironmentAsync() => environment ??= await CoreWebView2Environment.CreateAsync(null,
-        Path.Combine(Config.DataDir, "WebView2"), new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required --disable-features=msSmartScreenProtection" +
-            (Args.Value("--cdp") is { } port ? $" --remote-debugging-port={int.Parse(port)}" : "")));   // tests: drive the pages from outside
+    /// One browser for every wall and the Settings window (its data in %LOCALAPPDATA%\TidewallData\WebView2). Made once
+    /// (walls starting together share the one being made), and again after its browser has gone or failed to start.
+    public static Task<CoreWebView2Environment> EnvironmentAsync()
+    {
+        if (environment is null || environment.IsFaulted || environment.IsCanceled) environment = Create();
+        return environment;
+
+        static async Task<CoreWebView2Environment> Create()
+        {
+            var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Config.DataDir, "WebView2"),
+                new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required --disable-features=msSmartScreenProtection" +
+                    (Args.Value("--cdp") is { } port ? $" --remote-debugging-port={int.Parse(port)}" : "")));   // tests: drive the pages from outside
+            // its browser ended (it failed, or every page using it closed: away, all still pictures): the next page needs a new one
+            env.BrowserProcessExited += (_, e) => { Log.Write($"browser process {e.BrowserProcessId} ended ({e.BrowserProcessExitKind})"); Forget(env); };
+            return env;
+        }
+    }
+
+    static void Forget(CoreWebView2Environment env) { if (SharedEnvironment == env) environment = null; }
+
+    /// A wall couldn't start: if that's because the shared browser has gone, the next start makes a new one.
+    public static void ForgetEnvironmentIfDead()
+    {
+        if (environment is { IsCompleted: false }) return;                // (still being made)
+        if (SharedEnvironment is not { } env) { environment = null; return; }
+        try { if (env.GetProcessInfos().Any(p => p.Kind == CoreWebView2ProcessKind.Browser)) return; }
+        catch (Exception) { }
+        Log.Write("the shared browser has gone: a new one for the next wall");
+        Forget(env);
+    }
 
     readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Paper };
     readonly string theme;
     /// The display this wall is drawn on.
-    public Display Screen { get; }
+    public Display Screen { get; private set; }
     public Rectangle Frame => Screen.Bounds;
     public bool Ready { get; private set; }
     public bool Paused { get; private set; }
     public bool WantsCursor { get; private set; } = true;
     public string Theme => theme;
-    /// The variant the page was opened with (a change of it, or of its default, starts this wall again).
-    public string? LoadedVariant { get; private set; }
+    /// The variant the page opens with, decided when the wall is made (a change of it, or of its default, starts this wall
+    /// again; unset until the page loaded, a wall still starting read as stale and was replaced again, and again).
+    public string? LoadedVariant { get; }
     public event Action<Wallpaper>? BecameReady;
+    /// Its browser went (the browser process itself, not only the page's): this wall can't come back, only be replaced.
+    public event Action<Wallpaper>? Died;
+    /// Its page has shown (it was ready once): what's on screen is this wall's, not the wallpaper it faded in over.
+    public bool Seen { get; private set; }
+    /// When its page first drew on show (not resting): the memory watch counts its page process settled from there.
+    public DateTime? ShownSince { get; private set; }
+    public void MarkShown() => ShownSince ??= DateTime.UtcNow;
+
+    /// Whether a frame the browser reports is this wall's page: its main frame (or, where the browser gives no frame
+    /// ids, its address).
+    public bool Holds(CoreWebView2FrameInfo f)
+    {
+        if (web.IsDisposed || web.CoreWebView2 is not { } core) return false;
+        try { uint id = core.FrameId; if (id != 0 && f.FrameId != 0) return id == f.FrameId; } catch (Exception) { }
+        try { return f.Source == core.Source; } catch (Exception) { return false; }
+    }
 
     string lastWindows = "", lastIcons = "", lastDesk = "";
     DateTime started = DateTime.UtcNow;
@@ -37,6 +83,7 @@ internal sealed class Wallpaper : Form
     {
         Screen = screen;
         this.theme = theme;
+        LoadedVariant = Config.Variant(theme);
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
@@ -61,21 +108,29 @@ internal sealed class Wallpaper : Form
 
     bool fadeIn;
     string? hideScript;
+    CoreWebView2Environment? browser;   // (the browser this wall's page lives in)
     readonly List<DateTime> crashes = [];
     static readonly Color Paper = Color.FromArgb(239, 228, 204);
 
     public async Task StartAsync(DesktopLayer.Host layer)
     {
         var t0 = DateTime.UtcNow;
-        // the first wall on a display (not one replacing another): until its page is ready, what was there before (your
-        // own wallpaper) rather than a blank colour, and then the wall fades in over it, as on the Mac
-        fadeIn = Replacing is not { IsDisposed: false } && !Args.Has("--test");
+        // the first wall on a display (not one replacing another, or replacing one whose page never showed): until its
+        // page is ready, what was there before (your own wallpaper) rather than a blank colour, and then the wall fades in
+        // over it, as on the Mac
+        fadeIn = Replacing is not { IsDisposed: false, Seen: true } && !Args.Has("--test");
         if (fadeIn) ShowDesktopPicture();
+        // into the desktop layer before it's shown: shown first, it was for a moment a full-screen window over your apps.
+        // (Its page's window is made now too, while it's still a window of its own on its display, as it was before.)
+        _ = web.Handle;
+        var below = Replacing is { IsDisposed: false } r ? r.Handle : default;
+        DesktopLayer.Attach(Handle, layer, Screen.Bounds, below, show: false);
         Show();
-        DesktopLayer.Attach(Handle, layer, Screen.Bounds, Replacing is { IsDisposed: false } r ? r.Handle : default);
+        DesktopLayer.Attach(Handle, layer, Screen.Bounds, below, reorder: true);   // (and certainly in its place among the desktop's windows)
         started = t0;
 
-        await web.EnsureCoreWebView2Async(await EnvironmentAsync());
+        browser = await EnvironmentAsync();
+        await web.EnsureCoreWebView2Async(browser);
         var core = web.CoreWebView2;
         // (the page's root doesn't exist yet when this runs: it's hidden as soon as it does; and only on this first load,
         // so a reload later, a lost GPU context say, never starts hidden)
@@ -96,16 +151,29 @@ internal sealed class Wallpaper : Form
         await WatchConsole(core);
         core.ProcessFailed += (_, e) =>
         {
+            Ready = false;
+            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+            {
+                // the browser itself went: this web view is closed for good (Reload throws); the app makes the wall again,
+                // in a new browser
+                Log.Write($"[{theme}] its browser process ended ({e.Reason}, exit code {e.ExitCode})");
+                if (browser != null) Forget(browser);
+                BeginInvoke(() => Died?.Invoke(this));
+                return;
+            }
             // as on the Mac: failing over and over (three times in a minute), give the system 10 s before trying again
             var now = DateTime.UtcNow;
             crashes.RemoveAll(t => (now - t).TotalSeconds > 60); crashes.Add(now);
             int wait = crashes.Count > 2 ? 10000 : 0;
             Log.Write($"[{theme}] web process failed ({e.ProcessFailedKind}); reloading{(wait > 0 ? " in 10 s" : "")}");
-            Ready = false;
-            _ = Task.Delay(wait).ContinueWith(_ => BeginInvoke(() => { if (!IsDisposed && web.CoreWebView2 != null) web.CoreWebView2.Reload(); }));
+            _ = Task.Delay(wait).ContinueWith(_ => BeginInvoke(() =>
+            {
+                if (IsDisposed || web.CoreWebView2 == null) return;
+                try { web.CoreWebView2.Reload(); }
+                catch (Exception x) { Log.Write($"[{theme}] could not reload ({x.GetType().Name}): made again"); Died?.Invoke(this); }
+            }));
         };
 
-        LoadedVariant = Config.Variant(theme);
         var variant = LoadedVariant is { } v ? "&v=" + Uri.EscapeDataString(v) : "";
         core.Navigate($"https://{Host}/{Config.Page(theme)}.html?wallpaper=1{variant}{Home.Query}");   // (the place: Celestial Atlas draws its sky)
     }
@@ -117,20 +185,57 @@ internal sealed class Wallpaper : Form
         return EnumDisplaySettings(Screen.Device, -1, ref mode) && mode.dmDisplayFrequency > 1 ? mode.dmDisplayFrequency : 60;
     }
 
-    /// The page's console errors and uncaught exceptions, in Tidewall's log (a wall that fails quietly is still caught).
+    /// The page's console errors and uncaught exceptions, in Tidewall's log (a wall that fails quietly is still caught):
+    /// what was said and where, without the event's timestamp, so the log can count a warning repeated every frame
+    /// rather than write it every time.
     async Task WatchConsole(CoreWebView2 core)
     {
         await core.CallDevToolsProtocolMethodAsync("Runtime.enable", "{}");
         core.GetDevToolsProtocolEventReceiver("Runtime.exceptionThrown").DevToolsProtocolEventReceived += (_, e) =>
-            Log.Write($"[{theme}] JSERR exception {Clip(e.ParameterObjectAsJson)}");
+            Log.Write($"[{theme}] JSERR exception {Clip(ExceptionText(e.ParameterObjectAsJson))}");
         core.GetDevToolsProtocolEventReceiver("Runtime.consoleAPICalled").DevToolsProtocolEventReceived += (_, e) =>
         {
             if (e.ParameterObjectAsJson.Contains("\"type\":\"error\"") || e.ParameterObjectAsJson.Contains("\"type\":\"warning\""))
-                Log.Write($"[{theme}] console {Clip(e.ParameterObjectAsJson)}");
+                Log.Write($"[{theme}] console {Clip(ConsoleText(e.ParameterObjectAsJson))}");
         };
     }
 
     static string Clip(string s) => s.Length > 600 ? s[..600] + "…" : s;
+
+    /// "warning: the message (page.html:12)" from a Runtime.consoleAPICalled event (its raw JSON if it can't be read).
+    static string ConsoleText(string json)
+    {
+        try
+        {
+            using var d = JsonDocument.Parse(json);
+            var r = d.RootElement;
+            var text = string.Join(" ", r.GetProperty("args").EnumerateArray().Select(a =>
+                a.TryGetProperty("value", out var v) ? v.ToString() : a.TryGetProperty("description", out var s) ? s.GetString() : a.GetProperty("type").GetString()));
+            return $"{r.GetProperty("type").GetString()}: {text}{Where(r)}";
+        }
+        catch (Exception) { return json; }
+    }
+
+    /// The exception's own description (its message and stack) from a Runtime.exceptionThrown event.
+    static string ExceptionText(string json)
+    {
+        try
+        {
+            using var d = JsonDocument.Parse(json);
+            var x = d.RootElement.GetProperty("exceptionDetails");
+            var text = x.TryGetProperty("exception", out var ex) && ex.TryGetProperty("description", out var desc) ? desc.GetString() : x.GetProperty("text").GetString();
+            var url = x.TryGetProperty("url", out var u) ? u.GetString() : null;
+            return $"{text}{(url is { Length: > 0 } ? $" ({url[(url.LastIndexOf('/') + 1)..]}:{x.GetProperty("lineNumber").GetInt32() + 1})" : "")}";
+        }
+        catch (Exception) { return json; }
+    }
+
+    static string Where(JsonElement r)
+    {
+        if (!r.TryGetProperty("stackTrace", out var st) || !st.TryGetProperty("callFrames", out var frames) || frames.GetArrayLength() == 0) return "";
+        var f = frames[0]; var url = f.GetProperty("url").GetString() ?? "";
+        return $" ({url[(url.LastIndexOf('/') + 1)..]}:{f.GetProperty("lineNumber").GetInt32() + 1})";
+    }
 
     void Received(string message)
     {
@@ -139,7 +244,7 @@ internal sealed class Wallpaper : Form
         switch (body)
         {
             case "ready":
-                Ready = true;
+                Ready = true; Seen = true; readyAt = DateTime.UtcNow;
                 lastWindows = lastIcons = lastDesk = lastDeskIcons = lastArea = "";
                 SendDesk();
                 Send($"{{\"t\":\"me\",\"seed\":{Config.Seed}}}");
@@ -247,10 +352,23 @@ internal sealed class Wallpaper : Form
     }
     string lastDeskIcons = "", lastArea = "";
 
+    /// Its display moved, was resized, or its room above the taskbar changed: the wall follows in place. Resized, the
+    /// page lays itself out again round the windows (a resting one wakes for that, then rests again, as on the Mac).
+    public void Relocate(Display d, bool moved)
+    {
+        Screen = d;
+        if (!moved || IsDisposed || !IsHandleCreated) return;
+        DesktopLayer.Move(Handle, d.Bounds);
+        if (!Ready) return;
+        LaidOut = false; still = null;
+        if (Paused) { Paused = false; Send("{\"t\":\"pause\",\"v\":false}"); }
+    }
+
     public void SetPaused(bool on)
     {
         if (on == Paused) return;
         Paused = on;
+        if (!on) { still = null; freezeFailedAt = null; freezeFailures = 0; }   // (woken: the picture kept is out of date)
         Send(on ? "{\"t\":\"pause\",\"v\":true}" : "{\"t\":\"pause\",\"v\":false}");
     }
 
@@ -293,7 +411,9 @@ internal sealed class Wallpaper : Form
             if (Native.SystemParametersInfo(0x73, path.Capacity, path, 0) && File.Exists(path.ToString()))   // SPI_GETDESKWALLPAPER
             {
                 using var f = File.OpenRead(path.ToString());
+                var was = BackgroundImage;
                 BackgroundImage = Image.FromStream(new MemoryStream(ReadAll(f)));
+                was?.Dispose();
                 BackgroundImageLayout = ImageLayout.Zoom;
             }
             BackColor = ColorTranslator.FromWin32(Native.GetSysColor(1));                 // COLOR_DESKTOP: a plain-colour desktop, and round the picture
@@ -317,29 +437,94 @@ internal sealed class Wallpaper : Form
         _ = web.CoreWebView2?.ExecuteScriptAsync("{const e=document.documentElement;if(e&&e.style.opacity==='0'&&!e.getAnimations().length)e.style.opacity=''}");
     }
 
-    public async Task FreezeAsync()
+    byte[]? still;                       // a picture of the page taken at a good moment, for when it's let go
+    DateTime readyAt;
+    bool freezing;
+    DateTime? freezeFailedAt;
+    int freezeFailures;
+
+    /// A picture of the page as it is now, kept for when it's let go: taken the moment it's covered or rests, while it
+    /// still draws, as the Mac does. (Taken 15, 30 or 90 s later, under a window or with the screen locked, it could
+    /// come back blank, or never.) Kept only while the page rests: woken, it's out of date.
+    public async void KeepStill()
     {
-        if (Frozen || web.CoreWebView2 == null) return;
-        Frozen = true;
+        if (!Ready || Frozen || (DateTime.UtcNow - readyAt).TotalSeconds < 5) return;   // (a page covered since it opened has nothing worth keeping)
+        var png = await CaptureAsync();
+        if (png != null && Ready && Paused && !IsDisposed) still = png;
+    }
+
+    /// The page as it is now (PNG), or nothing if it can't give one within 3 s.
+    async Task<byte[]?> CaptureAsync()
+    {
+        if (web.IsDisposed || web.CoreWebView2 is not { } core) return null;
+        var png = new MemoryStream();
         try
         {
-            using var png = new MemoryStream();
-            await web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, png);
-            BackgroundImage = Image.FromStream(new MemoryStream(png.ToArray()));
-            BackgroundImageLayout = ImageLayout.Stretch;
+            var shot = core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, png);
+            if (await Task.WhenAny(shot, Task.Delay(3000)) != shot) { Log.Write($"[{theme}] no picture of the page within 3 s"); return null; }
+            await shot;
+            return png.Length > 0 ? png.ToArray() : null;
         }
-        catch (Exception e)
+        catch (Exception e) { Log.Write($"[{theme}] no picture of the page ({e.Message})"); return null; }
+    }
+
+    /// A still picture from a page's PNG, on its own (not tied to the stream), or nothing if it's one flat colour (a page
+    /// that didn't draw for the picture: shown, it would flash blank when the page came back).
+    static Bitmap? Decode(byte[] png)
+    {
+        try
         {
-            // no picture of your own desktop to stand in: the page stays (paused) rather than something that isn't
-            // yours (the theme's thumbnail has demo windows on it) or a blank
-            Log.Write($"[{theme}] no still picture ({e.Message}): the page stays, paused");
-            Frozen = false;
-            return;
+            using var ms = new MemoryStream(png);
+            using var src = new Bitmap(ms);
+            var first = src.GetPixel(src.Width / 18, src.Height / 18);
+            bool varied = false;
+            for (int i = 0; i < 9 && !varied; i++)
+                for (int j = 0; j < 9 && !varied; j++)
+                    varied = src.GetPixel(src.Width * (2 * i + 1) / 18, src.Height * (2 * j + 1) / 18) != first;
+            if (!varied) return null;
+            var copy = new Bitmap(src.Width, src.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            using (var g = Graphics.FromImage(copy)) { g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy; g.DrawImage(src, new Rectangle(0, 0, src.Width, src.Height)); }
+            return copy;
         }
-        Ready = false;
-        Controls.Remove(web);
-        web.Dispose();
-        Log.Write($"[{theme}] let go on {Screen.Name}: a still picture stands in");
+        catch (Exception) { return null; }
+    }
+
+    public async Task FreezeAsync()
+    {
+        if (Frozen || freezing || !Ready || web.IsDisposed || web.CoreWebView2 == null) return;
+        // (tried a moment ago: again after 1, 2, 4 … 16 minutes, until it wakes)
+        if (freezeFailedAt is { } f && (DateTime.UtcNow - f).TotalMinutes < (1 << Math.Min(freezeFailures - 1, 4))) return;
+        freezing = true;
+        try
+        {
+            var png = still ?? await CaptureAsync();
+            var image = png == null ? null : Decode(png);
+            if (IsDisposed) { image?.Dispose(); return; }
+            if (image == null)
+            {
+                // no picture of your own desktop to stand in: the page stays (paused) rather than something that isn't
+                // yours (the theme's thumbnail has demo windows on it) or a blank
+                freezeFailedAt = DateTime.UtcNow; freezeFailures++; still = null;
+                Log.Write($"[{theme}] no still picture{(png == null ? "" : " (it came back blank)")}: the page stays, paused");
+                return;
+            }
+            var old = BackgroundImage;
+            BackgroundImage = image;
+            BackgroundImageLayout = ImageLayout.Stretch;
+            old?.Dispose();
+            Frozen = true; Ready = false; still = null;
+            Controls.Remove(web);
+            web.Dispose();
+            Log.Write($"[{theme}] let go on {Screen.Name}: a still picture stands in");
+        }
+        finally { freezing = false; }
+    }
+
+    /// The pictures (a still, the wallpaper it faded in over) go with the wall, not whenever the collector gets to them.
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) { var b = BackgroundImage; BackgroundImage = null; b?.Dispose(); still = null; }
+        base.Dispose(disposing);
     }
 
     public async Task SnapshotAsync(string path)
