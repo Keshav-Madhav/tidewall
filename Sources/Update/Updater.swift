@@ -47,6 +47,10 @@ final class Updater {
 
   private var staged: URL?
   private var stagedHash = ""
+  /// The version waiting in `staged`: it stays on offer while a newer one is looked for or fetched.
+  private var stagedVersion: String?
+  private var looking = false
+  private var installing = false
   private var lastCheck: Date?
   private var timer: Timer?
   private var notes = ""
@@ -189,14 +193,14 @@ final class Updater {
     switch state {
     case .checking, .downloading:
       return
-    case .ready(let v):
-      if manual { tell("Tidewall \(v) is ready", "Choose “Restart to Update to \(v)” in the menu bar.") }
-      return
     default:
       break
     }
-    guard manual || fromWindow || Cfg.autoUpdate else { return }
-    state = .checking
+    guard !looking, manual || fromWindow || Cfg.autoUpdate else { return }
+    looking = true
+    // an update already waiting stays ready (and in the menu) while a newer one is looked for: one staged used to stop
+    // the checks for the rest of the run, so a fix released after it never came until the next launch
+    if stagedVersion == nil { state = .checking }
     var request = URLRequest(url: Self.feed, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
     request.setValue("Tidewall/\(Cfg.version)", forHTTPHeaderField: "User-Agent")
     URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
@@ -207,6 +211,7 @@ final class Updater {
   }
 
   private func received(_ data: Data?, _ response: URLResponse?, _ error: Error?, manual: Bool, fromWindow: Bool) {
+    looking = false
     lastCheck = Date()
     let code = (response as? HTTPURLResponse)?.statusCode ?? 0
     guard error == nil, code == 200, let data,
@@ -216,6 +221,7 @@ final class Updater {
         ?? (code == 404 ? "no update information was found"
             : code == 200 ? "the update information couldn’t be read" : "the update feed answered \(code)")
       log("[update] check failed: \(why)")
+      if keepStaged(manual: manual) { return }
       state = .failed(why)
       if manual {
         tell("Couldn’t check for updates", "\(why.prefix(1).uppercased() + why.dropFirst()). You have version \(Cfg.version).")
@@ -225,6 +231,7 @@ final class Updater {
     // nothing in the feed is trusted until its signature checks out (the zip itself is checked again after download)
     guard release.isSigned else {
       log("[update] the update feed's signature is invalid; ignoring it")
+      if keepStaged(manual: manual) { return }
       state = .failed("the update information isn't signed by Tidewall")
       if manual { tell("Couldn’t check for updates", "The update information wasn’t signed by Tidewall.") }
       return
@@ -232,17 +239,20 @@ final class Updater {
     let v = release.version
     let minOS = release.minOS
     let os = ProcessInfo.processInfo.operatingSystemVersion
+    if let have = stagedVersion, !Self.newer(v, than: have), keepStaged(manual: manual) { return }
     guard Self.newer(v, than: Cfg.version) else {
       state = .upToDate
       if manual { tell("Tidewall is up to date", "You have version \(Cfg.version), the newest.") }
       return
     }
     guard !Self.newer(minOS, than: "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)") else {
+      if keepStaged(manual: manual) { return }
       state = .failed("Tidewall \(v) needs macOS \(minOS)")
       if manual { tell("Tidewall \(v) needs macOS \(minOS)", "This Mac stays on \(Cfg.version).") }
       return
     }
     guard Self.mayDownload(release.url) else {
+      if keepStaged(manual: manual) { return }
       state = .failed("insecure update URL")
       return
     }
@@ -255,10 +265,11 @@ final class Updater {
     let patch = release.patch(in: feed)
     if !manual && !fromWindow && hasFailed(v) {
       log("[update] \(v) failed to install twice; waiting for a newer one (or Check for Updates…)")
+      if keepStaged(manual: false) { return }
       state = .skipped(v)
       return
     }
-    log("[update] \(v) is available (have \(Cfg.version)); downloading")
+    log("[update] \(v) is available (have \(Cfg.version)\(stagedVersion.map { ", \($0) ready" } ?? "")); downloading")
     if manual {
       tell("Tidewall \(v) is available", "It’s downloading now. When it’s ready, choose “Restart to Update” in the menu bar.")
     }
@@ -310,7 +321,7 @@ final class Updater {
           self.away()
         case .bad(let why):
           log("[update] \(v) rejected: \(why)")
-          self.state = .failed(why)
+          if !self.keepStaged(manual: false) { self.state = .failed(why) }
         }
       }
     }.resume()
@@ -324,9 +335,19 @@ final class Updater {
   }
 
   private func hold(_ app: URL, _ hash: String, _ v: String) {
+    if let older = staged, older != app { try? fm.removeItem(at: older.deletingLastPathComponent()) }   // (its own folder)
     staged = app
     stagedHash = hash
+    stagedVersion = v
     state = .ready(v)
+  }
+
+  /// Nothing newer to fetch, or fetching it failed: an update already waiting stays on offer (true if there is one).
+  private func keepStaged(manual: Bool) -> Bool {
+    guard let v = stagedVersion, staged != nil else { return false }
+    state = .ready(v)
+    if manual { tell("Tidewall \(v) is ready", "Choose “Restart to Update to \(v)” in the menu bar.") }
+    return true
   }
 
   private func emptyStage(for v: String) -> URL {
@@ -398,40 +419,60 @@ final class Updater {
       if !Mover.moveNow() { NSWorkspace.shared.open(Self.releasesPage) }
       return
     }
-    guard case .ready(let v) = state, let new = staged else { return }
+    guard case .ready(let v) = state, let new = staged, !installing else { return }
     if let why = cantInstall {
       tell("Can’t update here", why)
       return
     }
-    // the unpacked copy waited, maybe for hours: make sure it's exactly what was verified
-    guard BundleCheck.codeHash(new) == stagedHash, !stagedHash.isEmpty else {
+    installing = true
+    // the unpacked copy waited, maybe for hours: make sure it's exactly what was verified (off the main thread, as
+    // when it was staged: checking the seal of every file in the bundle takes a moment, and the walls carry on)
+    let expected = stagedHash
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let intact = !expected.isEmpty && BundleCheck.codeHash(new) == expected
+      DispatchQueue.main.async { self?.swapIn(new, v, intact: intact) }
+    }
+  }
+
+  private func swapIn(_ new: URL, _ v: String, intact: Bool) {
+    guard intact else {
+      installing = false
       log("[update] the downloaded \(v) changed since it was checked; discarding it")
       staged = nil
+      stagedVersion = nil
       try? fm.removeItem(at: work)
       state = .failed("the downloaded update changed; it will be fetched again")
       return
     }
+    guard case .ready(v) = state, staged == new else { installing = false; return }   // (a newer one came meanwhile)
     let previous = work.appendingPathComponent("previous.app").path
     let admin = needsAdmin || Self.adminDryRun
     let script = InstallScript(new: new, previous: previous, alive: alive, result: result, pidFile: pidFile, version: v,
                                hash: stagedHash, privateCopy: admin).text
     if admin {
-      guard runAsAdministrator(script, v) else { return }
-    } else {
-      guard spawnDetached(script) else {
-        log("[update] couldn't start the installer")
-        state = .failed("couldn't start the installer")
-        return
+      runAsAdministrator(script, v) { [weak self] started in
+        self?.installing = false
+        guard started else { return }
+        log("[update] installing \(v); relaunching")
+        NSApp.terminate(nil)
       }
+      return
+    }
+    guard spawnDetached(script) else {
+      installing = false
+      log("[update] couldn't start the installer")
+      state = .failed("couldn't start the installer")
+      return
     }
     log("[update] installing \(v); relaunching")
     NSApp.terminate(nil)
   }
 
   /// macOS asks for an administrator's password, then the helper runs as root. The script goes to it as text, never
-  /// as a file: a file this account can write could be changed between the password and the run. False when it didn't
-  /// start.
-  private func runAsAdministrator(_ script: String, _ v: String) -> Bool {
+  /// as a file: a file this account can write could be changed between the password and the run. `done(false)` when
+  /// it didn't start. The prompt can wait for minutes: it runs on the AppleScript thread, so the walls, the window
+  /// watch and the menu carry on meanwhile (on the main thread, it froze them all until it was answered).
+  private func runAsAdministrator(_ script: String, _ v: String, done: @escaping (Bool) -> Void) {
     let aq = { (s: String) in
       "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         .replacingOccurrences(of: "\n", with: "\\n") + "\""
@@ -440,20 +481,31 @@ final class Updater {
     let source = "do shell script \"/bin/sh -c \" & quoted form of \(aq(script)) & \" >/dev/null 2>&1 &\" with prompt \(aq(prompt)) with administrator privileges"
     #if TIDEWALL_DEV
     if Self.adminDryRun {
-      var error: NSDictionary?
-      let roundTrip = NSAppleScript(source: "return \(aq(script))")?.executeAndReturnError(&error).stringValue
-      log("[update] administrator dry run: the script \(roundTrip == script ? "survives" : "does NOT survive") AppleScript's quoting")
-      return roundTrip == script && spawnDetached(script)
+      ScriptThread.run {
+        var error: NSDictionary?
+        let roundTrip = NSAppleScript(source: "return \(aq(script))")?.executeAndReturnError(&error).stringValue
+        DispatchQueue.main.async {
+          log("[update] administrator dry run: the script \(roundTrip == script ? "survives" : "does NOT survive") AppleScript's quoting")
+          done(roundTrip == script && spawnDetached(script))
+        }
+      }
+      return
     }
     #endif
     NSApp.activate(ignoringOtherApps: true)
-    var error: NSDictionary?
-    _ = NSAppleScript(source: source)?.executeAndReturnError(&error)
-    guard let error else { return true }
-    let code = (error[NSAppleScript.errorNumber] as? NSNumber)?.intValue ?? 0
-    log("[update] the installer wasn't allowed to run (\(code))")
-    if code != -128 { tell("Couldn’t install the update", "\(error[NSAppleScript.errorMessage] ?? "macOS didn’t allow it.")") }
-    return false
+    ScriptThread.run { [weak self] in
+      var error: NSDictionary?
+      _ = NSAppleScript(source: source)?.executeAndReturnError(&error)
+      let failed = error != nil
+      let code = (error?[NSAppleScript.errorNumber] as? NSNumber)?.intValue ?? 0
+      let message = error?[NSAppleScript.errorMessage] as? String
+      DispatchQueue.main.async {
+        guard failed else { return done(true) }
+        log("[update] the installer wasn't allowed to run (\(code))")
+        if code != -128 { self?.tell("Couldn’t install the update", message ?? "macOS didn’t allow it.") }
+        done(false)
+      }
+    }
   }
 
   private func tell(_ title: String, _ body: String) {

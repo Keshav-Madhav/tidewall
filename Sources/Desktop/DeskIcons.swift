@@ -33,29 +33,6 @@ final class DeskIcons {
   private var busy = false
   private var lastClick = 0.0
 
-  /// NSAppleScript (an OSA component) isn't thread-safe: it's made and run on this one thread, always the same.
-  private static let worker: CFRunLoop = {
-    var loop: CFRunLoop?
-    let ready = DispatchSemaphore(value: 0)
-    let t = Thread {
-      loop = CFRunLoopGetCurrent()
-      RunLoop.current.add(NSMachPort(), forMode: .default)
-      ready.signal()
-      while true { RunLoop.current.run(mode: .default, before: .distantFuture) }
-    }
-    t.name = "tidewall.desk-icons"
-    t.qualityOfService = .utility
-    t.start()
-    ready.wait()
-    return loop!
-  }()
-
-  private func onWorker(_ f: @escaping () -> Void) {
-    let rl = Self.worker
-    CFRunLoopPerformBlock(rl, CFRunLoopMode.defaultMode.rawValue, f)
-    CFRunLoopWakeUp(rl)
-  }
-
   func start() {
     stop()
     guard Cfg.deskIcons || fake != nil else {
@@ -96,14 +73,14 @@ final class DeskIcons {
     }
     busy = true
     let g = Self.geometry()
-    onWorker { [weak self] in
+    ScriptThread.run { [weak self] in
       guard let self else { return }
       let (points, code) = askFinder()
       DispatchQueue.main.async { self.received(points, error: code, g) }
     }
   }
 
-  /// On the worker thread: where Finder says each icon's image is centred, or the Apple event's error number.
+  /// On the AppleScript thread: where Finder says each icon's image is centred, or the Apple event's error number.
   private func askFinder() -> (points: [CGPoint], error: Int?) {
     if script == nil {
       script = NSAppleScript(source: "with timeout of 3 seconds\ntell application \"Finder\" to get desktop position of every item of desktop\nend timeout")
@@ -165,7 +142,7 @@ final class DeskIcons {
     if points == artPoints { return }   // (same icons in the same places: already known)
     guard !artFetching else { return }
     artFetching = true
-    onWorker { [weak self] in
+    ScriptThread.run { [weak self] in
       guard let self else { return }
       if urlScript == nil { urlScript = NSAppleScript(source: "with timeout of 3 seconds\ntell application \"Finder\" to get URL of every item of desktop\nend timeout") }
       var err: NSDictionary?
