@@ -1,5 +1,76 @@
 # Changelog
 
+## [1.6.1]
+
+A release of fixes, all over: nothing new to look at, a lot less that can go wrong.
+
+### Every wall
+- A wall that hits an error while drawing reports it once and tries again a little later. Before, some walls froze
+  for good on their first error and others threw the same error every frame.
+- A wall that fails to start loads itself again (three tries at most, spaced out).
+- With several displays showing one world, one page leads after a desk change, not all of them at once for a moment.
+- Beach, Koi Reef and Meadow no longer jump when the world's clock wraps round, every four and a half hours.
+
+### Walls
+- Beach: a full-screen window is judged per display. The kayak sleeps while the wall is paused or resting.
+- Koi Reef: the fish carry on through a desk change instead of jumping. The lily pads keep still while paused.
+- Meadow: the butterfly sleeps while paused or resting. The grass field costs half as much to work out.
+- Marble Run: a shelf that folds away takes its stop block with it.
+- Garden Plan: a gate follows its own bed, and the walks cost far less to work out.
+- Gallery: the stands fade in instead of popping up.
+- Ink Map and Snowfall: resizing a display keeps the land, the falling snow and the snow bank.
+- Estate: the walkers in the street stop while the wall is paused.
+- Courtyard and Celestial Atlas: a place right on the equator (latitude 0°) is no longer taken for no place at all.
+- Wind Map: wide maps (several displays, or a big country) stay within the free weather service's limits, and a
+  refused fetch backs off instead of asking again every minute. Places across the date line (Fiji, Tuvalu, New Zealand)
+  get their reports. A desk that changes nothing keeps the wind as it is. The Maldives, Mauritius and the Seychelles
+  are in the region list.
+- Wind Tunnel: a model that fails to load keeps being tried, and the 36-hour rebuild sweeps in over the last picture.
+- Circuit Board: the re-route after a drag no longer stalls a frame (the worst frame went from about 95 ms to 7 ms, and
+  from about 340 ms to 7 ms on a big display), and the traces it changes fade in and out. Two traces never share a
+  cell any more.
+
+### Mac
+- Back from a full-screen app: the wall no longer flashes beige before it draws, and a theme or setting changed while
+  you were away no longer leaves the still pictures up for good.
+- Displays: each display's own wall is kept under its UUID, so it stays with that display. Nothing is rebuilt while a
+  screen has no id yet, and an unplugged display is forgotten.
+- Plugging in or out, Low Power Mode, a new time zone and a move to a new town reach the walls straight away.
+- With fast user switching, the walls rest while another user has the screen.
+- Timers keep time while a menu is open or an alert is waiting.
+- Memory watch: a wall that's given fresh pages really gets a fresh web process, with several displays too.
+- Updates: a newer release replaces one waiting to install, and nothing waits on the main thread. A rollback stops
+  only your own copy of Tidewall.
+- The log carries the time (UTC), stays under 5 MB as it runs, and counts repeated lines instead of writing each one.
+
+### Windows
+- Updates are taken only from a feed signed with Tidewall's update key, as on the Mac, and every package downloaded
+  is checked against it. Before, Windows trusted whatever GitHub served.
+- Switching walls quickly, one after another, never leaves an old wall behind. If the browser behind the walls dies,
+  they're made again.
+- After Explorer restarts, the walls come back once, in the right layer, and the desktop icons are followed again.
+- Display changes, scale changes and the taskbar's room (auto-hide on or off) are followed in place, without a
+  rebuild. Nothing is built while you're away.
+- A display's own wall stays with its monitor after a replug or a dock.
+- Started while the screen is locked, the walls rest.
+- Tidewall's own Settings window counts as a window the walls keep clear of; invisible overlays no longer count.
+- Still pictures are taken while the wall is still drawing, never wait forever, and are freed with the wall.
+- Your town is named offline, from a bundled list of places, as the Mac names it.
+- Memory watch, as on the Mac: a wall's page process that grows far past its settled size gets fresh pages.
+- Less waking all day: the pointer is followed only while it moves.
+- Settings are written safely, once per burst of changes. The log is buffered, capped and counts repeated lines.
+
+### Settings
+- Pause in the sidebar no longer jumps to the Walls page, and a state update no longer loses your place.
+- Switches, buttons and tiles say what they are to VoiceOver, and all of them work from the keyboard.
+- The sidebar says when the walls are resting, and why.
+- The preview keeps the windows you dragged and the display "Show on" names, follows the pointer and window drags as
+  the app sends them, gives every preview its own second try, and reloads a wall that loses its WebGL context.
+
+### Site
+- The two typefaces are served by the site itself, not by Google Fonts.
+- Resizing the window across the narrow layout keeps the page as it was.
+
 ## [1.6.0]
 
 ### Circuit Board (new wall)
