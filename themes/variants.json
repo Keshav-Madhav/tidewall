@@ -115,6 +115,10 @@
       "name": "Malaysia"
      },
      {
+      "id": "MDV",
+      "name": "Maldives"
+     },
+     {
       "id": "MNG",
       "name": "Mongolia"
      },
@@ -557,6 +561,10 @@
       "name": "Mauritania"
      },
      {
+      "id": "MUS",
+      "name": "Mauritius"
+     },
+     {
       "id": "MAR",
       "name": "Morocco"
      },
@@ -587,6 +595,10 @@
      {
       "id": "SEN",
       "name": "Senegal"
+     },
+     {
+      "id": "SYC",
+      "name": "Seychelles"
      },
      {
       "id": "SLE",
