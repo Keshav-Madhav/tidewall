@@ -83,7 +83,13 @@
       if (!this.world) return true;
       if (pausedSelf) return false;
       const now = performance.now(), live = [...peers].filter(([, p]) => now - p.at < 3500 && !p.paused);
-      if (inGrace() && live.some(([, p]) => !p.grace)) return false;      // just back: follow whoever is leading now
+      if (inGrace()) {
+        if (live.some(([, p]) => !p.grace)) return false;                  // just back: follow whoever is leading now
+        // every page (re)started together (a desk change, the pages loading at once): all were in grace, so none counted
+        // the others and every page led, each with its own movers, and 2.5 s later they snapped to one. Now the lowest-
+        // numbered live page leads; before any other page has been heard from, only the first display does
+        return live.length ? live.every(([i]) => i > D.i) : D.i === 0;
+      }
       for (const [i, p] of live) if (i < D.i && !p.grace) return false;
       return true;
     },
