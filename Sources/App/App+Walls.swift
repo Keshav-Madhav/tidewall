@@ -90,7 +90,11 @@ extension App {
   /// New pages for these displays, handed over like coming back from away: each display's last frame stays up as a
   /// still picture until its new page has drawn, never your bare desktop between them. The old page stays until its
   /// picture is taken (a page that can't give one, a crashed one, goes after 2 s without).
-  func freshPages(_ ids: [CGDirectDisplayID]) {
+  /// `newProcess`: the new pages start a web process of their own rather than joining the old pages' (the memory watch).
+  /// A new page joins the process of any page still showing, and the old ones show until their pictures are taken: so
+  /// they're struck off that list first (with several displays, every new page had joined the bloated process).
+  func freshPages(_ ids: [CGDirectDisplayID], newProcess: Bool = false) {
+    if newProcess { for id in ids { if let w = walls[id] { Wallpaper.live.remove(w.web) } } }
     var missing = false
     for id in ids {
       guard let w = walls[id] else { missing = true; continue }

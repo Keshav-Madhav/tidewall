@@ -25,20 +25,21 @@ extension App {
         }
         continue
       }
-      let limit = base + max(test?.mb ?? 250, test == nil ? base * 0.8 : 0)
+      let limit = base + (test?.mb ?? max(250, base * 0.8))
       guard mb > limit, test != nil || quiet > 60 else { continue }
       log(String(format: "memory: page process %d at %.0f MB (settled at %.0f): fresh pages for %d display(s)", pid, mb, base, ids.count))
       memBaseline[pid] = nil
-      freshPages(ids)
+      freshPages(ids, newProcess: true)
     }
     memBaseline = memBaseline.filter { byPid[$0.key] != nil }   // (processes that went away)
   }
 
-  /// --memwatch EVERY,MB (development): check every EVERY seconds, rebuild past settled + MB, without waiting for quiet.
+  /// --memwatch EVERY,MB (development): check every EVERY seconds (1 at least), rebuild past settled + MB (below it, for
+  /// a negative MB: at once), without waiting for quiet.
   static let memTest: (every: Double, mb: Double)? = {
     #if TIDEWALL_DEV
     guard let v = argValue("--memwatch")?.split(separator: ","), v.count == 2, let e = Double(v[0]), let m = Double(v[1]) else { return nil }
-    return (e, m)
+    return (max(1, e.rounded()), m)
     #else
     return nil
     #endif
