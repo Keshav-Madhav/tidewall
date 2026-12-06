@@ -9,6 +9,9 @@ namespace Tidewall;
 internal sealed class Wallpaper : Form
 {
     public const string Host = "tidewall.local";
+    /// The Settings window's preview: the same pages, served at an origin of their own, so the page can sandbox it (a
+    /// wall page in the preview then can't reach the Settings page around it).
+    public const string PreviewHost = "preview.tidewall.local";
     static Task<CoreWebView2Environment>? environment;
     public static CoreWebView2Environment? SharedEnvironment => environment is { IsCompletedSuccessfully: true } t ? t.Result : null;
 

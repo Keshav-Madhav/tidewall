@@ -23,11 +23,13 @@ internal sealed partial class TidewallApp : ApplicationContext
     int ticks;
     public PowerState Power => power;
     bool Resting => Config.Paused || locked || idle || asleep || displaysOff || power.Paused;
-    /// Whether every wall rests, for the Settings window: and why, the first that holds of paused (by you), battery
-    /// (Settings ▸ On battery ▸ Pause), idle, locked, asleep (the PC, or its displays); "" while they draw. (A wall
-    /// resting only because a window covers it isn't counted: the others may draw.)
+    /// Whether every wall rests, for the Settings window: and why, the first that holds of paused (by you), battery or
+    /// lowpower (Settings ▸ On battery ▸ Pause, on battery or with Battery saver on while plugged in), idle, locked,
+    /// asleep (the PC, or its displays); "" while they draw. (A wall resting only because a window covers it isn't
+    /// counted: the others may draw.)
     public bool IsResting => Resting;
-    public string RestReason => Config.Paused ? "paused" : power.Paused ? "battery" : idle ? "idle" : locked ? "locked" : asleep || displaysOff ? "asleep" : "";
+    public string RestReason => Config.Paused ? "paused" : power.Paused ? (power.OnBattery ? "battery" : "lowpower")
+        : idle ? "idle" : locked ? "locked" : asleep || displaysOff ? "asleep" : "";
     string lastRestReason = "";
     Point lastPointer = new(-1, -1);
     Wallpaper? pointerWall;

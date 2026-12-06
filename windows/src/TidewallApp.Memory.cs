@@ -37,7 +37,7 @@ internal sealed partial class TidewallApp
             {
                 if (p.ProcessInfo.Kind != CoreWebView2ProcessKind.Renderer) continue;
                 var frames = p.AssociatedFrameInfos.ToList();
-                if (frames.Any(f => f.Source.Contains("/ui/"))) continue;      // (the Settings window's: it frees all of it when it closes)
+                if (frames.Any(f => f.Source.Contains("/ui/") || SettingsWindow.Ours(f.Source))) continue;   // (the Settings window's: it frees all of it when it closes)
                 var mine = walls.Where(w => w.Ready && !w.Frozen && frames.Any(f => w.Holds(f))).ToList();
                 if (mine.Count > 0) byPid[p.ProcessInfo.ProcessId] = mine;
             }

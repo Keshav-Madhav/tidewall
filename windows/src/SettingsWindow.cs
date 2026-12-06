@@ -68,9 +68,11 @@ internal sealed class SettingsWindow : Form
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsZoomControlEnabled = false;
             core.SetVirtualHostNameToFolderMapping(Wallpaper.Host, Config.ThemesRoot, CoreWebView2HostResourceAccessKind.Allow);
+            core.SetVirtualHostNameToFolderMapping(Wallpaper.PreviewHost, Config.ThemesRoot, CoreWebView2HostResourceAccessKind.Allow);   // (the preview's own origin)
             await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.Frame);
             await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScripts.Bridge);
-            core.WebMessageReceived += (_, e) => Received(e.TryGetWebMessageAsString());
+            // (only the Settings page itself speaks for the window, as on the Mac: never a frame inside it)
+            core.WebMessageReceived += (_, e) => { if (e.Source.StartsWith($"https://{Wallpaper.Host}/ui/", StringComparison.OrdinalIgnoreCase)) Received(e.TryGetWebMessageAsString()); };
             core.NewWindowRequested += (_, e) => { e.Handled = true; OpenUrl(e.Uri); };   // links open in the browser, never in here
             core.ProcessFailed += (_, e) =>
             {
@@ -134,6 +136,7 @@ internal sealed class SettingsWindow : Form
         {
             ["t"] = "state", ["platform"] = "windows", ["current"] = Config.Theme, ["displays"] = Displays(), ["variants"] = variants,
             ["seed"] = Config.Seed, ["version"] = Config.Version, ["siteQuery"] = Home.Query,
+            ["previewOrigin"] = $"https://{Wallpaper.PreviewHost}",            // (the page loads and sandboxes its preview there)
             ["spanThemes"] = new JsonArray(Config.SpanThemes.Select(t => (JsonNode)t).ToArray()),
             ["settings"] = new JsonObject
             {
@@ -145,7 +148,7 @@ internal sealed class SettingsWindow : Form
                 ["onBattery"] = app.Power.OnBattery, ["lowPower"] = app.Power.Saver,
                 ["resting"] = app.IsResting, ["restReason"] = app.RestReason,
             },
-            // whether the walls rest now, and why ("paused", "battery", "idle", "locked", "asleep"; "" while they draw)
+            // whether the walls rest now, and why ("paused", "battery", "lowpower", "idle", "locked", "asleep"; "" while they draw)
             ["resting"] = app.IsResting, ["restReason"] = app.RestReason,
             ["update"] = new JsonObject { ["s"] = app.Updates.State, ["v"] = app.Updates.Version, ["err"] = app.Updates.Error, ["checked"] = app.Updates.Checked,
                 ["notes"] = app.Updates.Notes, ["auto"] = Config.AutoUpdate, ["admin"] = false },   // (installed per user: never an administrator's password)
@@ -216,6 +219,10 @@ internal sealed class SettingsWindow : Form
         Js(JsonSerializer.Serialize(new { t = "usage", cpu = u.Cpu, gpu = u.Gpu, mem = u.MemMB, winCpu = u.WindowCpu, winMem = u.WindowMemMB }));
     }
 
+    /// A frame of this window's: its page, or its preview (at the preview's own origin).
+    public static bool Ours(string source) =>
+        source.Contains("/ui/index.html") || source.StartsWith($"https://{Wallpaper.PreviewHost}/", StringComparison.OrdinalIgnoreCase);
+
     /// This window's own browser processes (the page and its preview), by the pages they draw.
     public HashSet<int> OwnProcesses { get; private set; } = [];
 
@@ -226,7 +233,7 @@ internal sealed class SettingsWindow : Form
             if (Wallpaper.SharedEnvironment is not { } env) return;
             var mine = new HashSet<int>();
             foreach (var p in await env.GetProcessExtendedInfosAsync())
-                if (p.AssociatedFrameInfos.Any(f => f.Source.Contains("/ui/index.html"))) mine.Add(p.ProcessInfo.ProcessId);
+                if (p.AssociatedFrameInfos.Any(f => Ours(f.Source))) mine.Add(p.ProcessInfo.ProcessId);
             OwnProcesses = mine;
         }
         catch (Exception) { }                                              // (an older WebView2: counted in with the walls)
