@@ -26,6 +26,15 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - name: The update keys are the Mac's
+        shell: pwsh
+        run: |
+          # Windows copies take updates only from a feed signed with one of these (windows/src/Updater.cs): they must be
+          # exactly the Mac's (Sources/Update/Updater.swift), which release.yml signs and checks with
+          $mac = [regex]::Match((Get-Content -Raw Sources/Update/Updater.swift), 'static let publicKeys = \[([^\]]*)\]').Groups[1].Value -replace '\s', ''
+          $win = [regex]::Match((Get-Content -Raw windows/src/Updater.cs), 'PublicKeys = \[([^\]]*)\]').Groups[1].Value -replace '\s', ''
+          if (-not $mac -or $mac -ne $win) { Write-Host "::error::windows/src/Updater.cs PublicKeys ($win) aren't the Mac's publicKeys ($mac)"; exit 1 }
+          Write-Host "update keys: $win"
       - name: Build
         shell: pwsh
         run: |

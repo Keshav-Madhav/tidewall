@@ -19,6 +19,7 @@ internal static class TestRun
         try
         {
             if (Args.Has("--clear-desk")) ClearDesk(app);
+            CryptoCheck();
             await Task.Delay(1500);
             var work = Screen.PrimaryScreen!.WorkingArea;
             var a = Open(app, "Tidewall test · Notes", Rect(work, 0.18, 0.18, 0.40, 0.42), Color.FromArgb(250, 250, 252));
@@ -60,6 +61,25 @@ internal static class TestRun
         }
         catch (Exception e) { Log.Write($"CRASH test: {e}"); }
         Application.Exit();
+    }
+
+    /// The update feed's signature check, on this machine's build: RFC 8032's test vectors pass, and each with one bit
+    /// changed fails (a check that refused everything, or took anything, would only show at the next release).
+    static void CryptoCheck()
+    {
+        var vectors = new[] {
+            ("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", "72", "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"),
+            ("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", "af82", "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"),
+        };
+        bool ok = true;
+        foreach (var (k, m, s) in vectors)
+        {
+            byte[] key = Convert.FromHexString(k), msg = Convert.FromHexString(m), sig = Convert.FromHexString(s);
+            ok &= Ed25519.Verify(key, msg, sig);
+            sig[5] ^= 1; ok &= !Ed25519.Verify(key, msg, sig); sig[5] ^= 1;
+            msg[0] ^= 1; ok &= !Ed25519.Verify(key, msg, sig);
+        }
+        Log.Write(ok ? "test: update signature check ok" : "JSERR test: the update signature check is broken");
     }
 
     /// The Settings window on this machine: each of its pages photographed (and the desktop with it open).

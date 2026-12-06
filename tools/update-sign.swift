@@ -6,6 +6,9 @@
 //   TIDEWALL_UPDATE_KEY=<base64 private> swift tools/update-sign.swift sign <zip> <version> <url> <notes-file>
 //                       [<cdhash> [<patch-zip> <patch-from-version> <patch-url>]...]   → prints update.json
 //   swift tools/update-sign.swift verify <zip> <update.json> <base64 public> [<patch-zip>...]   → checks a signed release
+//   TIDEWALL_UPDATE_KEY=<base64 private> swift tools/update-sign.swift sign-feed <releases.CHANNEL.json>   → prints the
+//                       Windows feed's signature (base64), for releases.CHANNEL.json.sig
+//   swift tools/update-sign.swift verify-feed <releases.CHANNEL.json> <its .sig> <base64 public>   → checks it
 //
 // With a cdhash (the release app's code-signature hash) a second signature (signature2) also covers it and the patch:
 // only the files that changed since the previous release, which the app lays over a clone of itself and accepts only
@@ -34,6 +37,15 @@ func message(_ version: String, _ sha: String, _ size: Int, _ minOS: String, _ n
 func message2(_ version: String, _ sha: String, _ size: Int, _ minOS: String, _ notes: String, _ cdhash: String, _ pFrom: String, _ pSha: String, _ pSize: Int) -> Data {
   let n = SHA256.hash(data: Data(notes.utf8)).map { String(format: "%02x", $0) }.joined()
   return Data("tidewall-update-v2\n\(version)\n\(sha)\n\(size)\n\(minOS)\n\(n)\n\(cdhash.lowercased())\n\(pFrom)\n\(pSha)\n\(pSize)".utf8)
+}
+// The Windows host (Velopack) reads releases.CHANNEL.json; its signature covers the feed's exact bytes (every package's
+// name, version, size, SHA-1 and SHA-256 are in it) and the channel its name says (win-x64, win-arm64), so one
+// processor's feed can't stand in for the other's. windows/src/Updater.cs (FeedSignature) builds the same message.
+func feedMessage(_ path: String) -> Data {
+  let name = (path as NSString).lastPathComponent
+  guard name.hasPrefix("releases."), name.hasSuffix(".json"), name.count > 14 else { die("\(name): not a releases.CHANNEL.json feed") }
+  let channel = String(name.dropFirst(9).dropLast(5))
+  return Data("tidewall-windows-feed-v1\n\(channel)\n\(sha256(path))".utf8)
 }
 let a = CommandLine.arguments
 switch a.count > 1 ? a[1] : "" {
@@ -91,5 +103,16 @@ case "verify":
     }
     print("ok: \(version) \(sha) cdhash \(cd)\(from.isEmpty ? "" : " patches from " + from.joined(separator: ", "))")
   } else { print("ok: \(version) \(sha)") }
-default: die("usage: keygen | sign | verify")
+case "sign-feed":
+  guard a.count == 3 else { die("usage: sign-feed <releases.CHANNEL.json>") }
+  guard let b64 = ProcessInfo.processInfo.environment["TIDEWALL_UPDATE_KEY"], let raw = Data(base64Encoded: b64.trimmingCharacters(in: .whitespacesAndNewlines)),
+        let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: raw) else { die("TIDEWALL_UPDATE_KEY missing or invalid") }
+  print(try! key.signature(for: feedMessage(a[2])).base64EncodedString())
+case "verify-feed":
+  guard a.count == 5, let sigText = try? String(contentsOfFile: a[3], encoding: .utf8),
+        let sig = Data(base64Encoded: sigText.trimmingCharacters(in: .whitespacesAndNewlines)),
+        let pubRaw = Data(base64Encoded: a[4]), let pub = try? Curve25519.Signing.PublicKey(rawRepresentation: pubRaw) else { die("usage: verify-feed <releases.CHANNEL.json> <its .sig> <public>") }
+  guard pub.isValidSignature(sig, for: feedMessage(a[2])) else { die("BAD feed signature: \(a[2])") }
+  print("ok: \((a[2] as NSString).lastPathComponent) \(sha256(a[2]))")
+default: die("usage: keygen | sign | verify | sign-feed | verify-feed")
 }

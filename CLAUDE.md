@@ -144,7 +144,9 @@ message handlers on WebView2's channel). `src/`: `Program` (single instance; Vel
 shared browser environment), `WindowTracker` (WinEvent hooks, coalesced looks capped at the refresh rate),
 `DeskIcons` (Explorer's icon list, read in its own memory), `SettingsWindow` (themes/ui with `platform: 'windows'` in
 state: a taskbar instead of the menu bar, `.mac-only` rows hidden; `web/frame.js` makes the preview frame talk to the
-page around it), `Updater` (Velopack from the GitHub releases), `Display` (`--fakescreens N` splits the main display),
+page around it), `Updater` (Velopack from the GitHub releases, believing only a feed signed with the update key: release.yml signs
+each `releases.<rid>.json` into `.sig` with `tools/update-sign.swift sign-feed`, `SignedSource` checks it and every
+package against `FeedSignature.PublicKeys`, the Mac's keys, with `Ed25519`), `Display` (`--fakescreens N` splits the main display),
 `Covered` (the Mac's covered-area check), `TestRun` (`--test DIR`: windows, a glide, pictures, frame times),
 `Usage` (CPU/memory of Tidewall's processes, GPU from Windows' "GPU Engine" counters), `Power` (battery / Battery
 saver → Settings ▸ On battery: pace 2 or paused), `Home` (where you are: the time zone's city from `zone.tab`, for
@@ -161,7 +163,8 @@ goes when the new one is ready). The tray menu mirrors the Mac's menu-bar menu (
 - `.github/workflows/windows.yml` runs every wall hands-off on Windows Server 2022 (pre-24H2 desktop) and 2025.
   Those runners have no GPU (WebGL on the CPU): frame rates there are a floor, not the real thing.
 - Test flags: `--test DIR`, `--settings-shot`, `--fakescreens N`, `--cdp PORT` (drive the pages from outside),
-  `TIDEWALL_UPDATE_SOURCE=<folder>` and `TIDEWALL_UPDATE_INSTALL_NOW=1` (updates from a local feed).
+  `TIDEWALL_UPDATE_SOURCE=<folder>` and `TIDEWALL_UPDATE_INSTALL_NOW=1` (updates from a local feed; it must be signed
+  too: `TIDEWALL_UPDATE_TESTKEY=<public>` adds a throwaway key, for a local folder only).
 - Gotchas: the app's data lives in `%LOCALAPPDATA%\TidewallData`, never `%LOCALAPPDATA%\Tidewall` (the install folder:
   a folder there reads as installed, and uninstalling clears it). Explorer restarting destroys the desktop window the
   walls live in (rebuild on `TaskbarCreated`). Explorer's own windows other than folders (`CabinetWClass`) are shell
