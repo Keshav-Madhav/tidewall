@@ -2,6 +2,11 @@
 
 ## [1.6.2]
 
+### Wind Map
+- Six more places in the region list: Antarctica, the French Southern Lands, Heard and McDonald Islands, South Georgia
+  (in a new Antarctica group), the British Indian Ocean Territory and Saint Helena. Every country and territory on the
+  map can now be picked.
+
 ### Estate
 - The street names no longer blink out for a moment when a display changes resolution or scale. The letters already
   drawn stay up until the new ones come, paused too.

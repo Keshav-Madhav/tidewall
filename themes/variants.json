@@ -31,6 +31,10 @@
       "name": "Bhutan"
      },
      {
+      "id": "IOT",
+      "name": "British Indian Ocean Ter."
+     },
+     {
       "id": "BRN",
       "name": "Brunei"
      },
@@ -593,6 +597,10 @@
       "name": "S. Sudan"
      },
      {
+      "id": "SHN",
+      "name": "Saint Helena"
+     },
+     {
       "id": "SEN",
       "name": "Senegal"
      },
@@ -974,6 +982,27 @@
      {
       "id": "WLF",
       "name": "Wallis and Futuna Is."
+     }
+    ]
+   },
+   {
+    "name": "Antarctica",
+    "options": [
+     {
+      "id": "ATA",
+      "name": "Antarctica"
+     },
+     {
+      "id": "ATF",
+      "name": "French Southern Lands"
+     },
+     {
+      "id": "HMD",
+      "name": "Heard and McDonald Is."
+     },
+     {
+      "id": "SGS",
+      "name": "South Georgia"
      }
     ]
    }
