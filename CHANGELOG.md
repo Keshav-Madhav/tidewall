@@ -9,7 +9,7 @@
 
 ### Marble Run
 - A choice of paper: the blueprint (white lines on blue), a whiteprint (blue lines on white), sepia (brown lines on
-  cream) or graphite (chalk lines on dark grey). The whole drawing changes with it: the machines, the marbles, the
+  cream), graphite (chalk lines on dark grey), or white lines on green or on orange. The whole drawing changes with it: the machines, the marbles, the
   grid, the title block and the parts list.
 
 ### Wind Map

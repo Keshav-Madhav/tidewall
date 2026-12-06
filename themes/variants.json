@@ -1157,6 +1157,14 @@
    {
     "id": "graphite",
     "name": "Graphite · chalk lines"
+   },
+   {
+    "id": "green",
+    "name": "Green · white lines"
+   },
+   {
+    "id": "orange",
+    "name": "Orange · white lines"
    }
   ]
  }

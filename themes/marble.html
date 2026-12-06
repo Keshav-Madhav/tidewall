@@ -58,13 +58,16 @@ const ctx = cv.getContext('2d'), pctx = paperCv.getContext('2d');
 const off = document.createElement('canvas'), octx = off.getContext('2d');
 
 /* ---------- the drawing: cyanotype paper, white ink in four weights ---------- */
-/* the drawing's paper and ink (variant "Paper"): a blueprint, a whiteprint (diazo: blue lines on white), sepia, graphite.
+/* the drawing's paper and ink (variant "Paper"): a blueprint, a whiteprint (diazo: blue lines on white), sepia, graphite,
+   and white lines on green or orange.
    Every colour on the sheet is the ink at some strength over the paper; vig is the paper's light, middle to edges. */
 const PAPERS = {
   blue:     { paper: '#174a80', ink: '234,242,255', vig: ['rgba(60,120,190,.18)', 'rgba(5,20,45,.32)'], grid: [.035, .075] },
   white:    { paper: '#eef0ea', ink: '34,58,132',   vig: ['rgba(255,255,255,.16)', 'rgba(60,70,90,.13)'], grid: [.05, .1] },
   sepia:    { paper: '#e8d9b8', ink: '84,52,26',    vig: ['rgba(255,246,222,.16)', 'rgba(96,60,24,.24)'], grid: [.05, .1] },
   graphite: { paper: '#24282d', ink: '232,232,224', vig: ['rgba(90,96,104,.14)', 'rgba(0,0,0,.34)'], grid: [.035, .075] },
+  green:    { paper: '#1d5a3d', ink: '234,248,236', vig: ['rgba(80,170,120,.16)', 'rgba(3,26,14,.32)'], grid: [.035, .075] },
+  orange:   { paper: '#b0521c', ink: '255,244,230', vig: ['rgba(255,176,100,.16)', 'rgba(64,20,0,.30)'], grid: [.04, .085] },
 };
 const PP = PAPERS[new URLSearchParams(location.search).get('v')] || PAPERS.blue;
 const ink = a => `rgba(${PP.ink},${a})`;
