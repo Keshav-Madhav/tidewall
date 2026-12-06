@@ -24,7 +24,7 @@
 <meta charset="utf-8">
 <title>Marble Run</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #174a80; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper, #174a80); }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
   #balls { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
   #balls i { position: absolute; left: 0; top: 0; width: 14px; height: 14px; background-size: 14px 14px; }   /* (no layer of its own each: a hundred marbles cost more composited one by one) */
@@ -58,8 +58,19 @@ const ctx = cv.getContext('2d'), pctx = paperCv.getContext('2d');
 const off = document.createElement('canvas'), octx = off.getContext('2d');
 
 /* ---------- the drawing: cyanotype paper, white ink in four weights ---------- */
-const PAPER = '#174a80', INKC = '#eaf2ff';
-const INK = 'rgba(234,242,255,.92)', INK2 = 'rgba(234,242,255,.62)', INK3 = 'rgba(234,242,255,.32)', INK4 = 'rgba(234,242,255,.14)';
+/* the drawing's paper and ink (variant "Paper"): a blueprint, a whiteprint (diazo: blue lines on white), sepia, graphite.
+   Every colour on the sheet is the ink at some strength over the paper; vig is the paper's light, middle to edges. */
+const PAPERS = {
+  blue:     { paper: '#174a80', ink: '234,242,255', vig: ['rgba(60,120,190,.18)', 'rgba(5,20,45,.32)'], grid: [.035, .075] },
+  white:    { paper: '#eef0ea', ink: '34,58,132',   vig: ['rgba(255,255,255,.16)', 'rgba(60,70,90,.13)'], grid: [.05, .1] },
+  sepia:    { paper: '#e8d9b8', ink: '84,52,26',    vig: ['rgba(255,246,222,.16)', 'rgba(96,60,24,.24)'], grid: [.05, .1] },
+  graphite: { paper: '#24282d', ink: '232,232,224', vig: ['rgba(90,96,104,.14)', 'rgba(0,0,0,.34)'], grid: [.035, .075] },
+};
+const PP = PAPERS[new URLSearchParams(location.search).get('v')] || PAPERS.blue;
+const ink = a => `rgba(${PP.ink},${a})`;
+const PAPER = PP.paper, INKC = `rgb(${PP.ink})`;
+const INK = ink(.92), INK2 = ink(.62), INK3 = ink(.32), INK4 = ink(.14);
+document.documentElement.style.setProperty('--paper', PAPER);
 const MONO = 'Menlo, "SF Mono", ui-monospace, monospace';
 
 /* ---------- sizes (CSS px) ---------- */
@@ -1282,11 +1293,11 @@ function drawPaper() {
   for (let i = 0; i < nw * nh; i++) { const v = R(); id.data[i * 4] = 255; id.data[i * 4 + 1] = 255; id.data[i * 4 + 2] = 255; id.data[i * 4 + 3] = Math.round(v * 12); }
   nx.putImageData(id, 0, 0); x.imageSmoothingEnabled = true; x.globalAlpha = .6; x.drawImage(n, 0, 0, VW, VH); x.globalAlpha = 1;
   const g = x.createRadialGradient(VW * .5, VH * .45, Math.min(VW, VH) * .2, VW * .5, VH * .5, Math.max(VW, VH) * .75);
-  g.addColorStop(0, 'rgba(60,120,190,.18)'); g.addColorStop(1, 'rgba(5,20,45,.32)'); x.fillStyle = g; x.fillRect(0, 0, VW, VH);
+  g.addColorStop(0, PP.vig[0]); g.addColorStop(1, PP.vig[1]); x.fillStyle = g; x.fillRect(0, 0, VW, VH);
   // the grid
   x.lineWidth = 1 / K;
-  for (let gx = BORDER + ZONE; gx < VW - BORDER - ZONE; gx += 10) { x.strokeStyle = ((gx - BORDER - ZONE) % 50) ? 'rgba(234,242,255,.035)' : 'rgba(234,242,255,.075)'; x.beginPath(); x.moveTo(gx, BORDER + ZONE); x.lineTo(gx, VH - BORDER - ZONE); x.stroke(); }
-  for (let gy = BORDER + ZONE; gy < VH - BORDER - ZONE; gy += 10) { x.strokeStyle = ((gy - BORDER - ZONE) % 50) ? 'rgba(234,242,255,.035)' : 'rgba(234,242,255,.075)'; x.beginPath(); x.moveTo(BORDER + ZONE, gy); x.lineTo(VW - BORDER - ZONE, gy); x.stroke(); }
+  for (let gx = BORDER + ZONE; gx < VW - BORDER - ZONE; gx += 10) { x.strokeStyle = ((gx - BORDER - ZONE) % 50) ? ink(PP.grid[0]) : ink(PP.grid[1]); x.beginPath(); x.moveTo(gx, BORDER + ZONE); x.lineTo(gx, VH - BORDER - ZONE); x.stroke(); }
+  for (let gy = BORDER + ZONE; gy < VH - BORDER - ZONE; gy += 10) { x.strokeStyle = ((gy - BORDER - ZONE) % 50) ? ink(PP.grid[0]) : ink(PP.grid[1]); x.beginPath(); x.moveTo(BORDER + ZONE, gy); x.lineTo(VW - BORDER - ZONE, gy); x.stroke(); }
   // the border, its zone strip with letters and numbers, centring marks
   x.strokeStyle = INK2; x.lineWidth = 1.4; x.strokeRect(BORDER, BORDER, VW - 2 * BORDER, VH - 2 * BORDER);
   x.lineWidth = .8; x.strokeRect(BORDER + ZONE, BORDER + ZONE, VW - 2 * (BORDER + ZONE), VH - 2 * (BORDER + ZONE));

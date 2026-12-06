@@ -1137,5 +1137,27 @@
     "name": "Purple · gold pads"
    }
   ]
+ },
+ "marble": {
+  "label": "Paper",
+  "default": "blue",
+  "options": [
+   {
+    "id": "blue",
+    "name": "Blueprint · white lines"
+   },
+   {
+    "id": "white",
+    "name": "Whiteprint · blue lines"
+   },
+   {
+    "id": "sepia",
+    "name": "Sepia · brown lines"
+   },
+   {
+    "id": "graphite",
+    "name": "Graphite · chalk lines"
+   }
+  ]
  }
 }
