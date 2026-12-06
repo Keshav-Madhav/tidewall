@@ -132,6 +132,7 @@ worker.onmessage = e => {
     morphStart = performance.now(); needFrame = true; wake();
     return;
   }
+  if (d.frame && d.failed) { inflight = false; (window.__twReport || (m => { try { webkit.messageHandlers.host.postMessage(m); } catch (_) { } }))('JSERR estate frame ' + d.failed); return; }   // (keep the last frame: an empty one wiped the lettering)
   if (d.frame) { inflight = false; frameMs = d.ms || 0; ST.split = d.split; if (d.sent) ST.lat += performance.now() - d.sent, ST.latN++;
     if (pending) worker.postMessage({ recycle: pending.inst }, [pending.inst.buffer]);   // superseded before it was shown
     pending = d; if (!running) { running = true; lastT = 0; requestAnimationFrame(loop); } return; }
@@ -373,7 +374,10 @@ function wake() { if (!running && !paused) { running = true; lastT = 0; requestA
 const ST = { msgs: 0, draws: 0, lat: 0, latN: 0, rafs: 0 };
 setInterval(() => { if (ST.msgs || ST.draws) { try { webkit.messageHandlers.host.postMessage(`STAT winMsgs/s=${ST.msgs} draws/s=${ST.draws} rafs/s=${ST.rafs} worker+trip=${(ST.lat / Math.max(1, ST.latN)).toFixed(1)}ms frame=${frameMs}ms msgGap=${(ST.gap || 0) | 0}ms busy=${(ST.busy || 0) | 0}ms/s lives=${cur.map(c => c.life.toFixed(2)).join(',')} paused=${paused} run=${running} inflight=${inflight} pend=${!!pending} drawGap=${(ST.dgap || 0) | 0}ms [${ST.split}]`); } catch (_) {} }
   ST.msgs = ST.draws = ST.lat = ST.latN = ST.rafs = 0; ST.gap = ST.dgap = ST.busy = 0; }, 1000);
-function loop(now) { const lt0 = performance.now(); loop0(now); ST.busy = (ST.busy || 0) + performance.now() - lt0; }
+let __errN = 0, __errAt = 0, __errUntil = 0;   // a frame error: reported (rate-limited), tried again after 1 s doubling to 30 s, forgiven after a clean minute
+const __errOK = () => { if (__errN && performance.now() - __errAt > 60000) __errN = 0; };
+const __errWait = e => { __errAt = performance.now(); const m = 'JSERR loop ' + (e && e.message) + ' ' + String((e && e.stack) || '').split('\n')[1]; if (window.__twReport) window.__twReport(m); else { try { webkit.messageHandlers.host.postMessage(m); } catch (_) { try { window.chrome.webview.postMessage(m); } catch (__) { } } } return Math.min(30000, 1000 * 2 ** Math.min(__errN++, 5)); };
+function loop(now) { const lt0 = performance.now(); try { loop0(now); __errOK(); } catch (e) { running = false; setTimeout(wake, __errWait(e)); } ST.busy = (ST.busy || 0) + performance.now() - lt0; }   // (no guard: one throw left `running` set and the letters frozen for good)
 function loop0(now) {
   ST.rafs++;
   if (paused) { running = false; return; }
@@ -489,7 +493,8 @@ function fieldAt(x, y) {
 const inside = (x, y) => fieldAt(x, y) > 1;
 // you: a walker who follows the cursor at walking pace, leaving a short trail
 let me = null, target = null, chasing = false, chaseT = 0;
-function chase(now) {
+function chase(now) { try { chase0(now); } catch (e) { chasing = false; chaseT = 0; __errWait(e); } }   // (a throw left `chasing` set: your walker stopped for good)
+function chase0(now) {
   if (!target || !me || paused) { chasing = false; return; }
   const dt = chaseT ? Math.min((now - chaseT) / 1000, .05) : 1 / 60; chaseT = now;
   const dx = target.x - me.sm.x, dy = target.y - me.sm.y, d = Math.hypot(dx, dy);
@@ -516,7 +521,7 @@ Span.on('walk', m => { if (Span.leader() || paused) return;
   if (m.me && me) me.move(m.me[0], m.me[1]);
   m.s.forEach((q, i) => { const st = strangers[i]; if (q && st) { st.p = { x: q[0], y: q[1] }; st.w.move(q[0], q[1]); } }); });
 // strangers: they walk the streets, turning onto the nearest connecting street at each end
-const strangers = [];
+const strangers = []; let strangersTimer = 0, walkTick = null;   // (their walk: see startStrangers)
 function nearestOnRoads(p, skip) {
   let best = null, bd = 1e9;
   for (const r of roads) { if (r === skip) continue; for (let i = 0; i < r.length; i++) { const d = Math.hypot(r[i][0] - p.x, r[i][1] - p.y); if (d < bd) { bd = d; best = { r, i }; } } }
@@ -536,7 +541,8 @@ function startStrangers(seed) {
   const R = rng(seed);
   for (let i = 0; i < 4; i++) strangers.push({ w: new Walker(personName(R), INK, { stride: 28 }), v: 10 + R() * 6, R: rng(seed + i + 1), p: null, route: null });
   let last = performance.now();
-  setInterval(() => {
+  // (a 10 Hz walk that stops while the wall is paused and starts again on resume: it woke the page ten times a second through every pause)
+  walkTick = () => { strangersTimer = paused ? 0 : setTimeout(walkTick, 100);
     const now = performance.now(), dt = Math.min((now - last) / 1000, .2); last = now;
     if (paused || !roads.length || (Span.world && !Span.leader())) return;   // one world: the leader walks them
     for (const s of strangers) {
@@ -572,12 +578,12 @@ function startStrangers(seed) {
       s.w.move(s.p.x, s.p.y);
     }
     sendWalk();
-  }, 100);
+  }; strangersTimer = setTimeout(walkTick, 100);
 }
 
 /* ---------- boot + host protocol ---------- */
 function size() {
-  W = innerWidth; H = innerHeight;
+  W = innerWidth; H = innerHeight; K = devicePixelRatio;   // (read again: a display switched between HiDPI and 1x kept the old scale)
   { const c = $('ink'); c.width = Math.round(W * K); c.height = Math.round(H * K); }
   needFrame = true; if (typeof wake === 'function') wake();
 }
@@ -595,7 +601,7 @@ function cursorAt(x, y) {
 }
 Span.on('cur', m => cursorAt(m.x, m.y));
 const handle0 = m => {
-  if (m.t === 'pause') { paused = !!m.v; Span.paused(paused); if (!paused) wake(); return; }
+  if (m.t === 'pause') { paused = !!m.v; Span.paused(paused); if (!paused) { wake(); if (!strangersTimer && walkTick) strangersTimer = setTimeout(walkTick, 100); } return; }
   if (m.t === 'desk') { const dk = [m.x, m.y, m.w, m.h, JSON.stringify(m.fr || [])].join('|'); if (dk === deskKey) return; deskKey = dk;
     Span.desk(m); OX = Span.x; OY = Span.y; deskI = Span.world ? 0 : m.i | 0;      // one world: every display grows the same town
     if (booted && meSeed != null) { citySeed = ((meSeed >>> 0) ^ Math.imul(deskI, 0x9E3779B9)) >>> 0 || 1; layoutKey = ''; size(); worker.postMessage(paperMsg()); grow(); }

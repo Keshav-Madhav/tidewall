@@ -1627,7 +1627,10 @@ function applyMovers() {
 /* ======================= loop: rebuild a few times a second at most, only while something changes ======================= */
 let FL = '', SL = {}, lastWork = 'idle', slow = 0, worst = 0, pendSince = 0, stage = 0, TM = '', running = false, lastT = 0, dirty = true, landMs = 0, needLand = true, needDraw = false, nLand = 0, nDraw = 0, first = true;
 function wake() { if (!running && !paused) { running = true; lastT = 0; requestAnimationFrame(loop); } }
-function loop(now) { try { loop0(now); } catch (e) { running = false; post('JSERR loop ' + e.message + ' ' + (e.stack || '').split('\n')[0]); setTimeout(wake, 1000); } }
+let __errN = 0, __errAt = 0, __errUntil = 0;   // a frame error: reported (rate-limited), tried again after 1 s doubling to 30 s, forgiven after a clean minute
+const __errOK = () => { if (__errN && performance.now() - __errAt > 60000) __errN = 0; };
+const __errWait = e => { __errAt = performance.now(); const m = 'JSERR loop ' + (e && e.message) + ' ' + String((e && e.stack) || '').split('\n')[1]; if (window.__twReport) window.__twReport(m); else { try { webkit.messageHandlers.host.postMessage(m); } catch (_) { try { window.chrome.webview.postMessage(m); } catch (__) { } } } return Math.min(30000, 1000 * 2 ** Math.min(__errN++, 5)); };
+function loop(now) { try { loop0(now); __errOK(); } catch (e) { running = false; setTimeout(wake, __errWait(e)); } }
 function rebuild() {
   rebuildGen++;
   const t0 = performance.now();

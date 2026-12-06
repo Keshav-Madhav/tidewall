@@ -320,29 +320,57 @@ function cardSpan(c, x) {
   return CS;
 }
 const coreDepth = () => P.sigma * Math.sqrt(-Math.log(0.35));   // the field at a window's core, before the slope below
+// A drag moves one window: the last result's sums are kept, and only the cells the windows that changed reach (where they
+// were and where they are) are worked out again, from every window that reaches them, in the same order as a full pass,
+// so the result is the same to the bit. (A full pass every frame of a drag cost 44 ms with 50 windows at 1080p.)
+let CF = null;
+const fieldKey = r => [r.cx, r.cy, r.hw, r.hh].concat(r.sh ? [r.sh.t, r.sh.ts, r.sh.b, r.sh.bs] : []).join();
+function fieldBox(r, sig, wmax) {
+  const R = 5.5 * sig + Math.max(r.hw, r.hh) + wmax;
+  return [Math.max(0, Math.floor((r.cx + MG - R) / STEP)), Math.min(Gw - 1, Math.ceil((r.cx + MG + R) / STEP)),
+          Math.max(0, Math.floor((r.cy + MG - R) / STEP)), Math.min(Gh - 1, Math.ceil((r.cy + MG + R) / STEP))];
+}
+function addToField(r, f1, dep, x0, x1, y0, y1, mask) {
+  const sig = P.sigma, is1 = 1 / (sig * sig), wa = P.warp * 2.2;
+  // Tidewall: windows are big — put the cloud / sand edge just *outside* the window (+ margin), not inside it.
+  // The edge (f = 0.35) sits σ·1.025 beyond the core, so a core of (half-size − 0.8σ) lands it a little past the rect.
+  const chw = Math.max(r.hw - 0.8 * sig, r.hw * 0.25), chh = Math.max(r.hh - 0.8 * sig, r.hh * 0.25), c = r.sh;
+  for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) {
+    const i = gy * Gw + gx;
+    if (mask && !mask[i]) continue;
+    const qx = gx * STEP - MG + NZ.wx[i] * wa, qy = gy * STEP - MG + NZ.wy[i] * wa;
+    let dx = Math.abs(qx - r.cx) - chw, dy;
+    if (c) { const s = cardSpan(c, qx), hh = (s[1] - s[0]) / 2; dy = Math.abs(qy - (s[0] + s[1]) / 2) - Math.max(hh - 0.8 * sig, hh * 0.25); }   // a turned card: its height where this point is
+    else dy = Math.abs(qy - r.cy) - chh;
+    if (dx < 0 && dy < 0) { const dd = Math.min(-dx, -dy); if (dd > dep[i]) dep[i] = dd; }   // how deep inside the core
+    if (dx < 0) dx = 0; if (dy < 0) dy = 0;
+    f1[i] += Math.exp(-(dx * dx + dy * dy) * is1);
+  }
+}
 function computeField(rects) {
   const t0 = performance.now();
-  const N = Gw * Gh, f1 = new Float32Array(N), dep = new Float32Array(N);
-  const sig = P.sigma, is1 = 1 / (sig * sig);
-  const wa = P.warp * 2.2, wmax = wa * 0.5;
-  for (const r of rects) {
-    const R = 5.5 * sig + Math.max(r.hw, r.hh) + wmax;
-    const gx0 = Math.max(0, Math.floor((r.cx + MG - R) / STEP)), gx1 = Math.min(Gw - 1, Math.ceil((r.cx + MG + R) / STEP));
-    const gy0 = Math.max(0, Math.floor((r.cy + MG - R) / STEP)), gy1 = Math.min(Gh - 1, Math.ceil((r.cy + MG + R) / STEP));
-    // Tidewall: windows are big — put the cloud / sand edge just *outside* the window (+ margin), not inside it.
-    // The edge (f = 0.35) sits σ·1.025 beyond the core, so a core of (half-size − 0.8σ) lands it a little past the rect.
-    const chw = Math.max(r.hw - 0.8 * sig, r.hw * 0.25), chh = Math.max(r.hh - 0.8 * sig, r.hh * 0.25), c = r.sh;
-    for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) {
-      const i = gy * Gw + gx;
-      const qx = gx * STEP - MG + NZ.wx[i] * wa, qy = gy * STEP - MG + NZ.wy[i] * wa;
-      let dx = Math.abs(qx - r.cx) - chw, dy;
-      if (c) { const s = cardSpan(c, qx), hh = (s[1] - s[0]) / 2; dy = Math.abs(qy - (s[0] + s[1]) / 2) - Math.max(hh - 0.8 * sig, hh * 0.25); }   // a turned card: its height where this point is
-      else dy = Math.abs(qy - r.cy) - chh;
-      if (dx < 0 && dy < 0) { const dd = Math.min(-dx, -dy); if (dd > dep[i]) dep[i] = dd; }   // how deep inside the core
-      if (dx < 0) dx = 0; if (dy < 0) dy = 0;
-      f1[i] += Math.exp(-(dx * dx + dy * dy) * is1);
+  const N = Gw * Gh, sig = P.sigma, wmax = P.warp * 2.2 * 0.5, keys = rects.map(fieldKey);
+  const cfg = [Gw, Gh, sig, P.warp, MG, STEP].join();
+  let f1, dep, mask = null, prevS = null;
+  if (CF && CF.cfg === cfg && CF.nz === NZ) {
+    const old = new Map(); CF.rects.forEach((r, i) => { const k = CF.keys[i]; (old.get(k) || old.set(k, []).get(k)).push(r); });
+    const changed = [];
+    rects.forEach((r, i) => { const l = old.get(keys[i]); if (l && l.length) l.pop(); else changed.push(r); });
+    for (const l of old.values()) changed.push(...l);                  // gone, or moved away from there
+    if (changed.length <= 4 && changed.length < rects.length) {
+      mask = new Uint8Array(N); let bx0 = Gw, bx1 = -1, by0 = Gh, by1 = -1;
+      for (const r of changed) { const [x0, x1, y0, y1] = fieldBox(r, sig, wmax);
+        for (let gy = y0; gy <= y1; gy++) mask.fill(1, gy * Gw + x0, gy * Gw + x1 + 1);
+        bx0 = Math.min(bx0, x0); bx1 = Math.max(bx1, x1); by0 = Math.min(by0, y0); by1 = Math.max(by1, y1); }
+      f1 = CF.f1.slice(); dep = CF.dep.slice(); prevS = CF.s;
+      for (let i = 0; i < N; i++) if (mask[i]) { f1[i] = 0; dep[i] = 0; }
+      for (const r of rects) { const [x0, x1, y0, y1] = fieldBox(r, sig, wmax);
+        if (x1 < bx0 || x0 > bx1 || y1 < by0 || y0 > by1) continue;
+        addToField(r, f1, dep, Math.max(x0, bx0), Math.min(x1, bx1), Math.max(y0, by0), Math.min(y1, by1), mask); }
     }
   }
+  if (!mask) { f1 = new Float32Array(N); dep = new Float32Array(N);
+    for (const r of rects) { const [x0, x1, y0, y1] = fieldBox(r, sig, wmax); addToField(r, f1, dep, x0, x1, y0, y1, null); } }
   // 下限 = 计算范围边缘处的贡献值：范围内外算出的"离岸距离"一致，深海不会出现方框状的接缝
   // Inside a window's core the field keeps going down with the depth (outside it rises 1 per px, inside it now falls 1
   // per px): a field that was flat there crossed the cloud's edge everywhere at once as it blended away, so a closing
@@ -350,11 +378,13 @@ function computeField(rects) {
   // (Hidden under the window at rest: the core ends 0.8σ inside it.)
   // The shader and the puffs read it no deeper than the old flat floor (coreDepth), so a bank looks as it did; only
   // when and where it crosses the edge changes.
-  const c0 = Math.sqrt(-Math.log(0.35)), s = new Float32Array(N), fMin = Math.exp(-30);
+  const c0 = Math.sqrt(-Math.log(0.35)), s = prevS ? prevS.slice() : new Float32Array(N), fMin = Math.exp(-30);
   for (let i = 0; i < N; i++) {
+    if (mask && !mask[i]) continue;
     const g = Math.log(Math.max(f1[i], fMin));
     s[i] = sig * (Math.sqrt(Math.max(-g, 0)) - c0) - sig * 0.6 * Math.max(g, 0) - dep[i];
   }
+  CF = { cfg, nz: NZ, keys, rects: rects.slice(), f1, dep, s };
   fieldMs = performance.now() - t0;
   return { s, ring: ringPuffs(rects) };
 }
@@ -708,7 +738,7 @@ const CIRC_REACH = 48;
 let circStats = null, circTex = null, circBuf = null, cgW = 0, cgH = 0;
 const rnd1 = (x, y, k) => hash2(x, y, k);                  // 固定的随机数（和换种子一起变）
 const skyClouds = [];
-let flowT = 0;
+let flowT = 0, flowOn = false;
 function makeSkyCloud(x, rnd = Math.random) {
   const R = 95 * 1.2;                 // 轮廓大一些（云厚一些，才放得下大圆）；圆的大小还是按 95 算
   // 1) 大致的轮廓：底下一排大圆（中间大、两边小），上面再堆几个 → 底宽上窄的一团
@@ -759,8 +789,16 @@ function makeSkyCloud(x, rnd = Math.random) {
   return { x, y, circles, v: 0.7 + rnd() * 0.6, grow: 0, hw: Math.max(-x0, x1) + 20 };
 }
 function stepSkyClouds(dt) {
-  flowT = Span.secs(16384) * P.flow;                      // 云自己的时钟（the world's clock: every display's sky in step）
-  const want = Math.round(P.cover * 10 * Math.max(1, WW / Math.max(1, W) * .8));
+  // 云自己的时钟（the world's clock: every display's sky in step）. Unwrapped (the page's float64 needs no wrap; at the wrap,
+  // every 4.5 hours, every cloud jumped), and a short pause is caught up at up to three times the drift, never jumped;
+  // after a long one (over ~20 s of drift) it starts where the clock is, as before
+  { const clock = Span.secs(1e12) * P.flow;
+    if (!flowOn || Math.abs(clock - flowT) > 20 * P.flow) { flowT = clock; flowOn = true; }
+    else { const ahead = flowT + dt * P.flow, lag = clock - ahead; flowT = ahead + Math.sign(lag) * Math.min(Math.abs(lag), dt * P.flow * 2); } }
+  // (how many: from the world's displays, the same on every page; from this display's width, a wider one made clouds the
+  // others didn't have, cut off at the bezel)
+  const refW = Span.world ? Span.frames().reduce((a, f) => a + f[2], 0) / Span.frames().length : W;
+  const want = Math.round(P.cover * 10 * Math.max(1, WW / Math.max(1, refW) * .8));
   // each cloud k drifts along its own lane across the whole world and comes round again as a new cloud; where it is
   // and what it looks like follow from the clock alone. A cloud seen for the first time grows in (count changes, start-up)
   const span = WW + 2 * 400, seen = new Set();
@@ -1022,9 +1060,16 @@ let lastT = 0, fpsEMA = 0, frameN = 0, frameMs = 0;
 const px = new Uint8Array(4);
 let paused = false;                              // 宿主通知：前台窗口最大化 / 全屏 → 暂停
 let looping = true;                               // paused: no frames at all; resuming starts them again
+let __errN = 0, __errAt = 0, __errUntil = 0;   // a frame error: reported (rate-limited), tried again after 1 s doubling to 30 s, forgiven after a clean minute
+const __errOK = () => { if (__errN && performance.now() - __errAt > 60000) __errN = 0; };
+const __errWait = e => { __errAt = performance.now(); const m = 'JSERR loop ' + (e && e.message) + ' ' + String((e && e.stack) || '').split('\n')[1]; if (window.__twReport) window.__twReport(m); else { try { webkit.messageHandlers.host.postMessage(m); } catch (_) { try { window.chrome.webview.postMessage(m); } catch (__) { } } } return Math.min(30000, 1000 * 2 ** Math.min(__errN++, 5)); };
 function frame(now) {
   if (paused) { lastT = 0; looping = false; return; }
   requestAnimationFrame(frame);
+  if (now < __errUntil) return;
+  try { frameBody(now); __errOK(); } catch (e) { __errUntil = now + __errWait(e); }
+}
+function frameBody(now) {
   if (P.cap30 && now - lastT < 31) return;
   const dt = lastT ? Math.min((now - lastT) / 1000, 0.1) : 0.03;
   if (lastT) fpsEMA = fpsEMA ? fpsEMA * 0.9 + (1 / dt) * 0.1 : 1 / dt;

@@ -53,7 +53,7 @@ function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79
 /* ======================= where and when ======================= */
 // the host passes the city of your time zone (no location permission); the website gets Greenwich
 const SQ = new URLSearchParams(location.search);
-const SITE = { name: SQ.get('site') || 'Greenwich', lat: parseFloat(SQ.get('lat')) || 51.48, lon: parseFloat(SQ.get('lon')) || 0,
+const SITE = { name: SQ.get('site') || 'Greenwich', lat: Number.isFinite(parseFloat(SQ.get('lat'))) ? parseFloat(SQ.get('lat')) : 51.48, lon: Number.isFinite(parseFloat(SQ.get('lon'))) ? parseFloat(SQ.get('lon')) : 0,   // (0 is a latitude: `|| 51.48` put the equator in London)
   tz: SQ.get('tz') || (SQ.get('lat') ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'Europe/London') };
 let fixedT = SQ.get('t') ? Date.parse(SQ.get('t')) : NaN;          // a frozen clock, for screenshots
 const clockNow = () => isFinite(fixedT) ? fixedT : Date.now();
@@ -856,6 +856,7 @@ function build() {
   gl.uniform2f(FLOOR.u.uCss, W, H); gl.uniform1f(FLOOR.u.uS, fw / W); gl.uniform1f(FLOOR.u.uWB, L.WB); gl.uniform1f(FLOOR.u.uBand, L.BAND); gl.uniform1f(FLOOR.u.uTile, L.TILE);
   gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   const [A, B] = paintProps(); T.props = texOf(0, 0, { src: A, premul: true }); T.propsH = texOf(0, 0, { src: B });
+  A.width = A.height = B.width = B.height = 0;   // (uploaded: their full-size backing stores freed now, not whenever the collector came by: ~66 MB a build on a 5K display)
   T.leaf = texOf(0, 0, { src: paintLeaves(LEAF_N), mip: true });
   SS = (Q.sim < 1 ? .75 : 1); SW = Math.max(1, Math.round(W * SS)); SHh = Math.max(1, Math.round(H * SS));   // one texel a point (two device pixels), smoothed up by a cubic filter
   T.shade = HALF ? halfTex(SW, SHh) : texOf(SW, SHh);
@@ -876,8 +877,11 @@ function renderShade() {
     let kind = grounded ? 1 : 0;
     if (qn && nq < NQ) { bufQ.set(qn.map((v, j) => j % 2 ? y + v * h : x + v * w), nq * 8); kind = 2 + nq; nq++; }
     bufZ.set([z, kind, Math.min(rad, w / 2, h / 2), solid], n * 4); n++; };
-  for (const p of panels) addR(p.x, p.y, p.w, p.h, p.z, false, p.badge ? p.w * .23 : p.icon ? 9 : 10, p.sm || p.badge ? .25 : 0, p.qn);   // (.25: Stage Manager's, shading more lightly)
+  // (the yard's own props first, then windows, then icons: with more than NR of them the list was cut where it ended,
+  // and the bench and the planter, added last, lost their shadows and solid tops in one frame)
   for (const b of L.boxes) addR(b.x, b.y, b.w, b.h, b.z, b.grounded, b.rad, 1);   // (solid: their tops are surfaces)
+  for (const p of panels) if (!p.icon) addR(p.x, p.y, p.w, p.h, p.z, false, p.badge ? p.w * .23 : 10, p.sm || p.badge ? .25 : 0, p.qn);   // (.25: Stage Manager's, shading more lightly)
+  for (const p of panels) if (p.icon) addR(p.x, p.y, p.w, p.h, p.z, false, 9, 0, p.qn);
   let c = 0; for (const q of L.cyl) { if (c >= NC) break; bufC.set([q.x, q.y, q.r, q.h], c * 4); c++; } nCyl = c;
   L.lamps.forEach((l, i) => bufL.set([l.x, l.y, l.h, l.p], i * 4));
   gl.bindFramebuffer(gl.FRAMEBUFFER, T.shadeF); gl.viewport(0, 0, SW, SHh); gl.disable(gl.SCISSOR_TEST); gl.useProgram(SHADE); gl.bindVertexArray(vao);
@@ -1059,7 +1063,10 @@ function stepCat(now, dt) {
 /* ======================= the loop ======================= */
 let running = false, lastT = 0;
 function wake() { if (!running && !paused) { running = true; lastT = 0; requestAnimationFrame(loop); } }
-function loop(now) { try { loop0(now); } catch (e) { running = false; post('JSERR loop ' + e.message + ' ' + (e.stack || '').split('\n')[0]); setTimeout(wake, 1000); } }
+let __errN = 0, __errAt = 0, __errUntil = 0;   // a frame error: reported (rate-limited), tried again after 1 s doubling to 30 s, forgiven after a clean minute
+const __errOK = () => { if (__errN && performance.now() - __errAt > 60000) __errN = 0; };
+const __errWait = e => { __errAt = performance.now(); const m = 'JSERR loop ' + (e && e.message) + ' ' + String((e && e.stack) || '').split('\n')[1]; if (window.__twReport) window.__twReport(m); else { try { webkit.messageHandlers.host.postMessage(m); } catch (_) { try { window.chrome.webview.postMessage(m); } catch (__) { } } } return Math.min(30000, 1000 * 2 ** Math.min(__errN++, 5)); };
+function loop(now) { try { loop0(now); __errOK(); } catch (e) { running = false; setTimeout(wake, __errWait(e)); } }
 function loop0(now) {
   if (paused) { running = false; return; }
   rafs++;

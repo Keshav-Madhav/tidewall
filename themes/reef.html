@@ -22,6 +22,8 @@
          /* a moved icon's pad drifts over to it; a new one opens out of the water, a gone one sinks back */
          transition: opacity .9s ease, scale .9s ease, translate 1.6s cubic-bezier(.45, 0, .25, 1), width 1.2s ease, height 1.2s ease; }
   @keyframes padsway { from { rotate: calc(var(--r) - 2.5deg); } to { rotate: calc(var(--r) + 2.5deg); } }
+  /* paused: the pads hold still too (the compositor swayed them at the display's full rate through every pause) */
+  body.paused .pad { animation-play-state: paused; }
 </style>
 </head>
 <body>
@@ -94,6 +96,9 @@ float hash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx 
 vec2 hash2(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973)); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.xx + p3.yz) * p3.zy); }
 float noise(vec2 p) { vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);
   return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y); }
+// (the same, repeating every 256 cells: a drift kept within 256 on the page goes on through the clock's wrap unbroken)
+float noiseP(vec2 p) { vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f), a = mod(i, 256.), b = mod(i + 1., 256.);
+  return mix(mix(hash(a), hash(vec2(b.x, a.y)), u.x), mix(hash(vec2(a.x, b.y)), hash(b), u.x), u.y); }
 float fbm(vec2 p) { float v = 0., a = .5; for (int i = 0; i < 5; i++) { v += a * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 3.1; a *= .5; } return v / .97; }
 float fbm3(vec2 p) { float v = 0., a = .5; for (int i = 0; i < 3; i++) { v += a * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 3.1; a *= .5; } return v / .875; }
 const vec3 LIGHT = vec3(-.4472, -.5367, .7155);       // sun high in the top-left (screen y points down)
@@ -505,7 +510,7 @@ void main() {
 }`, 'ripple');
 const NRM = prog(VS_FULL, `#version 300 es
 precision highp float; uniform vec2 uWO, uWS; in vec2 vUV; out vec4 o;
-uniform sampler2D uRip; uniform vec2 uRes, uRipTex; uniform float uT, uRipK;
+uniform sampler2D uRip; uniform vec2 uRes, uRipTex; uniform float uT, uRipK; uniform vec3 uAP; uniform vec2 uNA;
 ${NOISE}
 vec2 ripGrad(vec2 uv) {
   float l = texture(uRip, uv - vec2(uRipTex.x, 0.)).r, r = texture(uRip, uv + vec2(uRipTex.x, 0.)).r;
@@ -518,10 +523,10 @@ float ripLap(vec2 uv) {
 }
 vec2 ambGrad(vec2 p, float t) {
   vec2 g = vec2(0.), d1 = vec2(.94, .33), d2 = vec2(-.37, .93), d3 = vec2(.71, -.71);
-  g += d1 * cos(dot(p, d1) * .045 - t * 1.1) * .05;
-  g += d2 * cos(dot(p, d2) * .07 - t * 1.45 + 1.) * .035;
-  g += d3 * cos(dot(p, d3) * .11 - t * 1.9 + 2.) * .022;
-  vec2 q = p * .02 + vec2(t * .05, -t * .04); float n0 = noise(q), nx = noise(q + vec2(.05, 0.)), ny = noise(q + vec2(0., .05));
+  g += d1 * cos(dot(p, d1) * .045 - uAP.x) * .05;          // (uAP: t * 1.1, 1.45, 1.9 within 2π, uNA: the drift within 256: see timeU)
+  g += d2 * cos(dot(p, d2) * .07 - uAP.y + 1.) * .035;
+  g += d3 * cos(dot(p, d3) * .11 - uAP.z + 2.) * .022;
+  vec2 q = p * .02 + uNA; float n0 = noiseP(q), nx = noiseP(q + vec2(.05, 0.)), ny = noiseP(q + vec2(0., .05));
   return g + vec2(nx - n0, ny - n0) * .4;
 }
 void main() {
@@ -530,20 +535,20 @@ void main() {
 }`, 'normals');
 // sunlight focused by the surface onto the floor, plus the blurred shadows (quarter res; all of it is soft)
 const LIGHT = prog(VS_FULL, `#version 300 es
-precision highp float; uniform vec2 uWO, uWS; in vec2 vUV; out vec4 o; uniform vec2 uRes; uniform float uT; uniform sampler2D uNrm, uShadow; uniform vec2 uShTex;
+precision highp float; uniform vec2 uWO, uWS; in vec2 vUV; out vec4 o; uniform vec2 uRes; uniform float uT; uniform sampler2D uNrm, uShadow; uniform vec2 uShTex; uniform vec2 uND; uniform float uCP[10];
 ${NOISE}
-float caustic(vec2 uv, float time) {
+float caustic(vec2 uv, int k) {   // (its five phases, time * (1 - 3.5 / (n + 1)) within 2π, worked out on the page: uCP)
   vec2 p = mod(uv * 6.2832, 6.2832) - 250.; vec2 i = p; float c = 1., inten = .005;
-  for (int n = 0; n < 5; n++) { float t = time * (1. - 3.5 / float(n + 1));
+  for (int n = 0; n < 5; n++) { float t = uCP[k * 5 + n];
     i = p + vec2(cos(t - i.x) + sin(t + i.y), sin(t - i.y) + cos(t + i.x));
     c += 1. / length(vec2(p.x / (sin(i.x + t) / inten), p.y / (cos(i.y + t) / inten))); }
   c /= 5.; c = 1.17 - pow(c, 1.4); return pow(abs(c), 8.);
 }
 void main() {
   vec2 p = vec2(vUV.x, 1. - vUV.y) * uRes + uWO; vec4 N = texture(uNrm, vUV);
-  vec2 w = (vec2(noise(p * .0035 + uT * .03), noise(p * .0035 + 5.3 - uT * .025)) - .5) * 90. + N.xy * 10.;
-  float c1 = caustic((p + w) / 360., uT * .32 + 23.);
-  float c2 = caustic(mat2(.8, .6, -.6, .8) * (p - w) / 270. + 3.7, uT * .26 + 11.);
+  vec2 w = (vec2(noiseP(p * .0035 + uND.x), noiseP(p * .0035 + 5.3 + uND.y)) - .5) * 90. + N.xy * 10.;
+  float c1 = caustic((p + w) / 360., 0);
+  float c2 = caustic(mat2(.8, .6, -.6, .8) * (p - w) / 270. + 3.7, 1);
   float c = (min(c1, 1.4) * .62 + min(c2, 1.4) * .48) * (1. + clamp(-N.z * 10., -.7, 1.6));
   vec2 t = uShTex * 1.3;
   vec2 sh = texture(uShadow, vUV).rg * .36 + (texture(uShadow, vUV + t).rg + texture(uShadow, vUV - t).rg + texture(uShadow, vUV + vec2(t.x, -t.y)).rg + texture(uShadow, vUV + vec2(-t.x, t.y)).rg) * .16;
@@ -559,7 +564,7 @@ void main() {
   o = vec4(g * .25 + .5, 0., 1.);
 }`, 'ruffles');
 const BED_COMMON = `
-uniform sampler2D uNrm, uLight; uniform vec2 uRes; uniform float uT;
+uniform sampler2D uNrm, uLight; uniform vec2 uRes; uniform float uT; uniform vec3 uSW; uniform vec4 uRF;
 vec2 suv(vec2 p) { return vec2(p.x / uRes.x, 1. - p.y / uRes.y); }
 `;
 // reef rock, fixed to the seabed (painted once): albedo, and in alpha the noise it emerges from as a reef grows
@@ -663,12 +668,12 @@ ${NOISE}${WATER}${BED_COMMON}
 void main() {
   vec2 uv = vUV;
   if (vD.x >= 12. && vD.x < 15.) {           // anemones sway
-    vec2 q = vQ; float r = length(q), a = sin(uT * 1.1 + vD.z + r * 5.) * .08 * r + sin(uT * .67 + vD.z * 2.) * .05 * r;
+    vec2 q = vQ; float r = length(q), a = sin(uSW.x + vD.z + r * 5.) * .08 * r + sin(uSW.y + vD.z * 2.) * .05 * r;
     q = clamp(mat2(cos(a), sin(a), -sin(a), cos(a)) * q, -.985, .985); uv = (vCell + q * .5 + .5) / vec2(${ACOLS}., ${AROWS}.);
   }
   if (vD.x >= 32. && vD.x < 35.) {           // seagrass leans and sways with the swell
     vec2 q = vQ; float along = clamp(q.x * .5 + .5, 0., 1.);
-    q.y -= (sin(uT * 1.05 + vD.z + q.x * 1.3) * .09 + .03) * along * along;
+    q.y -= (sin(uSW.z + vD.z + q.x * 1.3) * .09 + .03) * along * along;
     uv = (vCell + clamp(q, -.985, .985) * .5 + .5) / vec2(${ACOLS}., ${AROWS}.);
   }
   vec4 A = texture(uA, uv); float vis = smoothstep(0., .7, vD.y);
@@ -782,7 +787,7 @@ ${BED_COMMON}
 void main() {
   vec2 p = vec2(vUV.x, 1. - vUV.y) * uRes + uWO;
   vec4 N = texture(uNrm, vUV);
-  vec2 r1 = texture(uRuf, p / 70. + vec2(uT * .035, uT * .026)).rg - .5, r2 = texture(uRuf, mat2(.8, .6, -.6, .8) * p / 53. - vec2(uT * .03, -uT * .02)).rg - .5;
+  vec2 r1 = texture(uRuf, p / 70. + uRF.xy).rg - .5, r2 = texture(uRuf, mat2(.8, .6, -.6, .8) * p / 53. + uRF.zw).rg - .5;
   vec3 n = normalize(vec3(-(N.xy + (r1 + r2) * .16), 1.));
   vec3 Ls = normalize(vec3(-.35, -.45, .82)), Hh = normalize(Ls + vec3(0., 0., 1.));
   float spec = pow(max(dot(n, Hh), 0.), 1400.) * 1.6;
@@ -902,7 +907,8 @@ let touched = [], reefWins = [];
 function stepSites(dt) {
   // (a window that covers the whole display is a maximised one: it grows no reef, so letting go of it shows the
   // lagoon as it was instead of a screen of rock dying back)
-  reefWins = wins.filter(w => w.alive && w.w * w.h < .9 * SW * SH); if (reefWins.length > 32) reefWins = reefWins.sort((a, b) => b.w * b.h - a.w * a.h).slice(0, 32);
+  const homeArea = w => { let best = 0, a = SW * SH; for (const f of Span.frames()) { const o = Math.max(0, Math.min(w.x + w.w, f[0] + f[2]) - Math.max(w.x, f[0])) * Math.max(0, Math.min(w.y + w.h, f[1] + f[3]) - Math.max(w.y, f[1])); if (o > best) { best = o; a = f[2] * f[3]; } } return a; };
+  reefWins = wins.filter(w => w.alive && w.w * w.h < .9 * homeArea(w)); if (reefWins.length > 32) reefWins = reefWins.sort((a, b) => b.w * b.h - a.w * a.h).slice(0, 32);
   // re-target only when a window has actually moved
   let key = ''; for (const w of reefWins) key += (w.x | 0) + ',' + (w.y | 0) + ',' + (w.w | 0) + ',' + (w.h | 0) + (w.sm ? 's' : '') + (w.qa ? (w.qa[1] | 0) + ',' + (w.qa[3] | 0) + ',' + (w.qa[5] | 0) + ',' + (w.qa[7] | 0) : '') + ';';   // (a card's corners: its turn)
   if (key !== siteKey) {
@@ -1025,6 +1031,17 @@ function inWindow(x, y, pad) { for (const c of wins) if (c.alive && !c.sm && x >
 /* ======================= fish ======================= */
 const KOI_NS = 18, KOI_U = 1.3, REEF_NS = 8, REEF_U = 1.25;
 let koi = [], koiOrder = [], schools = [], clowns = [], T = 0, TG = 0;   // TG: shader time, wrapped to keep float32 precision
+// (TG wraps every 16384 s, and the water jumped there, every 4.5 hours: the phases and drifts the shaders use are worked out
+// here in float64 from the unwrapped clock, each within its own period — 2π for a wave, 256 cells for the noise, 1 for the
+// ruffle texture — so the wrap moves nothing)
+function timeU(p) { const u = p.u, T2 = Span.secs(1e12), md = (v, m) => ((v % m) + m) % m, TAU = 6.283185307179586;
+  if (u.uT) gl.uniform1f(u.uT, TG);
+  if (u.uND) gl.uniform2f(u.uND, md(T2 * .03, 256), md(-T2 * .025, 256));
+  if (u.uNA) gl.uniform2f(u.uNA, md(T2 * .05, 256), md(-T2 * .04, 256));
+  if (u.uAP) gl.uniform3f(u.uAP, md(T2 * 1.1, TAU), md(T2 * 1.45, TAU), md(T2 * 1.9, TAU));
+  if (u.uSW) gl.uniform3f(u.uSW, md(T2 * 1.1, TAU), md(T2 * .67, TAU), md(T2 * 1.05, TAU));
+  if (u.uRF) gl.uniform4f(u.uRF, md(T2 * .035, 1), md(T2 * .026, 1), md(-T2 * .03, 1), md(T2 * .02, 1));
+  if (u.uCP) { const a = new Float32Array(10); for (let n = 0; n < 5; n++) { const m = 1 - 3.5 / (n + 1); a[n] = md((T2 * .32 + 23) * m, TAU); a[5 + n] = md((T2 * .26 + 11) * m, TAU); } gl.uniform1fv(u.uCP, a); } }
 function koiW(u) {          // half width as a fraction of length
   if (u <= 1) return .118 * (u < .16 ? .55 + .45 * Math.sqrt(u / .16) : u < .32 ? 1 : 1 - Math.pow((u - .32) / .68, 1.4) * .8);
   return .118 * (.2 + 1.25 * Math.pow((u - 1) / .3, .85));
@@ -1318,7 +1335,7 @@ function bindTex(p, list) {
   list.forEach(([nm, t], i) => { if (p.u[nm] !== undefined) { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(p.u[nm], i); } });
 }
 function common(p) {
-  gl.uniform2f(p.u.uRes, SW, SH); worldU(p); if (p.u.uT) gl.uniform1f(p.u.uT, TG);
+  gl.uniform2f(p.u.uRes, SW, SH); worldU(p); timeU(p);
   bindTex(p, [['uNrm', nrmTex], ['uLight', litTex], ['uShadow', shTex], ['uSand', sandTex], ['uA', atlasA], ['uNm', atlasN], ['uRuf', rufTex], ['uRock', rockTex], ['uGrow', grow[gi]]]);
 }
 const full = () => { gl.bindVertexArray(emptyVao); gl.drawArrays(gl.TRIANGLES, 0, 3); };
@@ -1358,12 +1375,12 @@ function render() {
   gl.viewport(0, 0, gw, gh);
   // surface slopes (ripples + swell)
   gl.bindFramebuffer(gl.FRAMEBUFFER, nrmF); gl.useProgram(NRM); bindTex(NRM, [['uRip', rip[ri]]]);
-  gl.uniform2f(NRM.u.uRes, SW, SH); worldU(NRM); gl.uniform2f(NRM.u.uRipTex, 1 / gw, 1 / gh); gl.uniform1f(NRM.u.uT, TG); gl.uniform1f(NRM.u.uRipK, .5); full();
+  gl.uniform2f(NRM.u.uRes, SW, SH); worldU(NRM); gl.uniform2f(NRM.u.uRipTex, 1 / gw, 1 / gh); timeU(NRM); gl.uniform1f(NRM.u.uRipK, .5); full();
   // shadows (max-blended): corals in red, fish in green
   gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, null);
   gl.bindFramebuffer(gl.FRAMEBUFFER, shF); gl.viewport(0, 0, gw, gh); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
   gl.enable(gl.BLEND); gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE);
-  gl.useProgram(CORAL); gl.uniform1i(CORAL.u.uMode, 1); gl.uniform2f(CORAL.u.uRes, SW, SH); gl.uniform2f(CORAL.u.uOff, 4 - OX, 6 - OY); if (CORAL.u.uT) gl.uniform1f(CORAL.u.uT, TG);
+  gl.useProgram(CORAL); gl.uniform1i(CORAL.u.uMode, 1); gl.uniform2f(CORAL.u.uRes, SW, SH); gl.uniform2f(CORAL.u.uOff, 4 - OX, 6 - OY); timeU(CORAL);
   bindTex(CORAL, [['uNrm', nrmTex], ['uLight', null], ['uShadow', null], ['uSand', null], ['uA', atlasA], ['uNm', atlasN]]);
   gl.bindVertexArray(cVao); gl.bindBuffer(gl.ARRAY_BUFFER, cBuf); gl.bufferData(gl.ARRAY_BUFFER, cArr.subarray(0, nC * 8), gl.DYNAMIC_DRAW);
   if (nC) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nC);
@@ -1374,7 +1391,7 @@ function render() {
   gl.blendEquation(gl.FUNC_ADD); gl.disable(gl.BLEND);
   // sunlight on the floor + soft shadows
   gl.bindFramebuffer(gl.FRAMEBUFFER, litF); gl.useProgram(LIGHT);
-  gl.uniform2f(LIGHT.u.uRes, SW, SH); worldU(LIGHT); gl.uniform1f(LIGHT.u.uT, TG); gl.uniform2f(LIGHT.u.uShTex, 1 / gw, 1 / gh);
+  gl.uniform2f(LIGHT.u.uRes, SW, SH); worldU(LIGHT); timeU(LIGHT); gl.uniform2f(LIGHT.u.uShTex, 1 / gw, 1 / gh);
   bindTex(LIGHT, [['uNrm', nrmTex], ['uShadow', shTex]]); full();
   // the lagoon
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, dw, dh);
@@ -1406,7 +1423,10 @@ function applyFish(dt) {
 /* ======================= loop ======================= */
 let running = false, lastT = 0, DT = 1 / 60, ripAcc = 0;
 function wake() { if (!running && !paused) { running = true; lastT = 0; requestAnimationFrame(loop); } }
-function loop(now) { try { loop0(now); } catch (e) { post('JSERR loop ' + e.message + ' ' + (e.stack || '').split('\n')[0]); running = false; setTimeout(wake, 1000); } }   // one bad frame mustn't freeze the reef
+let __errN = 0, __errAt = 0, __errUntil = 0;   // a frame error: reported (rate-limited), tried again after 1 s doubling to 30 s, forgiven after a clean minute
+const __errOK = () => { if (__errN && performance.now() - __errAt > 60000) __errN = 0; };
+const __errWait = e => { __errAt = performance.now(); const m = 'JSERR loop ' + (e && e.message) + ' ' + String((e && e.stack) || '').split('\n')[1]; if (window.__twReport) window.__twReport(m); else { try { webkit.messageHandlers.host.postMessage(m); } catch (_) { try { window.chrome.webview.postMessage(m); } catch (__) { } } } return Math.min(30000, 1000 * 2 ** Math.min(__errN++, 5)); };
+function loop(now) { try { loop0(now); __errOK(); } catch (e) { running = false; setTimeout(wake, __errWait(e)); } }   // one bad frame mustn't freeze the reef
 function loop0(now) {
   if (paused) { running = false; return; }
   if (lastT && now - lastT < 15.5) { requestAnimationFrame(loop); return; }
@@ -1425,7 +1445,14 @@ function loop0(now) {
 function build() { SW = innerWidth; SH = innerHeight; W = Span.uw; H = Span.uh; OX = Span.x; OY = Span.y; K = devicePixelRatio;
   walls = Span.gaps(); buildTargets(); }
 let deskKey = '';
-function rebuildWorld() { remote = null; build(); makeFloor(); paintSand(); makeSites(); makeFish(); siteKey = ''; instant = true; for (const sc of schools) sc.home = null; if (lastWinMsg) handle(lastWinMsg); }
+function keepFish(oldKoi, oldSchools) {
+  const inWorld = (x, y) => x > -20 && y > -20 && x < W + 20 && y < H + 20;
+  koi.forEach((k, i) => { const o = oldKoi[i]; if (o && inWorld(o.x, o.y)) Object.assign(k, { x: o.x, y: o.y, ang: o.ang, av: o.av, v: o.v, sp: o.sp, ph: o.ph, fin: o.fin, wob: o.wob, feed: o.feed, nib: o.nib, wake: o.wake, scare: o.scare, flee: o.flee }); });
+  schools.forEach((sc, j) => { const o = oldSchools[j]; if (!o || o.kind !== sc.kind) return; Object.assign(sc, { t: o.t, dir: o.dir, tx: o.tx, ty: o.ty, wx: o.wx });
+    sc.fish.forEach((f, i) => { const g = o.fish[i]; if (g && inWorld(g.x, g.y)) Object.assign(f, { x: g.x, y: g.y, vx: g.vx, vy: g.vy, ang: g.ang, ph: g.ph, sp: g.sp }); }); });
+  koiOrder = koi.slice().sort((a, b) => b.dz - a.dz);
+}
+function rebuildWorld() { remote = null; const oldKoi = koi, oldSchools = schools; build(); makeFloor(); paintSand(); makeSites(); makeFish(); keepFish(oldKoi, oldSchools); siteKey = ''; instant = true; for (const sc of schools) sc.home = null; if (lastWinMsg) handle(lastWinMsg); }
 let lastWinMsg = null;
 /* ======================= lily pads: one under each desktop icon ======================= */
 // drawn once (two shapes), then each pad is a picture the compositor turns gently; opaque green under the icon and its
@@ -1515,7 +1542,7 @@ function stripShape(w, q, l, t, r, b) {
   w.qn = []; for (const k of o) w.qn.push((q[k * 2] - l) / (r - l), (q[k * 2 + 1] - t) / (b - t));
 }
 const handle = m => {
-  if (m.t === 'pause') { paused = !!m.v; Span.paused(paused); if (!paused) wake(); return; }
+  if (m.t === 'pause') { paused = !!m.v; document.body.classList.toggle('paused', paused); Span.paused(paused); if (!paused) wake(); return; }
   if (m.t === 'desk') { const k = JSON.stringify([m.x, m.y, m.uw, m.uh, m.fr]); if (k === deskKey) return; deskKey = k; Span.desk(m); rebuildWorld(); return; }
   if (m.t === 'cursor') { const x = m.x / K + OX, y = m.y / K + OY; curAt(x, y, -1, m.w); Span.post('cur', { x, y, w: m.w ? 1 : 0 }); return; }   // (w: the pointer is over a window)
   if (m.t === 'cursorOff') { if (curFrom === -1) { cur.on = false; Span.post('curoff', {}); } return; }

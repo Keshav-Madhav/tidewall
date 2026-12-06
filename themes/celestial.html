@@ -48,7 +48,7 @@ let seed = 1;
 // where you are: the host passes the city of your time zone (from the system's time-zone table; no location permission)
 const SQ = new URLSearchParams(location.search);
 const SITE = { name: SQ.has('site') ? SQ.get('site') : 'Greenwich',   // (given but empty: where you are, with no town's name for it)
-  lat: parseFloat(SQ.get('lat')) || 51.48, lon: parseFloat(SQ.get('lon')) || 0,
+  lat: Number.isFinite(parseFloat(SQ.get('lat'))) ? parseFloat(SQ.get('lat')) : 51.48, lon: Number.isFinite(parseFloat(SQ.get('lon'))) ? parseFloat(SQ.get('lon')) : 0,   // (0 is a latitude: `|| 51.48` put the equator in London)
   tz: SQ.get('tz') || (SQ.get('lat') ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'Europe/London') };   // (no site given, as on the website: Greenwich's sky, so Greenwich's clock)
 const D2R = Math.PI / 180;
 let SKY = null;
@@ -597,7 +597,10 @@ function shootingStar() {
 /* ---------- loop: only while a black hole is moving, growing or fading ---------- */
 let running = false, lastT = 0, dirty = false;
 function wake() { if (!running && !paused) { running = true; lastT = 0; requestAnimationFrame(loop); } }
-function loop(now) { try { loop0(now); } catch (e) { running = false; try { webkit.messageHandlers.host.postMessage('JSERR loop ' + e.message); } catch (_) {} setTimeout(wake, 1000); } }
+let __errN = 0, __errAt = 0, __errUntil = 0;   // a frame error: reported (rate-limited), tried again after 1 s doubling to 30 s, forgiven after a clean minute
+const __errOK = () => { if (__errN && performance.now() - __errAt > 60000) __errN = 0; };
+const __errWait = e => { __errAt = performance.now(); const m = 'JSERR loop ' + (e && e.message) + ' ' + String((e && e.stack) || '').split('\n')[1]; if (window.__twReport) window.__twReport(m); else { try { webkit.messageHandlers.host.postMessage(m); } catch (_) { try { window.chrome.webview.postMessage(m); } catch (__) { } } } return Math.min(30000, 1000 * 2 ** Math.min(__errN++, 5)); };
+function loop(now) { try { loop0(now); __errOK(); } catch (e) { running = false; setTimeout(wake, __errWait(e)); } }
 function loop0(now) {
   if (paused) { running = false; return; }
   const dt = lastT ? Math.min((now - lastT) / 1000, .05) : 1 / 60; lastT = now; fpsEMA = fpsEMA ? fpsEMA * .95 + .05 / dt : 1 / dt;
@@ -622,7 +625,7 @@ function loop0(now) {
 }
 
 /* ---------- boot + host protocol ---------- */
-function build() { W = innerWidth; H = innerHeight; cv.width = Math.round(W * K); cv.height = Math.round(H * K); uploadSky(paintSky(), false); layoutNames('full'); render(); }
+function build() { W = innerWidth; H = innerHeight; K = devicePixelRatio; cv.width = Math.round(W * K); cv.height = Math.round(H * K); uploadSky(paintSky(), false); layoutNames('full'); render(); }
 loadSky().then(() => { const t0 = performance.now(); const c = paintSky(); fieldMs = Math.round(performance.now() - t0); uploadSky(c, true); layoutNames('full', 0, 1600); }).catch(e => { try { webkit.messageHandlers.host.postMessage('JSERR sky data ' + e); } catch (_) {} });
 // the sky turns: repaint for the new minute and cross-fade (≈0.25° of rotation per minute)
 setTimeout(function tickMinute() { if (!paused && SKY) newSky(); setTimeout(tickMinute, 60000 - Date.now() % 60000 + 50); }, 60000 - Date.now() % 60000 + 50);
