@@ -691,7 +691,8 @@ function drawSettings() {
   drawLive();
 }
 function drawLive() { const p = !!S.settings.paused; $('#liveDot').classList.toggle('off', p); $('#liveTxt').textContent = p ? 'Paused' : (S.displays.length > 1 ? `Live on ${S.displays.length} displays` : 'Live'); $('#pauseBtn').textContent = p ? 'Resume' : 'Pause'; }
-$('#pauseBtn').addEventListener('click', () => { S.settings.paused = !S.settings.paused; send({ t: 'set', key: 'paused', value: S.settings.paused }); drawSettings(); });
+$('#pauseBtn').addEventListener('click', e => { e.stopPropagation();   // (it sits in the Now card, whose click goes to Walls)
+  S.settings.paused = !S.settings.paused; send({ t: 'set', key: 'paused', value: S.settings.paused }); drawSettings(); });
 $('#reloadBtn').addEventListener('click', () => send({ t: 'reload' }));
 /* updates: the host sends S.update = { s: idle|checking|downloading|ready|current|failed, v, err, blocked, checked } */
 function drawUpdate() {
