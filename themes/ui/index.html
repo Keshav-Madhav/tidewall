@@ -420,6 +420,17 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const send = m => { try { webkit.messageHandlers.ui.postMessage(JSON.stringify(m)); } catch (_) { console.log('→host', m); } };
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/* A part of the page drawn again only when its HTML changes, and keyboard focus kept where it was (found again by the
+   focused element's id or first data-* attribute): state pushes arrive every few seconds and must never throw a
+   keyboard user's place away. Handlers for what's inside are on the containers, so they outlive a redraw. */
+function setHTML(el, html) {
+  if (el._html === html) return false;
+  const a = document.activeElement, inside = a && a !== el && el.contains(a);
+  const key = inside && (a.id ? ['id', a.id] : (x => x && [x.name, x.value])([...a.attributes].find(x => x.name.startsWith('data-'))));
+  el.innerHTML = html; el._html = html;
+  if (key) { const n = el.querySelector(`[${key[0]}="${CSS.escape(key[1])}"]`); if (n) n.focus({ preventScroll: true }); }
+  return true;
+}
 
 const WIN = () => S.platform === 'windows';
 let S = { current: 'inkmap', displays: [], settings: {}, variants: {}, seed: 1, version: '1.0' }, VARS = {}, sel = null, selDisp = null, filter = 'all';
@@ -447,13 +458,17 @@ const inUse = id => S.displays.length ? S.displays.some(d => d.theme === id) : S
 const shown = () => THEMES.filter(t => filter === 'all' || t.f.includes(filter));
 function drawGrid() {
   const list = shown();
-  $('#grid').innerHTML = list.length ? list.map(t => `<div class="card${t.id === sel ? ' sel' : ''}" data-id="${t.id}" tabindex="0" role="button" aria-label="${t.name}${inUse(t.id) ? ', in use' : ''}">
+  setHTML($('#grid'), list.length ? list.map(t => `<div class="card" data-id="${t.id}" tabindex="0" role="button" aria-label="${t.name}${inUse(t.id) ? ', in use' : ''}">
       <div class="th" style="background-image:url(thumbs/${t.id}.jpg)">${inUse(t.id) ? `<span class="badge"><span class="dot"></span>${S.displays.length > 1 ? (n => n === S.displays.length ? 'On all displays' : `On ${n} of ${S.displays.length}`)(S.displays.filter(d => d.theme === t.id).length) : 'In use'}</span>` : ''}</div>
       <div class="meta"><b>${t.name}</b><span><span class="c dot" style="width:6px;height:6px;box-shadow:none;background:${COST[t.cost][1]}"></span>${SHORT[t.cost]}</span></div></div>`).join('')
-    : '<div class="empty">No walls match.</div>';
-  $$('.card').forEach(c => { c.addEventListener('click', () => select(c.dataset.id)); c.addEventListener('dblclick', apply);
-    c.addEventListener('focus', () => { if (c.dataset.id !== sel) select(c.dataset.id); }); });   // Tab lands on a card: that's the one Return applies
+    : '<div class="empty">No walls match.</div>');
+  markCards();                                                          // (the chosen one is marked apart: choosing doesn't redraw the grid)
 }
+const markCards = () => $$('.card').forEach(c => c.classList.toggle('sel', c.dataset.id === sel));
+const cardOf = e => e.target.closest && e.target.closest('.card');
+$('#grid').addEventListener('click', e => { const c = cardOf(e); if (c) select(c.dataset.id); });
+$('#grid').addEventListener('dblclick', e => { if (cardOf(e)) apply(); });
+$('#grid').addEventListener('focusin', e => { const c = cardOf(e); if (c && c.dataset.id !== sel) select(c.dataset.id); });   // Tab lands on a card: that's the one Return applies
 $$('.chip').forEach(c => c.addEventListener('click', () => { filter = c.dataset.f; $$('.chip').forEach(x => x.classList.toggle('on', x === c)); drawGrid(); }));
 function drawNow() {
   const t = byId[mainTheme()]; if (!t) return;
@@ -464,17 +479,18 @@ function drawNow() {
   // one row per display; the displays of one spanning world share a row
   const ds = S.displays.slice().sort((a, b) => (b.main - a.main) || a.x - b.x), rows = [];
   for (const d of ds) { const w = d.world || [d.id]; if (w.length > 1 && rows.some(r => r.world.includes(d.id))) continue; rows.push({ d, world: w }); }
-  $('#nowList').innerHTML = '<small class="hd">Now showing</small>' + rows.map(({ d, world }) => { const th = byId[d.theme] || { name: d.theme }, n = world.length;
+  setHTML($('#nowList'), '<small class="hd">Now showing</small>' + rows.map(({ d, world }) => { const th = byId[d.theme] || { name: d.theme }, n = world.length;
     return `<button class="nrow" data-d="${d.id}" title="${esc(th.name)} on ${n > 1 ? world.map(id => esc(dname(S.displays.find(x => x.id === id) || d))).join(', ') : esc(dname(d))}"><span class="nth" style="background-image:url(thumbs/${esc(d.theme)}.jpg)"></span>
-      <span class="tx"><b>${esc(th.name)}</b><small>${n > 1 ? n + ' displays · one world' : esc(dname(d))}</small></span></button>`; }).join('');
-  $$('#nowList .nrow').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); const d = S.displays.find(x => String(x.id) === b.dataset.d); if (!d) return; go('themes'); setTarget(String(d.id)); select(d.theme); }));
+      <span class="tx"><b>${esc(th.name)}</b><small>${n > 1 ? n + ' displays · one world' : esc(dname(d))}</small></span></button>`; }).join(''));
 }
+$('#nowList').addEventListener('click', e => { const b = e.target.closest('.nrow'); if (!b) return; e.stopPropagation();
+  const d = S.displays.find(x => String(x.id) === b.dataset.d); if (!d) return; go('themes'); setTarget(String(d.id)); select(d.theme); });
 function select(id, keepPreview) {
   if (!byId[id]) return;
   sel = id; const t = byId[id];
-  $$('.card').forEach(c => c.classList.toggle('sel', c.dataset.id === id));
+  markCards();
   $('#dName').textContent = t.name; $('#dDesc').textContent = t.desc;
-  $('#dTags').innerHTML = `<span class="tag">${costTag(t.cost)}</span>` + t.tags.map(x => `<span class="tag">${esc(x)}</span>`).join('');
+  setHTML($('#dTags'), `<span class="tag">${costTag(t.cost)}</span>` + t.tags.map(x => `<span class="tag">${esc(x)}</span>`).join(''));
   drawVariants();
   drawTargets();
   updateStatus();
@@ -486,16 +502,16 @@ function drawVariants() {
   const cur = S.variants[sel] || spec.default;
   if (sel === 'lava') {          // colourways: swatches, oil and wax
     $('#varSel').style.display = 'none'; $('#varSw').style.display = '';
-    $('#varSw').innerHTML = spec.options.map(o => `<button data-v="${o.id}" title="${esc(o.name)}" class="${o.id === cur ? 'on' : ''}" style="background:${(LAVA[o.id] || ['#888'])[0]};--wax:${(LAVA[o.id] || ['', '#222'])[1]}"></button>`).join('');
-    $$('#varSw button').forEach(b => b.addEventListener('click', () => setVariant(b.dataset.v)));
+    setHTML($('#varSw'), spec.options.map(o => `<button data-v="${o.id}" title="${esc(o.name)}" class="${o.id === cur ? 'on' : ''}" style="background:${(LAVA[o.id] || ['#888'])[0]};--wax:${(LAVA[o.id] || ['', '#222'])[1]}"></button>`).join(''));
   } else {
     $('#varSw').style.display = 'none'; $('#varSel').style.display = '';
     const opt = o => `<option value="${o.id}"${o.id === cur ? ' selected' : ''}>${esc(o.name)}</option>`;
-    $('#varSel').innerHTML = spec.groups ? spec.groups.map(g => `<optgroup label="${esc(g.name)}">${g.options.map(opt).join('')}</optgroup>`).join('') : spec.options.map(opt).join('');
+    setHTML($('#varSel'), spec.groups ? spec.groups.map(g => `<optgroup label="${esc(g.name)}">${g.options.map(opt).join('')}</optgroup>`).join('') : spec.options.map(opt).join(''));
   }
 }
 function setVariant(v) { S.variants[sel] = v; send({ t: 'variant', theme: sel, id: v }); drawVariants(); loadPreview(); }
 $('#varSel').addEventListener('change', () => setVariant($('#varSel').value));
+$('#varSw').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setVariant(b.dataset.v); });
 /* where Set as Wallpaper sends the theme: every display, or one; the preview shows that display */
 let target = 'all';
 function where() { return S.displays.length > 1 && S.displays.some(d => String(d.id) === target) ? target : 'all'; }
@@ -505,22 +521,22 @@ function askDesk() { const d = targetDisp(); send({ t: 'desktop', display: d ? d
 function drawTargets() {
   const multi = S.displays.length > 1; $('#dispBox').style.display = multi ? '' : 'none'; if (!multi) return;
   const w = where(), ds = S.displays.slice().sort((a, b) => (b.main - a.main) || a.x - b.x);
-  $('#tgt').innerHTML = `<button data-t="all" class="${w === 'all' ? 'on' : ''}"><span class="all">${ds.map(() => '<i></i>').join('')}</span><span><b>All displays</b><small>${ds.length} displays</small></span></button>` +
-    ds.map(d => `<button data-t="${d.id}" class="${w === String(d.id) ? 'on' : ''}"><span class="nth" style="background-image:url(thumbs/${esc(d.theme)}.jpg)"></span><span><b>${esc(dname(d))}${d.main ? ' · main' : ''}</b><small>Now: ${esc((byId[d.theme] || { name: d.theme }).name)}</small></span></button>`).join('');
-  $$('#tgt button').forEach(b => b.addEventListener('click', () => setTarget(b.dataset.t)));
+  setHTML($('#tgt'), `<button data-t="all" class="${w === 'all' ? 'on' : ''}"><span class="all">${ds.map(() => '<i></i>').join('')}</span><span><b>All displays</b><small>${ds.length} displays</small></span></button>` +
+    ds.map(d => `<button data-t="${d.id}" class="${w === String(d.id) ? 'on' : ''}"><span class="nth" style="background-image:url(thumbs/${esc(d.theme)}.jpg)"></span><span><b>${esc(dname(d))}${d.main ? ' · main' : ''}</b><small>Now: ${esc((byId[d.theme] || { name: d.theme }).name)}</small></span></button>`).join(''));
   // a theme that spans: say how its world will look
   const spans = (S.spanThemes || []).includes(sel), n = w === 'all' ? ds.length : ds.filter(d => d.theme === sel || String(d.id) === w).length;
   const note = $('#worldNote'); note.hidden = !(spans && S.settings.spanWorlds !== false && n > 1);
-  note.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="4" width="6" height="8" rx="1.2"/><rect x="9" y="4" width="6" height="8" rx="1.2"/><path d="M5 8h6"/></svg>One world across ${n} displays`;
+  setHTML(note, `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="4" width="6" height="8" rx="1.2"/><rect x="9" y="4" width="6" height="8" rx="1.2"/><path d="M5 8h6"/></svg>One world across ${n} displays`);
 }
+$('#tgt').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setTarget(b.dataset.t); });
 function updateStatus() {
   const on = S.displays.filter(d => d.theme === sel), w = where();
   const all = S.displays.length && on.length === S.displays.length;
-  $('#dStatus').innerHTML = on.length ? `<span class="dot"></span>${all ? (S.displays.length > 1 ? 'On all your displays' : 'This is your wallpaper') : 'On ' + on.map(d => esc(dname(d))).join(', ')}` : '';
+  setHTML($('#dStatus'), on.length ? `<span class="dot"></span>${all ? (S.displays.length > 1 ? 'On all your displays' : 'This is your wallpaper') : 'On ' + on.map(d => esc(dname(d))).join(', ')}` : '');
   const done = w === 'all' ? all : on.some(d => String(d.id) === w);
   const b = $('#applyBtn'); b.classList.toggle('done', !!done);
   drawTargets();
-  b.innerHTML = done ? '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>In use' : 'Set as Wallpaper';
+  setHTML(b, done ? '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>In use' : 'Set as Wallpaper');
 }
 function apply() {
   if (!sel || $('#applyBtn').classList.contains('done')) return;
@@ -655,21 +671,21 @@ let rsz = 0; addEventListener('resize', () => { clearTimeout(rsz); rsz = setTime
 
 /* ======================= displays ======================= */
 function drawDesk() {
-  const box = $('#desk'), ds = S.displays; if (!ds.length) { box.innerHTML = ''; return; }
+  const box = $('#desk'), ds = S.displays; if (!ds.length) { setHTML(box, ''); return; }
   const x0 = Math.min(...ds.map(d => d.x)), y0 = Math.min(...ds.map(d => d.y)), x1 = Math.max(...ds.map(d => d.x + d.w)), y1 = Math.max(...ds.map(d => d.y + d.h));
   const bw = box.clientWidth - 60, bh = box.clientHeight - 60, k = Math.min(bw / (x1 - x0), bh / (y1 - y0)), ox = (box.clientWidth - (x1 - x0) * k) / 2, oy = (box.clientHeight - (y1 - y0) * k) / 2;
   if (selDisp == null || !ds.some(d => d.id === selDisp)) selDisp = (mainDisp() || ds[0]).id;
-  box.innerHTML = ds.map(d => `<div class="disp${d.id === selDisp ? ' sel' : ''}" data-id="${d.id}" style="left:${ox + (d.x - x0) * k + 3}px;top:${oy + (d.y - y0) * k + 3}px;width:${d.w * k - 6}px;height:${d.h * k - 6}px;background-image:url(thumbs/${esc(d.theme)}.jpg)">
-    ${d.main ? '<div class="menu-notch"></div>' : ''}${(d.world || []).length > 1 ? `<span class="world">One world · ${d.world.length}</span>` : ''}<div class="lbl" title="${esc(dname(d))} · ${byId[d.theme] ? byId[d.theme].name : esc(d.theme)}"><b>${esc(dname(d))}</b> · ${byId[d.theme] ? byId[d.theme].name : esc(d.theme)}</div></div>`).join('');
-  $$('.disp').forEach(el => el.addEventListener('click', () => { selDisp = +el.dataset.id; drawDesk(); }));
+  setHTML(box, ds.map(d => `<div class="disp${d.id === selDisp ? ' sel' : ''}" data-id="${d.id}" style="left:${ox + (d.x - x0) * k + 3}px;top:${oy + (d.y - y0) * k + 3}px;width:${d.w * k - 6}px;height:${d.h * k - 6}px;background-image:url(thumbs/${esc(d.theme)}.jpg)">
+    ${d.main ? '<div class="menu-notch"></div>' : ''}${(d.world || []).length > 1 ? `<span class="world">One world · ${d.world.length}</span>` : ''}<div class="lbl" title="${esc(dname(d))} · ${byId[d.theme] ? byId[d.theme].name : esc(d.theme)}"><b>${esc(dname(d))}</b> · ${byId[d.theme] ? byId[d.theme].name : esc(d.theme)}</div></div>`).join(''));
   const d = ds.find(x => x.id === selDisp);
   const others = (d.world || []).filter(id => id !== d.id).map(id => S.displays.find(x => x.id === id)).filter(Boolean);
   const curName = byId[S.current] ? byId[S.current].name : esc(S.current);
-  $('#dispPanel').innerHTML = `<div class="rowx"><div class="tx"><b>${esc(dname(d))}${d.main ? ' · main' : ''}</b><span>${d.own ? 'Has its own wall' : (d.main ? 'Shows the default wall' : 'Shows the main wall')} · ${Math.round(d.w)}×${Math.round(d.h)} pt${others.length ? ' · one world with ' + others.map(x => esc(dname(x))).join(', ') : ''}</span></div></div>
-    <div class="tpick"><button data-t="" class="def${d.own ? '' : ' on'}"><div class="th">${d.main ? 'Default' : 'Same as main'}<br>${curName}</div><span>${d.main ? 'Default' : 'Same as main'}</span></button>${THEMES.map(t => `<button data-t="${t.id}" class="${d.own && d.theme === t.id ? 'on' : ''}"><div class="th" style="background-image:url(thumbs/${t.id}.jpg)"></div><span>${t.name}</span></button>`).join('')}</div>`;
-  $$('#dispPanel .tpick button').forEach(b => b.addEventListener('click', () => { const v = b.dataset.t || null;
-    send({ t: 'applyDisplay', display: d.id, theme: v }); toast(`${dname(d)}: ${v ? byId[v].name : (d.main ? 'the default wall' : 'same as main')}`, v || S.current); }));
+  setHTML($('#dispPanel'), `<div class="rowx"><div class="tx"><b>${esc(dname(d))}${d.main ? ' · main' : ''}</b><span>${d.own ? 'Has its own wall' : (d.main ? 'Shows the default wall' : 'Shows the main wall')} · ${Math.round(d.w)}×${Math.round(d.h)} pt${others.length ? ' · one world with ' + others.map(x => esc(dname(x))).join(', ') : ''}</span></div></div>
+    <div class="tpick"><button data-t="" class="def${d.own ? '' : ' on'}"><div class="th">${d.main ? 'Default' : 'Same as main'}<br>${curName}</div><span>${d.main ? 'Default' : 'Same as main'}</span></button>${THEMES.map(t => `<button data-t="${t.id}" class="${d.own && d.theme === t.id ? 'on' : ''}"><div class="th" style="background-image:url(thumbs/${t.id}.jpg)"></div><span>${t.name}</span></button>`).join('')}</div>`);
 }
+$('#desk').addEventListener('click', e => { const el = e.target.closest('.disp'); if (el) { selDisp = +el.dataset.id; drawDesk(); } });
+$('#dispPanel').addEventListener('click', e => { const b = e.target.closest('.tpick button'), d = S.displays.find(x => x.id === selDisp); if (!b || !d) return;
+  const v = b.dataset.t || null; send({ t: 'applyDisplay', display: d.id, theme: v }); toast(`${dname(d)}: ${v ? byId[v].name : (d.main ? 'the default wall' : 'same as main')}`, v || S.current); });
 
 /* ======================= settings ======================= */
 function toggle(el) { const k = el.dataset.k, v = !el.classList.contains('on'); el.classList.toggle('on', v); el.setAttribute('aria-checked', String(v)); S.settings[k] = v; send({ t: 'set', key: k, value: v }); drawLive(); if (/^react|^deskIcons$/.test(k)) sendWins(false); }
@@ -684,15 +700,15 @@ function drawSettings() {
   // desktop icons: say so when macOS hasn't allowed it, and offer the way there
   const denied = S.settings.deskIcons && S.settings.deskIconsState === 'denied';
   if (WIN()) $('#iconsNote').textContent = 'Each wall keeps your desktop icons clear and readable.';
-  else $('#iconsNote').innerHTML = denied ? 'macOS hasn’t let Tidewall see Finder yet. <a href="#" id="iconsFix">Open Privacy &amp; Security ▸ Automation</a> and allow <b>Finder</b> under Tidewall.'
-    : 'Each wall keeps your desktop icons clear and readable. macOS asks you once to let Tidewall see where Finder puts them.';
-  const fix = $('#iconsFix'); if (fix) fix.addEventListener('click', e => { e.preventDefault(); send({ t: 'openAutomation' }); });
+  else setHTML($('#iconsNote'), denied ? 'macOS hasn’t let Tidewall see Finder yet. <a href="#" id="iconsFix">Open Privacy &amp; Security ▸ Automation</a> and allow <b>Finder</b> under Tidewall.'
+    : 'Each wall keeps your desktop icons clear and readable. macOS asks you once to let Tidewall see where Finder puts them.');
   $('#batNote').textContent = WIN() ? 'What the wallpaper does when your PC isn’t plugged in. Calmer draws at half the rate.' + (S.settings.onBattery ? ' Your PC is on battery now.' : '')
     : 'What the wallpaper does when your Mac isn’t plugged in (or is in Low Power Mode). Calmer draws at half the rate.' +
     (S.settings.onBattery ? ' Your Mac is on battery now.' : S.settings.lowPower ? ' Low Power Mode is on now.' : '');
   drawLive();
 }
 function drawLive() { const p = !!S.settings.paused; $('#liveDot').classList.toggle('off', p); $('#liveTxt').textContent = p ? 'Paused' : (S.displays.length > 1 ? `Live on ${S.displays.length} displays` : 'Live'); $('#pauseBtn').textContent = p ? 'Resume' : 'Pause'; }
+$('#iconsNote').addEventListener('click', e => { if (e.target.closest('#iconsFix')) { e.preventDefault(); send({ t: 'openAutomation' }); } });
 $('#pauseBtn').addEventListener('click', e => { e.stopPropagation();   // (it sits in the Now card, whose click goes to Walls)
   S.settings.paused = !S.settings.paused; send({ t: 'set', key: 'paused', value: S.settings.paused }); drawSettings(); });
 $('#reloadBtn').addEventListener('click', () => send({ t: 'reload' }));
@@ -730,16 +746,22 @@ function mdBlocks(md) {
   flush(); return out.join('');
 }
 function cmpVer(a, b) { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; }
+let notesDrawn = null;
 function drawNotes() {
   $('#newDot').hidden = !S.newNotes;
-  const secs = NOTES.split(/^## /m).slice(1).map(sec => { const nl = sec.indexOf('\n'); return { v: sec.slice(0, nl).replace(/[\[\]]/g, '').trim(), md: sec.slice(nl + 1) }; })
-    .filter(x => /^\d+(\.\d+)*$/.test(x.v) && cmpVer(x.v, S.version) <= 0);   // never notes for a version you don't have yet
-  $('#wnList').innerHTML = secs.length ? secs.map((x, i) => `<div class="wn-ver"><h2>Version ${esc(x.v)}</h2>${i === 0 ? '<span class="tag">You have this</span>' : ''}${S.notesSeen && cmpVer(x.v, S.notesSeen) > 0 ? '<span class="tag" style="color:var(--accent)">New</span>' : ''}</div><div class="wn-body">${mdBlocks(x.md)}</div>`).join('')
-    : '<div class="sub">No release notes in this build.</div>';
+  // the whole changelog (~40 KB) is rendered again only when it, your version or the last version you read changes,
+  // not on every state push
+  const key = [S.version, S.notesSeen, NOTES];
+  if (!notesDrawn || key.some((v, i) => v !== notesDrawn[i])) { notesDrawn = key;
+    const secs = NOTES.split(/^## /m).slice(1).map(sec => { const nl = sec.indexOf('\n'); return { v: sec.slice(0, nl).replace(/[\[\]]/g, '').trim(), md: sec.slice(nl + 1) }; })
+      .filter(x => /^\d+(\.\d+)*$/.test(x.v) && cmpVer(x.v, S.version) <= 0);   // never notes for a version you don't have yet
+    $('#wnList').innerHTML = secs.length ? secs.map((x, i) => `<div class="wn-ver"><h2>Version ${esc(x.v)}</h2>${i === 0 ? '<span class="tag">You have this</span>' : ''}${S.notesSeen && cmpVer(x.v, S.notesSeen) > 0 ? '<span class="tag" style="color:var(--accent)">New</span>' : ''}</div><div class="wn-body">${mdBlocks(x.md)}</div>`).join('')
+      : '<div class="sub">No release notes in this build.</div>';
+  }
   const u = S.update || {};
-  $('#wnReady').innerHTML = u.s === 'ready' ? `<div class="wn-ready"><div class="row"><div><b>Tidewall ${esc(u.v)} is ready</b><div class="sub">${u.blocked ? esc(u.blocked) : 'It installs in a few seconds and reopens.'}</div></div><button class="btn primary" id="wnInstall">${u.blocked ? 'Download…' : 'Restart to Update'}</button></div>${u.notes ? `<div class="wn-body" style="margin-top:10px">${mdBlocks(u.notes)}</div>` : ''}</div>` : '';
-  const b = $('#wnInstall'); if (b) b.addEventListener('click', () => send({ t: 'installUpdate' }));
+  setHTML($('#wnReady'), u.s === 'ready' ? `<div class="wn-ready"><div class="row"><div><b>Tidewall ${esc(u.v)} is ready</b><div class="sub">${u.blocked ? esc(u.blocked) : 'It installs in a few seconds and reopens.'}</div></div><button class="btn primary" id="wnInstall">${u.blocked ? 'Download…' : 'Restart to Update'}</button></div>${u.notes ? `<div class="wn-body" style="margin-top:10px">${mdBlocks(u.notes)}</div>` : ''}</div>` : '');
 }
+$('#wnReady').addEventListener('click', e => { if (e.target.closest('#wnInstall')) send({ t: 'installUpdate' }); });
 function markNotesSeen() { if (S.newNotes) { S.newNotes = false; S.notesSeen = S.version; send({ t: 'notesSeen' }); $('#newDot').hidden = true; } }
 
 /* ======================= from the host ======================= */
