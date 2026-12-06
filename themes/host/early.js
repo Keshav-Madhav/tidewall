@@ -80,8 +80,23 @@
     addEventListener: (t, f) => { if (t === 'message') listeners.push(f); },
     removeEventListener: () => {},
   };
-  window.__hostSend = s => { for (const f of listeners) f({ data: s }); };
-  addEventListener('error', e => post('JSERR ' + e.message + ' ' + (e.filename || '').split('/').pop() + ':' + e.lineno));
+  // Errors reach the host's log, but a wall stuck on a repeatable one must not fill it: the same message at most once a
+  // minute (then how many times it came meanwhile), and no more than 20 different ones a minute. Walls report theirs
+  // through window.__twReport as well.
+  const seen = new Map(); let minute = 0, inMinute = 0;
+  const report = msg => {
+    const now = Date.now(), k = String(msg).slice(0, 200), s0 = seen.get(k);
+    if (now - minute > 60000) { minute = now; inMinute = 0; }
+    if (s0 && now - s0.at < 60000) { s0.n++; return; }
+    if (++inMinute > 20) return;
+    seen.set(k, { at: now, n: 0 }); if (seen.size > 200) seen.delete(seen.keys().next().value);
+    try { post(s0 && s0.n ? `${msg} (and ${s0.n} more like it in the last minute)` : String(msg)); } catch (_) { }
+  };
+  window.__twReport = report;
+  // (each listener on its own: one that throws on a message must not keep the others, or the rest of the host's batch, from theirs)
+  window.__hostSend = s => { for (const f of listeners) { try { f({ data: s }); } catch (err) { report('JSERR handle ' + (err && err.message) + ' ' + String((err && err.stack) || '').split('\n')[1]); } } };
+  addEventListener('error', e => report('JSERR ' + e.message + ' ' + (e.filename || '').split('/').pop() + ':' + e.lineno));
+  addEventListener('unhandledrejection', e => report('JSERR async ' + ((e.reason && (e.reason.message || e.reason)) || 'rejected')));
   window.__opaque = HOST.opaque;
   if (HOST.profile) window.__prof = { n: 0, ms: 0, t0: performance.now() };
 
@@ -141,7 +156,7 @@
 
   const deliver = window.__hostSend;
   window.__hostSend = s => {
-    if (s.startsWith('{"t":"pace"')) { paceK = +JSON.parse(s).k || 1; return; }
+    if (s.startsWith('{"t":"pace"')) { try { paceK = +JSON.parse(s).k || 1; } catch (_) { } return; }
     const pointer = s.startsWith('{"t":"cursor"') && s.charCodeAt(13) === 44;   // {"t":"cursor", (not cursorOff)
     if (s.startsWith('{"t":"dicons"')) window.__dicons = s;                     // read by the bench probes
     if (pointer) window.__twOver = s.indexOf('"w":1') >= 0;                     // over a window, not the wallpaper
@@ -165,10 +180,14 @@
     for (const [id, tick] of sleeping) { clearTimeout(id); raf(tick); }
     sleeping.clear();
   }
+  let rafSeq = 0; const pending = new Set(), cancelled = new Set();
+  window.cancelAnimationFrame = id => { if (pending.delete(id)) cancelled.add(id); };
   window.requestAnimationFrame = cb => {
-    const wait = due - performance.now() - 6;
+    const id = ++rafSeq, wait = due - performance.now() - 6; pending.add(id);
     if (wait > 4) sleep(tick, wait); else raf(tick);
+    return id;
     function tick(t) {
+    if (cancelled.has(id)) { cancelled.delete(id); return; }
     if (t !== lastT) {
       lastT = t;
       const step = paceK * 1000 / rateNow();
@@ -180,6 +199,7 @@
       if (wait > 4) sleep(tick, wait); else raf(tick);
       return;
     }
+    pending.delete(id);
     if (!window.__prof) return cb(t);
     const start = performance.now();
     cb(t);
