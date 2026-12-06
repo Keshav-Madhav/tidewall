@@ -351,6 +351,11 @@ internal sealed class TidewallApp : ApplicationContext
         {
             settings = new SettingsWindow(this, page);
             settings.FormClosed += (_, _) => settings = null;   // closed: it and its preview let go of everything
+            // the walls keep clear of Tidewall's own window too, as on the Mac (the tracker skips this process's windows
+            // unless they're named here)
+            var own = settings; var handle = IntPtr.Zero;
+            own.HandleCreated += (_, _) => { handle = own.Handle; tracker.OwnWindows.Add(handle); tracker.Look(); };
+            own.HandleDestroyed += (_, _) => { tracker.OwnWindows.Remove(handle); tracker.Look(); };
             settings.Show();
         }
         else
