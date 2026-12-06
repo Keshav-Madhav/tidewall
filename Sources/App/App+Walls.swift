@@ -27,6 +27,7 @@ extension App {
     } else {
       zeroIDSince = nil
     }
+    Cfg.displaysChanged()
     let ids = Set(NSScreen.screens.map { $0.displayID }).subtracting([0])
     for (id, still) in stills where !ids.contains(id) {   // a display unplugged while away
       still.close()

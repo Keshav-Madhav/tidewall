@@ -75,9 +75,54 @@ enum Cfg {
     }
   }
 
-  static func theme(for id: CGDirectDisplayID) -> String { themeOverride ?? d.string(forKey: "theme.display.\(id)") ?? theme }
+  static func theme(for id: CGDirectDisplayID) -> String { themeOverride ?? ownTheme(id) ?? theme }
 
-  static func setTheme(_ t: String?, for id: CGDirectDisplayID) { d.set(t, forKey: "theme.display.\(id)") }
+  /// A display's own theme, if it has one.
+  static func ownTheme(_ id: CGDirectDisplayID) -> String? {
+    let key = displayKey(id)
+    if let t = d.string(forKey: "theme.display.\(key)") { return t }
+    return key == "\(id)" ? nil : adoptIDKeyedTheme(id, key)
+  }
+
+  static func hasOwnTheme(_ id: CGDirectDisplayID) -> Bool { ownTheme(id) != nil }
+
+  static func setTheme(_ t: String?, for id: CGDirectDisplayID) {
+    let key = displayKey(id)
+    d.set(t, forKey: "theme.display.\(key)")
+    if key != "\(id)" { d.removeObject(forKey: "theme.display.\(id)") }
+  }
+
+  /// What a display's own theme is kept under: its UUID. Its CGDirectDisplayID (the key up to 1.6.0) can change when
+  /// it's plugged in again or the Mac restarts, and its choice then went to another screen or was lost. Pretend displays
+  /// (and id 0, which a screen reports for a moment while displays reconfigure) keep the id.
+  static func displayKey(_ id: CGDirectDisplayID) -> String {
+    if let k = displayKeys[id] { return k }
+    let uuid = id == 0 ? nil : CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue()
+    let k = uuid.map { CFUUIDCreateString(nil, $0) as String } ?? "\(id)"
+    displayKeys[id] = k
+    return k
+  }
+  private static var displayKeys: [CGDirectDisplayID: String] = [:]
+
+  /// The displays changed (ids may now name other screens): each connected one's theme kept by id moves to its UUID.
+  /// (Kept by the id of a display that isn't connected, it moves the first time that display is seen.)
+  static func displaysChanged() {
+    displayKeys = [:]
+    for s in NSScreen.screens where s.displayID != 0 {
+      let id = s.displayID, key = displayKey(id)
+      guard key != "\(id)" else { continue }
+      if d.string(forKey: "theme.display.\(key)") == nil { _ = adoptIDKeyedTheme(id, key) } else { d.removeObject(forKey: "theme.display.\(id)") }
+    }
+  }
+
+  /// A theme kept under the display's id (up to 1.6.0) moves to its UUID; under both, the UUID's wins.
+  private static func adoptIDKeyedTheme(_ id: CGDirectDisplayID, _ key: String) -> String? {
+    guard let old = d.string(forKey: "theme.display.\(id)") else { return nil }
+    d.removeObject(forKey: "theme.display.\(id)")
+    d.set(old, forKey: "theme.display.\(key)")
+    log("display \(id): its own theme is kept under its UUID now")
+    return old
+  }
 
   static func clearDisplayThemes() {
     for k in d.dictionaryRepresentation().keys where k.hasPrefix("theme.display.") {

@@ -61,7 +61,7 @@ extension AppWindow {
     NSScreen.screens.map { s -> [String: Any] in
       let f = s.cgFrame, id = s.displayID
       return ["id": Int(id), "name": s.localizedName, "x": f.minX, "y": f.minY, "w": f.width, "h": f.height,
-              "theme": Cfg.theme(for: id), "own": hasOwnTheme(id), "main": s == NSScreen.screens.first,
+              "theme": Cfg.theme(for: id), "own": Cfg.hasOwnTheme(id), "main": s == NSScreen.screens.first,
               "world": Cfg.world(of: id).map { Int($0.displayID) }]
     }
   }
@@ -75,11 +75,9 @@ extension AppWindow {
       let world = spans ? ids.filter { Cfg.theme(for: $0) == t }.map { Int($0) } : [Int(id)]
       return ["id": Int(id), "name": id == main ? "Built-in Retina Display" : "Monitor \(id - 1000)",
               "x": f.minX, "y": f.minY, "w": f.width, "h": f.height, "theme": t,
-              "own": hasOwnTheme(id), "main": id == main, "world": world]
+              "own": Cfg.hasOwnTheme(id), "main": id == main, "world": world]
     }
   }
-
-  private func hasOwnTheme(_ id: CGDirectDisplayID) -> Bool { Cfg.d.string(forKey: "theme.display.\(id)") != nil }
 
   /// A display (the main one by default) and what's on it now, so the preview shows your own desktop.
   private func desktopJSON(display: CGDirectDisplayID? = nil) -> String {

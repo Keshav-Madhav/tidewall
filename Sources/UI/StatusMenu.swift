@@ -155,12 +155,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
   private func addThemeMenus(to m: NSMenu) {
     let screens = NSScreen.screens
     let several = screens.count > 1
-    let hasOwnTheme = { (id: CGDirectDisplayID) in Cfg.d.string(forKey: "theme.display.\(id)") != nil }
 
     if several {
       let names = displayNames()
       for s in screens {
-        let id = s.displayID, own = hasOwnTheme(id)
+        let id = s.displayID, own = Cfg.hasOwnTheme(id)
         let pick = { [unowned self] (theme: String?) in
           Cfg.setTheme(theme, for: id)
           app.reloadWall(id)
@@ -176,7 +175,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     // the main theme, on every display (choosing it clears any per-display themes)
     let showing = Set(screens.map { Cfg.theme(for: $0.displayID) })
-    let anyOwn = screens.contains { hasOwnTheme($0.displayID) }
+    let anyOwn = screens.contains { Cfg.hasOwnTheme($0.displayID) }
     let choices: [Choice] = Cfg.themes.map { (id, label) in
       (label, several ? Cfg.theme == id && !anyOwn : showing.contains(id), { [unowned self] in
         Cfg.clearDisplayThemes()
