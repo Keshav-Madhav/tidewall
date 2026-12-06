@@ -49,6 +49,8 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
   private var lastSent = Sent()
   private var lastLayout: (rects: [CGRect], owners: [String], pause: Bool)?
   private var pending: (() -> Void)?
+  /// Until then a paused page runs on, redrawing after a resize (redrawIfPaused).
+  private var redrawUntil = 0.0
   /// A theme that ignores the pointer says so ("nocursor"): no 120 Hz messages for it.
   private(set) var wantsCursor = true
   private var wasOverWindow = false
@@ -219,8 +221,10 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
   /// A paused page whose screen changed size has had its canvas cleared by the resize and won't draw until it's resumed
   /// (a black or half-blank screen, which the away still could then capture): let it run a moment to redraw, then pause.
+  /// Meanwhile `update` doesn't pause it (the window watch's next look, within 2 s, paused it again mid-redraw).
   func redrawIfPaused() {
     guard paused == true else { return }
+    redrawUntil = ProcessInfo.processInfo.systemUptime + 1.5
     setPaused(false)
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
       guard let self, lastLayout?.pause == true, paused == false else { return }
@@ -231,12 +235,14 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
   // MARK: windows
 
   /// The windows over this screen (CG global points) and their owners' names; `live`: your hand is on one of them.
-  func update(rects: [CGRect], owners: [String], live: Bool, pause: Bool) {
-    lastLayout = (rects, owners, pause)
+  func update(rects: [CGRect], owners: [String], live: Bool, pause wantsPause: Bool) {
+    lastLayout = (rects, owners, wantsPause)
     guard ready else {
-      pending = { [weak self] in self?.update(rects: rects, owners: owners, live: live, pause: pause) }
+      pending = { [weak self] in self?.update(rects: rects, owners: owners, live: live, pause: wantsPause) }
       return
     }
+    // let run to redraw after a resize (redrawIfPaused): it pauses when that's done, not now
+    let pause = wantsPause && ProcessInfo.processInfo.systemUptime >= redrawUntil
     // A page paused before it ever laid out (relaunched while paused, or a theme changed while paused) lays out around
     // your windows once, draws, and only then pauses: otherwise it would freeze a scene that ignores them.
     let firstLayout = lastSent.windows.isEmpty
