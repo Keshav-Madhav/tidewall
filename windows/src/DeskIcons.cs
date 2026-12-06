@@ -45,8 +45,13 @@ internal sealed class DeskIcons : IDisposable
         Read();
     }
 
-    /// Paused, locked or away: no need to look.
-    public bool Resting { get => !timer.Enabled; set { timer.Enabled = !value; if (!value) Read(); } }
+    /// Paused, locked or away: no need to look. (Set on every window change: only a change of it does anything, or a
+    /// window drag asked Explorer for its icons up to 120 times a second.)
+    public bool Resting
+    {
+        get => !timer.Enabled;
+        set { if (value == !timer.Enabled) return; timer.Enabled = !value; if (!value) Read(); }
+    }
 
     public void Read()
     {
