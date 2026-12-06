@@ -521,7 +521,7 @@ Span.on('walk', m => { if (Span.leader() || paused) return;
   if (m.me && me) me.move(m.me[0], m.me[1]);
   m.s.forEach((q, i) => { const st = strangers[i]; if (q && st) { st.p = { x: q[0], y: q[1] }; st.w.move(q[0], q[1]); } }); });
 // strangers: they walk the streets, turning onto the nearest connecting street at each end
-const strangers = [];
+const strangers = []; let strangersTimer = 0, walkTick = null;   // (their walk: see startStrangers)
 function nearestOnRoads(p, skip) {
   let best = null, bd = 1e9;
   for (const r of roads) { if (r === skip) continue; for (let i = 0; i < r.length; i++) { const d = Math.hypot(r[i][0] - p.x, r[i][1] - p.y); if (d < bd) { bd = d; best = { r, i }; } } }
@@ -541,7 +541,8 @@ function startStrangers(seed) {
   const R = rng(seed);
   for (let i = 0; i < 4; i++) strangers.push({ w: new Walker(personName(R), INK, { stride: 28 }), v: 10 + R() * 6, R: rng(seed + i + 1), p: null, route: null });
   let last = performance.now();
-  setInterval(() => {
+  // (a 10 Hz walk that stops while the wall is paused and starts again on resume: it woke the page ten times a second through every pause)
+  walkTick = () => { strangersTimer = paused ? 0 : setTimeout(walkTick, 100);
     const now = performance.now(), dt = Math.min((now - last) / 1000, .2); last = now;
     if (paused || !roads.length || (Span.world && !Span.leader())) return;   // one world: the leader walks them
     for (const s of strangers) {
@@ -577,7 +578,7 @@ function startStrangers(seed) {
       s.w.move(s.p.x, s.p.y);
     }
     sendWalk();
-  }, 100);
+  }; strangersTimer = setTimeout(walkTick, 100);
 }
 
 /* ---------- boot + host protocol ---------- */
@@ -600,7 +601,7 @@ function cursorAt(x, y) {
 }
 Span.on('cur', m => cursorAt(m.x, m.y));
 const handle0 = m => {
-  if (m.t === 'pause') { paused = !!m.v; Span.paused(paused); if (!paused) wake(); return; }
+  if (m.t === 'pause') { paused = !!m.v; Span.paused(paused); if (!paused) { wake(); if (!strangersTimer && walkTick) strangersTimer = setTimeout(walkTick, 100); } return; }
   if (m.t === 'desk') { const dk = [m.x, m.y, m.w, m.h, JSON.stringify(m.fr || [])].join('|'); if (dk === deskKey) return; deskKey = dk;
     Span.desk(m); OX = Span.x; OY = Span.y; deskI = Span.world ? 0 : m.i | 0;      // one world: every display grows the same town
     if (booted && meSeed != null) { citySeed = ((meSeed >>> 0) ^ Math.imul(deskI, 0x9E3779B9)) >>> 0 || 1; layoutKey = ''; size(); worker.postMessage(paperMsg()); grow(); }

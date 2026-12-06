@@ -1159,7 +1159,7 @@ function resize() {
   FA = FB = null;
 }
 resize(); drawCompass();
-addEventListener('resize', () => { resize(); commit(true); });
+addEventListener('resize', () => { const had = !!(FB && laid); resize(); if (had) refresh(); else commit(true); });   // (a resize kept the land, laid again at the new size: it vanished and grew back over 2 s)
 
 /* ---------- host protocol (Deskland-compatible + 'cursor') ---------- */
 let winKey = '', quadKey = '0', liveAt = -1e9, deskKey = '', lastIcons = null, lastWinsMsg = null, curFrom = -1, deskIc = [];

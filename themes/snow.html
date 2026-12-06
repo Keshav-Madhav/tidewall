@@ -260,12 +260,20 @@ function stepWins(dt) {
 /* ---------- 3. snow: flakes, clumps, drifts ---------- */
 const flakes = [], clumps = [];
 let ground = new Float32Array(1), wind = 0, windT = 0;
+let flakesW = 0, flakesH = 0;
 function makeFlakes() {
+  // (a resize keeps the snow: flakes in the air carry on, scaled to the new size, and the bank that has built up is
+  // resampled to the new width; both started again from nothing, every flake jumping and the bank dropping back)
+  const oldF = flakes.slice(), oldG = ground, ow = flakesW, oh = flakesH; flakesW = W; flakesH = H;
   flakes.length = 0; const R = rng(9), n = Math.round(W * H / 1500);
   for (let i = 0; i < n; i++) { const layer = R() < .45 ? 0 : R() < .65 ? 1 : 2;
     if (layer === 0 && R() < .45) continue;                                // (far flakes thinned: a cleaner sky)
     flakes.push({ x: R() * W, y: R() * H, layer, size: [1.2, 2.1, 3.4][layer] * (.7 + R() * .7), v: [22, 38, 60][layer] * (.75 + R() * .5), ph: R() * 6.28, sw: .6 + R() * 1.4, a: [.45, .7, .9][layer] }); }
   ground = new Float32Array(Math.ceil(W / COL) + 1); for (let i = 0; i < ground.length; i++) ground[i] = 10 + 14 * vnoise(i * .03, 7);
+  if (oldF.length && ow > 0 && oh > 0) {
+    oldF.forEach((f, i) => { if (i < flakes.length) Object.assign(flakes[i], { x: f.x * W / ow, y: f.y * H / oh }); });
+    if (oldG.length > 1) for (let i = 0; i < ground.length; i++) { const u = i / Math.max(1, ground.length - 1) * (oldG.length - 1), j = Math.floor(u), f = u - j; ground[i] = oldG[j] * (1 - f) + (oldG[Math.min(j + 1, oldG.length - 1)]) * f; }
+  }
 }
 function respawn(f) { f.y = -10 - Math.random() * 40; f.x = Math.random() * (W + 200) - 100; }
 // lay snow onto a profile around column i (a little spread, so it builds rounded)

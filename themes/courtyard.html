@@ -856,6 +856,7 @@ function build() {
   gl.uniform2f(FLOOR.u.uCss, W, H); gl.uniform1f(FLOOR.u.uS, fw / W); gl.uniform1f(FLOOR.u.uWB, L.WB); gl.uniform1f(FLOOR.u.uBand, L.BAND); gl.uniform1f(FLOOR.u.uTile, L.TILE);
   gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   const [A, B] = paintProps(); T.props = texOf(0, 0, { src: A, premul: true }); T.propsH = texOf(0, 0, { src: B });
+  A.width = A.height = B.width = B.height = 0;   // (uploaded: their full-size backing stores freed now, not whenever the collector came by: ~66 MB a build on a 5K display)
   T.leaf = texOf(0, 0, { src: paintLeaves(LEAF_N), mip: true });
   SS = (Q.sim < 1 ? .75 : 1); SW = Math.max(1, Math.round(W * SS)); SHh = Math.max(1, Math.round(H * SS));   // one texel a point (two device pixels), smoothed up by a cubic filter
   T.shade = HALF ? halfTex(SW, SHh) : texOf(SW, SHh);

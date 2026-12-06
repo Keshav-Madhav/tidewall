@@ -52,6 +52,8 @@
     box-shadow: 0 1px 0 rgba(255,255,255,.7) inset, 0 7px 10px -2px rgba(35,20,8,.32), 0 2px 3px rgba(35,20,8,.25); }
   .plate.sm .m, .plate.rail .m { display: none; }
   .plate.rail .a { font-size: 7px; } .plate.rail .t { font-size: 9px; margin-top: 0; -webkit-line-clamp: 1; }
+  /* a widget's stand changing (a plinth to a shelf when a window passes under it): the old fades as the new comes up */
+  .stand-in { opacity: 0; } .plinth, .floorshadow, .shelf { transition: opacity .45s ease; }
   .soft { position: absolute; border-radius: 22px; box-shadow: 0 2px 4px rgba(0,0,0,.18), 4px 12px 26px rgba(35,20,8,.26); transition: all .6s ease; }
   .frame.win { transition: opacity .35s ease; }                        /* your windows' frames come and go with the window, never pop */
   .hung { transition: left 1.6s cubic-bezier(.45,0,.25,1), top 1.6s cubic-bezier(.45,0,.25,1), opacity 1.2s ease, transform 1.2s ease; }
@@ -298,7 +300,9 @@ function standWidgets(widgets, all) {
   const key = JSON.stringify([widgets.map(t => [t.x, t.y, t.w, t.h, all.some(o => o !== t && hit([o.x, o.y, o.x + o.w, o.y + o.h], [column(t)]))]), FR, W, H]);
   if (key === standKey) return;                                        // the same stands as now: they stay up
   standKey = key;
-  for (const s of stands) if (!s.icon) s.els.forEach(e => e.remove()); stands = stands.filter(s => s.icon);   // (the icon shelves stay up: shelveIcons keeps them)
+  for (const s of stands) if (!s.icon) s.els.forEach(e => { if (e.classList.contains('soft')) return e.remove(); e.style.opacity = '0'; setTimeout(() => e.remove(), 500); });   // (they faded out rather than vanishing in a frame)
+  stands = stands.filter(s => s.icon);   // (the icon shelves stay up: shelveIcons keeps them)
+  const fresh = [];
   for (const t of widgets) {
     const WF = frameOf([t.x, t.y, t.x + t.w, t.y + t.h]), low = !WF || WF[1] + WF[3] >= H - 2, floorY = low ? H * .978 : -1e9;   // plinths stand on the floor, which only the lowest displays show
     const pw = t.w * 1.08, k = pw / PL.size[0], top = t.y + t.h - 3 - PL.front * k, colX0 = t.x + t.w / 2 - pw / 2, col = [colX0, t.y + t.h + 2, colX0 + pw, floorY];
@@ -319,7 +323,9 @@ function standWidgets(widgets, all) {
       els.push(e); stands.push({ els, box: [t.x + t.w / 2 - sw / 2, t.y + t.h - 4, t.x + t.w / 2 + sw / 2, t.y + t.h + 14] });
     }
     const sh = $('div', 'soft', L.shadow); Object.assign(sh.style, { left: t.x + 'px', top: t.y + 'px', width: t.w + 'px', height: t.h + 'px' }); els.push(sh);
+    for (const e of els) if (!e.classList.contains('soft')) { e.classList.add('stand-in'); fresh.push(e); }
   }
+  requestAnimationFrame(() => requestAnimationFrame(() => { for (const e of fresh) e.classList.remove('stand-in'); }));   // (and the new ones come up)
 }
 // how wide a window's frame can be without running into its neighbours: frames share a gap between two windows,
 // and stop short of widgets, stands and the Stage Manager niche
