@@ -146,11 +146,13 @@ internal sealed partial class TidewallApp : ApplicationContext
     }
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(uint pid);
 
-    public static Icon AppIcon()
+    /// The app's icon: one, shared by the tray and the window (a new one for every opening of the window was never freed).
+    public static Icon AppIcon() => appIcon.Value;
+    static readonly Lazy<Icon> appIcon = new(() =>
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Tidewall.ico");
         return File.Exists(path) ? new Icon(path) : SystemIcons.Application;
-    }
+    });
 
     // MARK: walls (their lives: TidewallApp.Walls.cs)
 
@@ -356,10 +358,12 @@ internal sealed partial class TidewallApp : ApplicationContext
         return it;
     }
 
+    Font? boldFont;
+
     void RebuildMenu()
     {
         var menu = new ContextMenuStrip();
-        var bold = new Font(menu.Font, FontStyle.Bold);
+        var bold = boldFont ??= new Font(menu.Font, FontStyle.Bold);   // (one for good: a menu's items don't free their fonts)
         // notices: what's new, an update
         if (Config.HasNewNotes)
         {

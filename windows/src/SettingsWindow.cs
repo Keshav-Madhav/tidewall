@@ -37,7 +37,7 @@ internal sealed class SettingsWindow : Form
         Icon = TidewallApp.AppIcon();
         Controls.Add(web);
         usageTimer.Tick += (_, _) => PushUsage();
-        FormClosed += (_, _) => { usageTimer.Dispose(); web.Dispose(); };
+        FormClosed += (_, _) => { usageTimer.Dispose(); usage.Dispose(); web.Dispose(); };
         _ = Start();
     }
 
