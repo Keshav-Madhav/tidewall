@@ -243,6 +243,9 @@ internal sealed partial class TidewallApp
         return true;
     }
 
+    /// Tests: the desktop layer the walls are in now.
+    internal DesktopLayer.Host? Layer => layer;
+
     /// One wall made again (its still picture replaced by the live page, or a new theme or variant).
     void ReplaceWall(Wallpaper old, string why = "uncovered") => SlotOf(old)?.Replace(why);
 }
