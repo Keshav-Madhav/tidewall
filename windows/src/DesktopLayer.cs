@@ -35,21 +35,26 @@ internal static class DesktopLayer
 
     /// Puts a window into the desktop layer at a screen rectangle (physical pixels).
     /// `below`: a wall this one replaces, which stays on top (its picture showing) until this one is ready.
-    public static void Attach(IntPtr window, Host host, Rectangle screen, IntPtr below = default)
+    /// `show`: false to place it without showing it (it's shown after); `reorder`: it's there already, only its place
+    /// among the desktop's windows (and its rectangle) is set again.
+    public static void Attach(IntPtr window, Host host, Rectangle screen, IntPtr below = default, bool show = true, bool reorder = false)
     {
-        var style = Native.GetWindowLongPtr(window, Native.GWL_STYLE).ToInt64();
-        Native.SetWindowLongPtr(window, Native.GWL_STYLE, new IntPtr((style & ~Native.WS_POPUP) | Native.WS_CHILD));
-        Native.SetParent(window, host.Parent);
-        if (host.InsideProgman)
+        if (!reorder)
         {
-            // 24H2: a child of Progman must be layered to be composed, and sit just below the icons
-            Native.SetWindowLongPtr(window, Native.GWL_EXSTYLE, new IntPtr(Native.ExStyle(window) | Native.WS_EX_LAYERED));
-            Native.SetLayeredWindowAttributes(window, 0, 255, Native.LWA_ALPHA);
+            var style = Native.GetWindowLongPtr(window, Native.GWL_STYLE).ToInt64();
+            Native.SetWindowLongPtr(window, Native.GWL_STYLE, new IntPtr((style & ~Native.WS_POPUP) | Native.WS_CHILD));
+            Native.SetParent(window, host.Parent);
+            if (host.InsideProgman)
+            {
+                // 24H2: a child of Progman must be layered to be composed, and sit just below the icons
+                Native.SetWindowLongPtr(window, Native.GWL_EXSTYLE, new IntPtr(Native.ExStyle(window) | Native.WS_EX_LAYERED));
+                Native.SetLayeredWindowAttributes(window, 0, 255, Native.LWA_ALPHA);
+            }
         }
         var origin = SystemInformation.VirtualScreen.Location;
         bool under = below != IntPtr.Zero && Native.IsWindow(below);
         Native.SetWindowPos(window, under ? below : host.InsideProgman ? host.Icons : IntPtr.Zero,
             screen.X - origin.X, screen.Y - origin.Y, screen.Width, screen.Height,
-            Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW | (under || host.InsideProgman ? 0 : Native.SWP_NOZORDER));
+            Native.SWP_NOACTIVATE | (show && !reorder ? Native.SWP_SHOWWINDOW : 0) | (under || host.InsideProgman ? 0 : Native.SWP_NOZORDER));
     }
 }

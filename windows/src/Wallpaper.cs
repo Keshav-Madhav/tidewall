@@ -105,8 +105,13 @@ internal sealed class Wallpaper : Form
         // over it, as on the Mac
         fadeIn = Replacing is not { IsDisposed: false, Seen: true } && !Args.Has("--test");
         if (fadeIn) ShowDesktopPicture();
+        // into the desktop layer before it's shown: shown first, it was for a moment a full-screen window over your apps.
+        // (Its page's window is made now too, while it's still a window of its own on its display, as it was before.)
+        _ = web.Handle;
+        var below = Replacing is { IsDisposed: false } r ? r.Handle : default;
+        DesktopLayer.Attach(Handle, layer, Screen.Bounds, below, show: false);
         Show();
-        DesktopLayer.Attach(Handle, layer, Screen.Bounds, Replacing is { IsDisposed: false } r ? r.Handle : default);
+        DesktopLayer.Attach(Handle, layer, Screen.Bounds, below, reorder: true);   // (and certainly in its place among the desktop's windows)
         started = t0;
 
         browser = await EnvironmentAsync();
