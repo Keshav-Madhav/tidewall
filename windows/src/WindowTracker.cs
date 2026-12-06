@@ -50,7 +50,7 @@ internal sealed class WindowTracker : IDisposable
         Hook(Native.EVENT_SYSTEM_MOVESIZESTART, Native.EVENT_SYSTEM_MOVESIZEEND);
         Hook(Native.EVENT_SYSTEM_MINIMIZESTART, Native.EVENT_SYSTEM_MINIMIZEEND);
         Hook(Native.EVENT_OBJECT_DESTROY, Native.EVENT_OBJECT_HIDE);
-        Hook(Native.EVENT_OBJECT_LOCATIONCHANGE, Native.EVENT_OBJECT_LOCATIONCHANGE);
+        locationHook = Native.SetWinEventHook(Native.EVENT_OBJECT_LOCATIONCHANGE, Native.EVENT_OBJECT_LOCATIONCHANGE, IntPtr.Zero, onEvent, 0, 0, Native.WINEVENT_OUTOFCONTEXT);
         Hook(Native.EVENT_OBJECT_CLOAKED, Native.EVENT_OBJECT_UNCLOAKED);
         Hook(EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTUREEND);           // (only on clicks: cheap)
         slow.Tick += (_, _) => Look();
@@ -69,6 +69,33 @@ internal sealed class WindowTracker : IDisposable
         set { if (value == !slow.Enabled) return; slow.Enabled = !value; if (!value) Look(); }
     }
 
+    /// Nothing of any wall to see (every wall resting, or every display covered): the location hook is let go. It hears
+    /// every move of every window, caret and the pointer system-wide (at a gaming mouse's 1000 Hz), each one waking this
+    /// thread, all day. Windows shown, hidden, minimised, brought forward or dragged are still heard; anything else (a
+    /// window restored from maximised by a key) is seen by the safety-net look: every second while everything is
+    /// covered (not 0.5 s), none while resting, as before.
+    public bool Quiet
+    {
+        get => locationHook == IntPtr.Zero;
+        set
+        {
+            if (value == Quiet) return;
+            if (value) { Native.UnhookWinEvent(locationHook); locationHook = IntPtr.Zero; slow.Interval = 1000; }
+            else
+            {
+                locationHook = Native.SetWinEventHook(Native.EVENT_OBJECT_LOCATIONCHANGE, Native.EVENT_OBJECT_LOCATIONCHANGE, IntPtr.Zero, onEvent, 0, 0, Native.WINEVENT_OUTOFCONTEXT);
+                slow.Interval = 500;
+                Look();
+            }
+        }
+    }
+    IntPtr locationHook;
+
+    /// The pointer moved (Windows says so for every move, on the location hook: the walls follow it from these rather
+    /// than asking where it is 60 times a second whether it moved or not).
+    public event Action? PointerMoved;
+    const int OBJID_CURSOR = -9;
+
     const uint EVENT_SYSTEM_CAPTURESTART = 0x8, EVENT_SYSTEM_CAPTUREEND = 0x9;
     /// A window the mouse had captured was let go (a drag ended in it: on the desktop, an icon moved).
     public event Action<IntPtr>? Released;
@@ -83,7 +110,8 @@ internal sealed class WindowTracker : IDisposable
         // the mouse let go of a window it held (the end of a drag): the desktop's icon list among them, after an icon's moved
         if (evt == EVENT_SYSTEM_CAPTUREEND) { if (hwnd != IntPtr.Zero) Released?.Invoke(hwnd); return; }
         if (evt == EVENT_SYSTEM_CAPTURESTART) return;
-        else if (idObject != Native.OBJID_WINDOW || hwnd == IntPtr.Zero) return;
+        if (idObject == OBJID_CURSOR) { if (evt == Native.EVENT_OBJECT_LOCATIONCHANGE) PointerMoved?.Invoke(); return; }
+        if (idObject != Native.OBJID_WINDOW || hwnd == IntPtr.Zero) return;
         if (evt == Native.EVENT_OBJECT_DESTROY) known.Remove(hwnd);
         // a child window (a browser's page, a video, an Office pane) moving can't move a top-level window
         else if ((evt == Native.EVENT_OBJECT_LOCATIONCHANGE || evt == Native.EVENT_OBJECT_SHOW) && Native.GetAncestor(hwnd, Native.GA_ROOT) != hwnd) return;
@@ -203,5 +231,6 @@ internal sealed class WindowTracker : IDisposable
         slow.Dispose();
         trailing.Dispose();
         foreach (var h in hooks) Native.UnhookWinEvent(h);
+        if (locationHook != IntPtr.Zero) Native.UnhookWinEvent(locationHook);
     }
 }

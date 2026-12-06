@@ -108,12 +108,14 @@ internal sealed partial class TidewallApp : ApplicationContext
         usageMarks.Start(); menuUsage.Mark();
         clock.Tick += (_, _) =>
         {
-            CheckIdle(); if (++ticks % 10 == 0) CheckPower(); CheckAway(); CheckCovered();
+            CheckIdle(); if (++ticks % 10 == 0) CheckPower(); CheckAway(); CheckCovered(); CheckPointerEvents();
             // (a change no event told of, a scale change say: every 5 s, the displays as they are now; cheap)
             if (ticks % 5 == 0 && !syncSoon.Enabled && Display.Signature(Display.All) != displaySig) SyncSoon();
         };
         clock.Start();
         pointer.Tick += (_, _) => FollowPointer();
+        // the pointer moving: followed (at most once a frame) while it moves, nothing at all while it's still
+        tracker.PointerMoved += () => { lastPointerEvent = Environment.TickCount64; if (pointerWanted && !pointer.Enabled) { stillTicks = 0; pointer.Start(); } };
         Log.Write($"Tidewall {Config.Version} on Windows {Environment.OSVersion.Version}; themes {Config.ThemesRoot}{(Args.Has("--restarted") ? " (restarted after a crash)" : "")}");
         // crashed or hung (after its first minute): Windows starts it again, quietly, as the Mac's login agent does. A
         // quit, an update or the uninstaller stopping it isn't a crash. (Not for a Windows Update restart: that's login's.)
@@ -186,9 +188,14 @@ internal sealed partial class TidewallApp : ApplicationContext
             if (rest && first) _ = Task.Delay(1500).ContinueWith(_ => loop.BeginInvoke(() => Dispatch(false)));
             else w.SetPaused(rest);
         }
-        // nothing to follow the pointer for: no ticks at all (it ran 60 times a second all day, paused or not)
-        pointer.Enabled = walls.Any(w => w.Ready && !w.Paused && w.WantsCursor) && !Resting;
+        // nothing to follow the pointer for: no ticks at all (it ran 60 times a second all day, paused or not); something
+        // to follow it for: ticks only while it moves (or, where Windows sends no pointer events, all the time)
+        pointerWanted = Config.ReactCursor && walls.Any(w => w.Ready && !w.Paused && w.WantsCursor) && !Resting;
+        if (!pointerWanted) pointer.Stop(); else if (pointerPolling) pointer.Start();
         tracker.Resting = deskIcons.Resting = Resting;
+        // nothing of any wall to see: the tracker stops hearing every move on the system (not while the window is open:
+        // its preview shows your windows)
+        if (!live) tracker.Quiet = (Resting || walls.Count > 0 && walls.All(w => w.Frozen || coveredSince.ContainsKey(w))) && settings == null;
         // the Settings window shows whether the walls rest, and why: told again whenever that changes
         if (RestReason != lastRestReason) { lastRestReason = RestReason; settings?.PushState(); }
     }
@@ -295,16 +302,38 @@ internal sealed partial class TidewallApp : ApplicationContext
         }
     }));
 
+    bool pointerWanted, pointerPolling;
+    long lastPointerEvent;
+    int stillTicks;
+    Point pointerAtLastTick = new(-1, -1);
+
     void FollowPointer()
     {
         if (!Config.ReactCursor || !Native.GetCursorPos(out var p)) return;
         var pt = new Point(p.X, p.Y);
-        if (pt == lastPointer) return;
+        // still for 0.1 s: no more ticks until it moves again (the next pointer event starts them)
+        if (pt == lastPointer) { if (!pointerPolling && ++stillTicks > 6) pointer.Stop(); return; }
+        stillTicks = 0;
         lastPointer = pt;
         var wall = walls.FirstOrDefault(w => w.Frame.Contains(pt));
         if (pointerWall != null && pointerWall != wall) pointerWall.CursorOff();
         pointerWall = wall;
         wall?.SendCursor(pt, tracker.Windows.Any(t => t.Bounds.Contains(pt)));
+    }
+
+    /// Windows normally says each time the pointer moves; if it moved but nothing was heard for 2 s, it's followed by
+    /// asking 60 times a second instead, as before.
+    void CheckPointerEvents()
+    {
+        if (!pointerWanted || pointerPolling || !Native.GetCursorPos(out var p)) { pointerAtLastTick = new(-1, -1); return; }   // (compared only while wanted)
+        var pt = new Point(p.X, p.Y);
+        if (pointerAtLastTick.X >= 0 && pt != pointerAtLastTick && Environment.TickCount64 - lastPointerEvent > 2000)
+        {
+            pointerPolling = true;
+            Log.Write("the pointer: Windows sends no move events here, so it's asked where it is instead");
+            pointer.Start();
+        }
+        pointerAtLastTick = pt;
     }
 
     // MARK: the Settings window
