@@ -753,14 +753,14 @@ function program(fs, vs = VS) {
   const mk = (type, src) => {
     const s = gl.createShader(type);
     gl.shaderSource(s, src); gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { console.error(gl.getShaderInfoLog(s)); throw new Error('shader'); }
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { const log = gl.getShaderInfoLog(s); console.error(log); throw new Error('shader: ' + String(log).slice(0, 160)); }
     return s;
   };
   const p = gl.createProgram();
   gl.attachShader(p, mk(gl.VERTEX_SHADER, vs));
   gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fs));
   gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(p));
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { const log = gl.getProgramInfoLog(p); console.error(log); throw new Error('shader link: ' + String(log).slice(0, 160)); }
   const U = {};
   const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
   for (let i = 0; i < n; i++) { const nm = gl.getActiveUniform(p, i).name.replace(/\[0\]$/, ''); U[nm] = gl.getUniformLocation(p, nm); }
@@ -823,7 +823,8 @@ function uploadField(i, Fd) {
 
 // Tidewall: a window covering (nearly) the whole display is a maximised one: it makes no land, so letting go of it
 // doesn't uncover a screenful of desert framed by surf. Desktop-icon islands warp more (a long straight sand bar otherwise)
-const iconRects = () => icons.filter(ic => ic.w * ic.h < 0.9 * innerWidth * innerHeight).map(ic => ({ cx: ic.x + ic.w / 2, cy: ic.y + ic.h / 2, hw: ic.w / 2 - 4, hh: ic.h / 2 - 2, wk: ic.desk ? 1.8 : 1, sh: ic.card || null }));
+const homeArea = w => { let best = 0, a = innerWidth * innerHeight; for (const f of Span.frames()) { const o = Math.max(0, Math.min(w.x + w.w, f[0] + f[2]) - Math.max(w.x, f[0])) * Math.max(0, Math.min(w.y + w.h, f[1] + f[3]) - Math.max(w.y, f[1])); if (o > best) { best = o; a = f[2] * f[3]; } } return a; };
+const iconRects = () => icons.filter(ic => ic.w * ic.h < 0.9 * homeArea(ic)).map(ic => ({ cx: ic.x + ic.w / 2, cy: ic.y + ic.h / 2, hw: ic.w / 2 - 4, hh: ic.h / 2 - 2, wk: ic.desk ? 1.8 : 1, sh: ic.card || null }));
 // Tidewall: a window update recomputes only the part of this display it reaches (the rest of the world, which the
 // kayaks read, follows once things settle); and a new shape mid-morph carries on from where the coast is, at speed,
 // so the sand follows a dragged window instead of snapping to the last shape on every update
@@ -1339,7 +1340,7 @@ function tickClock() {
   const d = new Date(), z = n => String(n).padStart(2, '0');
   document.getElementById('clock').innerHTML = `${z(d.getHours())}:${z(d.getMinutes())}<br>${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
 }
-setInterval(tickClock, 15000); tickClock();
+setInterval(() => { const c = document.getElementById('clock'); if (c && c.offsetParent && !paused) tickClock(); }, 15000); tickClock();
 
 /* ---------- 启动 ---------- */
 window.__dbg = {

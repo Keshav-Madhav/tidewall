@@ -95,7 +95,17 @@
   window.__twReport = report;
   // (each listener on its own: one that throws on a message must not keep the others, or the rest of the host's batch, from theirs)
   window.__hostSend = s => { for (const f of listeners) { try { f({ data: s }); } catch (err) { report('JSERR handle ' + (err && err.message) + ' ' + String((err && err.stack) || '').split('\n')[1]); } } };
-  addEventListener('error', e => report('JSERR ' + e.message + ' ' + (e.filename || '').split('/').pop() + ':' + e.lineno));
+  // A wall whose own script dies in its first seconds (a shader that won't compile, a GPU that wasn't ready at a busy
+  // start) is left a blank page: it loads again after a growing wait, three times in ten minutes at the most, never a loop
+  const bootAt = performance.now();
+  const bootFailed = () => {
+    let recent = 0;
+    try { const r = JSON.parse(sessionStorage.__twBoot || '[]').filter(x => Date.now() - x < 600000); recent = r.length; if (recent >= 3) return; r.push(Date.now()); sessionStorage.__twBoot = JSON.stringify(r); } catch (_) { return; }
+    report('JSERR the page failed while starting; loading it again');
+    setTimeout(() => location.reload(), [3000, 10000, 30000][recent] || 30000);
+  };
+  addEventListener('error', e => { report('JSERR ' + e.message + ' ' + (e.filename || '').split('/').pop() + ':' + e.lineno);
+    if (performance.now() - bootAt < 8000 && e.filename && e.filename.split('?')[0] === location.href.split('?')[0]) bootFailed(); });
   addEventListener('unhandledrejection', e => report('JSERR async ' + ((e.reason && (e.reason.message || e.reason)) || 'rejected')));
   window.__opaque = HOST.opaque;
   if (HOST.profile) window.__prof = { n: 0, ms: 0, t0: performance.now() };
