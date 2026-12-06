@@ -125,6 +125,17 @@ internal static partial class Native
         return GetLastInputInfo(ref info) ? (Environment.TickCount - (int)info.dwTime) / 1000.0 : 0;
     }
 
+    /// Whether this session's screen is locked now (Windows says so only as it happens: a copy started while locked, by an
+    /// update say, never heard it). WTSINFOEXW: the level, then (8-aligned) the session id, its state, and its flags.
+    public static bool SessionLocked()
+    {
+        if (!WTSQuerySessionInformation(IntPtr.Zero, -1, 25, out IntPtr info, out int bytes)) return false;   // WTS_CURRENT_SESSION, WTSSessionInfoEx
+        try { return bytes >= 20 && Marshal.ReadInt32(info, 0) == 1 && Marshal.ReadInt32(info, 16) == 0; }      // level 1; WTS_SESSIONSTATE_LOCK
+        finally { WTSFreeMemory(info); }
+    }
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode)] static extern bool WTSQuerySessionInformation(IntPtr server, int session, int infoClass, out IntPtr buffer, out int bytes);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr memory);
+
     /// A window's DPI (its display's, for a window that follows it): 96 at 100 %.
     public static int DpiOf(IntPtr h) { uint d = GetDpiForWindow(h); return d > 0 ? (int)d : 96; }
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);

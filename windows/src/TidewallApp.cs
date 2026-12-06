@@ -54,6 +54,8 @@ internal sealed class TidewallApp : ApplicationContext
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowSettings(); };   // a click opens the window; right-click, the menu
         if (Config.NotesSeen == null && !Config.Welcomed) Config.NotesSeen = Config.Version;   // a fresh install: nothing to announce
         RebuildMenu();
+        // started while the screen is locked (an update installs then): the lock came before us, so ask (as the Mac does)
+        if (Native.SessionLocked()) { locked = true; Log.Write("started while the screen is locked: resting"); }
         BuildWalls();
         // where you are, for the walls that draw the real sky (Windows asks once); a move redraws them
         locator = new Locator(() => loop.BeginInvoke(() => { foreach (var w in walls.ToList()) ReplaceWall(w, "you moved"); RefreshMenu(); }));
