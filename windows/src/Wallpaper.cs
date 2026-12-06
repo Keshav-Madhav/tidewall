@@ -170,20 +170,57 @@ internal sealed class Wallpaper : Form
         return EnumDisplaySettings(Screen.Device, -1, ref mode) && mode.dmDisplayFrequency > 1 ? mode.dmDisplayFrequency : 60;
     }
 
-    /// The page's console errors and uncaught exceptions, in Tidewall's log (a wall that fails quietly is still caught).
+    /// The page's console errors and uncaught exceptions, in Tidewall's log (a wall that fails quietly is still caught):
+    /// what was said and where, without the event's timestamp, so the log can count a warning repeated every frame
+    /// rather than write it every time.
     async Task WatchConsole(CoreWebView2 core)
     {
         await core.CallDevToolsProtocolMethodAsync("Runtime.enable", "{}");
         core.GetDevToolsProtocolEventReceiver("Runtime.exceptionThrown").DevToolsProtocolEventReceived += (_, e) =>
-            Log.Write($"[{theme}] JSERR exception {Clip(e.ParameterObjectAsJson)}");
+            Log.Write($"[{theme}] JSERR exception {Clip(ExceptionText(e.ParameterObjectAsJson))}");
         core.GetDevToolsProtocolEventReceiver("Runtime.consoleAPICalled").DevToolsProtocolEventReceived += (_, e) =>
         {
             if (e.ParameterObjectAsJson.Contains("\"type\":\"error\"") || e.ParameterObjectAsJson.Contains("\"type\":\"warning\""))
-                Log.Write($"[{theme}] console {Clip(e.ParameterObjectAsJson)}");
+                Log.Write($"[{theme}] console {Clip(ConsoleText(e.ParameterObjectAsJson))}");
         };
     }
 
     static string Clip(string s) => s.Length > 600 ? s[..600] + "…" : s;
+
+    /// "warning: the message (page.html:12)" from a Runtime.consoleAPICalled event (its raw JSON if it can't be read).
+    static string ConsoleText(string json)
+    {
+        try
+        {
+            using var d = JsonDocument.Parse(json);
+            var r = d.RootElement;
+            var text = string.Join(" ", r.GetProperty("args").EnumerateArray().Select(a =>
+                a.TryGetProperty("value", out var v) ? v.ToString() : a.TryGetProperty("description", out var s) ? s.GetString() : a.GetProperty("type").GetString()));
+            return $"{r.GetProperty("type").GetString()}: {text}{Where(r)}";
+        }
+        catch (Exception) { return json; }
+    }
+
+    /// The exception's own description (its message and stack) from a Runtime.exceptionThrown event.
+    static string ExceptionText(string json)
+    {
+        try
+        {
+            using var d = JsonDocument.Parse(json);
+            var x = d.RootElement.GetProperty("exceptionDetails");
+            var text = x.TryGetProperty("exception", out var ex) && ex.TryGetProperty("description", out var desc) ? desc.GetString() : x.GetProperty("text").GetString();
+            var url = x.TryGetProperty("url", out var u) ? u.GetString() : null;
+            return $"{text}{(url is { Length: > 0 } ? $" ({url[(url.LastIndexOf('/') + 1)..]}:{x.GetProperty("lineNumber").GetInt32() + 1})" : "")}";
+        }
+        catch (Exception) { return json; }
+    }
+
+    static string Where(JsonElement r)
+    {
+        if (!r.TryGetProperty("stackTrace", out var st) || !st.TryGetProperty("callFrames", out var frames) || frames.GetArrayLength() == 0) return "";
+        var f = frames[0]; var url = f.GetProperty("url").GetString() ?? "";
+        return $" ({url[(url.LastIndexOf('/') + 1)..]}:{f.GetProperty("lineNumber").GetInt32() + 1})";
+    }
 
     void Received(string message)
     {
