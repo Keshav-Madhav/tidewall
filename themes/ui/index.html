@@ -267,7 +267,7 @@
 <aside>
   <div class="brand"><img src="icon.png" alt=""><div><b>Tidewall</b><small>Live wallpaper</small></div></div>
   <nav>
-    <a href="#themes" data-p="themes" class="on"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="2.5" width="13" height="11" rx="2.2"/><path d="M1.8 10.5c2-1.6 3.7-1.6 5.3 0s3.4 1.6 5.4 0 2 .1 2 .1"/></svg>Walls</a>
+    <a href="#themes" data-p="themes" class="on" aria-current="page"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="2.5" width="13" height="11" rx="2.2"/><path d="M1.8 10.5c2-1.6 3.7-1.6 5.3 0s3.4 1.6 5.4 0 2 .1 2 .1"/></svg>Walls</a>
     <a href="#displays" data-p="displays"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="2.5" width="9" height="6.5" rx="1.4"/><rect x="7" y="7" width="8" height="6.5" rx="1.4"/></svg>Displays</a>
     <a href="#settings" data-p="settings"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7"/><circle cx="10.5" cy="4.5" r="1.6"/><circle cx="5.5" cy="11.5" r="1.6"/></svg>Settings</a>
     <a href="#whatsnew" data-p="whatsnew"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.8l1.6 3.9 3.9 1.6-3.9 1.6L8 12.8l-1.6-3.9-3.9-1.6 3.9-1.6z"/><path d="M13 11.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" stroke-width="1.1"/></svg>What’s New<span class="newdot" id="newDot" hidden></span></a>
@@ -275,7 +275,7 @@
   </nav>
   <div class="side-foot">
     <div class="now" id="nowCard" title="Show this wall">
-      <div class="th" id="nowTh"><small>Now showing</small><span id="nowName">–</span></div>
+      <div class="th" id="nowTh" role="button" tabindex="0" aria-label="Show this wall"><small>Now showing</small><span id="nowName">–</span></div>
       <div class="nlist" id="nowList" hidden></div>
       <div class="bar">
         <div class="row"><span class="dot" id="liveDot"></span><span id="liveTxt">Live</span></div>
@@ -295,15 +295,15 @@
       <div class="stage-wrap">
         <div class="stage" id="stage">
           <div class="screen" id="screen">
-            <iframe id="pv" title="Preview"></iframe>
+            <iframe id="pv" title="Preview" tabindex="-1"></iframe>
             <div class="menubar"><b>&#63743;</b><b>Finder</b><span>File</span><span>Edit</span><span>View</span><span>Go</span><span>Window</span><span class="r" id="clock"></span><div class="notch" id="notch"></div></div>
             <div class="taskbar"><i></i><i></i><i></i><i></i><i></i><span class="r" id="clock2"></span></div>
             <div id="mws"></div>
           </div>
           <div class="loading" id="loading"><div><div class="spin"></div><span id="loadingTxt">Loading preview…</span></div></div>
           <div class="toolbar">
-            <div class="glass seg2" id="modeSeg"><button data-m="mine" class="on">Your desktop</button><button data-m="sample">Sample</button></div>
-            <button class="glass ibtn" id="resetBtn" title="Put the windows back"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.1"/><path d="M2.3 1.8v3h3"/></svg></button>
+            <div class="glass seg2" id="modeSeg" role="group" aria-label="Windows in the preview"><button data-m="mine" class="on" aria-pressed="true">Your desktop</button><button data-m="sample" aria-pressed="false">Sample</button></div>
+            <button class="glass ibtn" id="resetBtn" title="Put the windows back" aria-label="Put the windows back"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.1"/><path d="M2.3 1.8v3h3"/></svg></button>
           </div>
           <div class="hint glass" id="hint">Live preview · drag the windows to see it re-flow</div>
         </div>
@@ -312,16 +312,16 @@
         <h2 id="dName">–</h2>
         <p id="dDesc"></p>
         <div class="tags" id="dTags"></div>
-        <div id="varBox"><label class="f" id="varLbl">Variant</label><div class="sw8" id="varSw"></div><select id="varSel"></select></div>
-        <div id="dispBox"><label class="f">Show on</label><div class="tgt" id="tgt"></div><div class="world-note" id="worldNote" hidden></div></div>
+        <div id="varBox"><label class="f" id="varLbl" for="varSel">Variant</label><div class="sw8" id="varSw" role="group" aria-labelledby="varLbl"></div><select id="varSel"></select></div>
+        <div id="dispBox"><label class="f" id="tgtLbl">Show on</label><div class="tgt" id="tgt" role="group" aria-labelledby="tgtLbl"></div><div class="world-note" id="worldNote" hidden></div></div>
         <div class="actions"><button class="btn primary big" id="applyBtn">Set as Wallpaper</button></div>
         <div class="status" id="dStatus"></div>
         <div class="kbd"><b>←</b> <b>→</b> browse · <b>Return</b> set as wallpaper</div>
       </div>
     </div>
-    <div class="gal-head"><h3>All walls</h3><div class="chips" id="chips">
-      <button class="chip on" data-f="all">All</button><button class="chip" data-f="low">Battery friendly</button><button class="chip" data-f="play">Interactive</button>
-      <button class="chip" data-f="live">Live data</button><button class="chip" data-f="span">Spans displays</button></div></div>
+    <div class="gal-head"><h3>All walls</h3><div class="chips" id="chips" role="group" aria-label="Show only">
+      <button class="chip on" data-f="all" aria-pressed="true">All</button><button class="chip" data-f="low" aria-pressed="false">Battery friendly</button><button class="chip" data-f="play" aria-pressed="false">Interactive</button>
+      <button class="chip" data-f="live" aria-pressed="false">Live data</button><button class="chip" data-f="span" aria-pressed="false">Spans displays</button></div></div>
     <div class="grid" id="grid"></div>
   </section>
 
@@ -388,7 +388,7 @@
     </div>
   </section>
 </main>
-<div class="toast" id="toast"><img id="toastImg" alt=""><span id="toastTxt"></span></div>
+<div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"><img id="toastImg" alt=""><span id="toastTxt"></span></div>
 
 <script>
 'use strict';
@@ -436,13 +436,15 @@ const WIN = () => S.platform === 'windows';
 let S = { current: 'inkmap', displays: [], settings: {}, variants: {}, seed: 1, version: '1.0' }, VARS = {}, sel = null, selDisp = null, filter = 'all';
 
 /* ======================= navigation ======================= */
-function go(p) { $$('nav a').forEach(a => a.classList.toggle('on', a.dataset.p === p)); $$('section').forEach(s => s.classList.toggle('on', s.id === p));
+function go(p) { $$('nav a').forEach(a => { a.classList.toggle('on', a.dataset.p === p); if (a.dataset.p === p) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); $$('section').forEach(s => s.classList.toggle('on', s.id === p));
   $('#main').scrollTop = 0;
   if (p === 'themes') { loadPreview(); askDesk(); } else unloadPreview(); if (p === 'displays') drawDesk();
   if (p === 'whatsnew') { drawNotes(); setTimeout(markNotesSeen, 1200); } }
 $$('nav a').forEach(a => a.addEventListener('click', e => { e.preventDefault(); go(a.dataset.p); }));
 $$('[data-url]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); send({ t: 'open', url: a.dataset.url }); }));
-$('#nowCard').addEventListener('click', () => { go('themes'); select(mainTheme()); });
+const showNow = () => { go('themes'); select(mainTheme()); };
+$('#nowCard').addEventListener('click', showNow);
+$('#nowTh').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showNow(); } });   // (the card's picture is its button)
 
 /* ======================= gallery ======================= */
 const costTag = c => `<span class="c" style="background:${COST[c][1]}"></span>${COST[c][0]}`;
@@ -464,15 +466,15 @@ function drawGrid() {
     : '<div class="empty">No walls match.</div>');
   markCards();                                                          // (the chosen one is marked apart: choosing doesn't redraw the grid)
 }
-const markCards = () => $$('.card').forEach(c => c.classList.toggle('sel', c.dataset.id === sel));
+const markCards = () => $$('.card').forEach(c => { c.classList.toggle('sel', c.dataset.id === sel); c.setAttribute('aria-current', String(c.dataset.id === sel)); });
 const cardOf = e => e.target.closest && e.target.closest('.card');
 $('#grid').addEventListener('click', e => { const c = cardOf(e); if (c) select(c.dataset.id); });
 $('#grid').addEventListener('dblclick', e => { if (cardOf(e)) apply(); });
 $('#grid').addEventListener('focusin', e => { const c = cardOf(e); if (c && c.dataset.id !== sel) select(c.dataset.id); });   // Tab lands on a card: that's the one Return applies
-$$('.chip').forEach(c => c.addEventListener('click', () => { filter = c.dataset.f; $$('.chip').forEach(x => x.classList.toggle('on', x === c)); drawGrid(); }));
+$$('.chip').forEach(c => c.addEventListener('click', () => { filter = c.dataset.f; $$('.chip').forEach(x => { x.classList.toggle('on', x === c); x.setAttribute('aria-pressed', String(x === c)); }); drawGrid(); }));
 function drawNow() {
   const t = byId[mainTheme()]; if (!t) return;
-  $('#nowTh').style.backgroundImage = `url(thumbs/${t.id}.jpg)`; $('#nowName').textContent = t.name;
+  $('#nowTh').style.backgroundImage = `url(thumbs/${t.id}.jpg)`; $('#nowName').textContent = t.name; $('#nowTh').setAttribute('aria-label', `Now showing ${t.name}. Show this wall`);
   // several displays: a row each (theme, display), main first; a theme spanning displays says so
   const multi = S.displays.length > 1; $('#nowTh').hidden = multi; $('#nowList').hidden = !multi;
   if (!multi) return;
@@ -502,7 +504,7 @@ function drawVariants() {
   const cur = S.variants[sel] || spec.default;
   if (sel === 'lava') {          // colourways: swatches, oil and wax
     $('#varSel').style.display = 'none'; $('#varSw').style.display = '';
-    setHTML($('#varSw'), spec.options.map(o => `<button data-v="${o.id}" title="${esc(o.name)}" class="${o.id === cur ? 'on' : ''}" style="background:${(LAVA[o.id] || ['#888'])[0]};--wax:${(LAVA[o.id] || ['', '#222'])[1]}"></button>`).join(''));
+    setHTML($('#varSw'), spec.options.map(o => `<button data-v="${o.id}" title="${esc(o.name)}" aria-label="${esc(o.name)}" aria-pressed="${o.id === cur}" class="${o.id === cur ? 'on' : ''}" style="background:${(LAVA[o.id] || ['#888'])[0]};--wax:${(LAVA[o.id] || ['', '#222'])[1]}"></button>`).join(''));
   } else {
     $('#varSw').style.display = 'none'; $('#varSel').style.display = '';
     const opt = o => `<option value="${o.id}"${o.id === cur ? ' selected' : ''}>${esc(o.name)}</option>`;
@@ -521,8 +523,8 @@ function askDesk() { const d = targetDisp(); send({ t: 'desktop', display: d ? d
 function drawTargets() {
   const multi = S.displays.length > 1; $('#dispBox').style.display = multi ? '' : 'none'; if (!multi) return;
   const w = where(), ds = S.displays.slice().sort((a, b) => (b.main - a.main) || a.x - b.x);
-  setHTML($('#tgt'), `<button data-t="all" class="${w === 'all' ? 'on' : ''}"><span class="all">${ds.map(() => '<i></i>').join('')}</span><span><b>All displays</b><small>${ds.length} displays</small></span></button>` +
-    ds.map(d => `<button data-t="${d.id}" class="${w === String(d.id) ? 'on' : ''}"><span class="nth" style="background-image:url(thumbs/${esc(d.theme)}.jpg)"></span><span><b>${esc(dname(d))}${d.main ? ' · main' : ''}</b><small>Now: ${esc((byId[d.theme] || { name: d.theme }).name)}</small></span></button>`).join(''));
+  setHTML($('#tgt'), `<button data-t="all" class="${w === 'all' ? 'on' : ''}" aria-pressed="${w === 'all'}"><span class="all">${ds.map(() => '<i></i>').join('')}</span><span><b>All displays</b><small>${ds.length} displays</small></span></button>` +
+    ds.map(d => `<button data-t="${d.id}" class="${w === String(d.id) ? 'on' : ''}" aria-pressed="${w === String(d.id)}"><span class="nth" style="background-image:url(thumbs/${esc(d.theme)}.jpg)"></span><span><b>${esc(dname(d))}${d.main ? ' · main' : ''}</b><small>Now: ${esc((byId[d.theme] || { name: d.theme }).name)}</small></span></button>`).join(''));
   // a theme that spans: say how its world will look
   const spans = (S.spanThemes || []).includes(sel), n = w === 'all' ? ds.length : ds.filter(d => d.theme === sel || String(d.id) === w).length;
   const note = $('#worldNote'); note.hidden = !(spans && S.settings.spanWorlds !== false && n > 1);
@@ -534,7 +536,7 @@ function updateStatus() {
   const all = S.displays.length && on.length === S.displays.length;
   setHTML($('#dStatus'), on.length ? `<span class="dot"></span>${all ? (S.displays.length > 1 ? 'On all your displays' : 'This is your wallpaper') : 'On ' + on.map(d => esc(dname(d))).join(', ')}` : '');
   const done = w === 'all' ? all : on.some(d => String(d.id) === w);
-  const b = $('#applyBtn'); b.classList.toggle('done', !!done);
+  const b = $('#applyBtn'); b.classList.toggle('done', !!done); b.setAttribute('aria-disabled', String(!!done));   // (In use: nothing to do; it keeps its look)
   drawTargets();
   setHTML(b, done ? '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>In use' : 'Set as Wallpaper');
 }
@@ -555,7 +557,7 @@ addEventListener('keydown', e => {
   const d = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols }[e.key];
   if (d) { e.preventDefault(); const n = list[clamp(i + d, 0, list.length - 1)]; select(n); const c = $(`.card[data-id="${n}"]`);
     if (c) { if (document.activeElement && document.activeElement.classList.contains('card')) c.focus({ preventScroll: true }); c.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } }
-  else if (e.key === 'Enter') { e.preventDefault(); apply(); }
+  else if (e.key === 'Enter' || (e.key === ' ' && e.target.classList && e.target.classList.contains('card'))) { e.preventDefault(); apply(); }   // (a card is a button: Space too)
 });
 
 /* ======================= live preview ======================= */
@@ -568,7 +570,8 @@ function layoutFor(m) {
   if (m === 'mine' && DESK) { VW = DESK.w; VH = DESK.h; return DESK.windows.length ? DESK.windows.map(w => Object.assign({}, w)) : SAMPLE(); }
   if (DESK) { VW = DESK.w; VH = DESK.h; } return SAMPLE();
 }
-function setMode(m) { mode = m; $$('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.m === m)); wins = layoutFor(m); sizeScreen(); drawWins(); sendWins(false); }
+const markMode = () => $$('#modeSeg button').forEach(b => { b.classList.toggle('on', b.dataset.m === mode); b.setAttribute('aria-pressed', String(b.dataset.m === mode)); });
+function setMode(m) { mode = m; markMode(); wins = layoutFor(m); sizeScreen(); drawWins(); sendWins(false); }
 $$('#modeSeg button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.m)));
 $('#resetBtn').addEventListener('click', () => setMode(mode));
 function sizeScreen() {
@@ -675,19 +678,25 @@ function drawDesk() {
   const x0 = Math.min(...ds.map(d => d.x)), y0 = Math.min(...ds.map(d => d.y)), x1 = Math.max(...ds.map(d => d.x + d.w)), y1 = Math.max(...ds.map(d => d.y + d.h));
   const bw = box.clientWidth - 60, bh = box.clientHeight - 60, k = Math.min(bw / (x1 - x0), bh / (y1 - y0)), ox = (box.clientWidth - (x1 - x0) * k) / 2, oy = (box.clientHeight - (y1 - y0) * k) / 2;
   if (selDisp == null || !ds.some(d => d.id === selDisp)) selDisp = (mainDisp() || ds[0]).id;
-  setHTML(box, ds.map(d => `<div class="disp${d.id === selDisp ? ' sel' : ''}" data-id="${d.id}" style="left:${ox + (d.x - x0) * k + 3}px;top:${oy + (d.y - y0) * k + 3}px;width:${d.w * k - 6}px;height:${d.h * k - 6}px;background-image:url(thumbs/${esc(d.theme)}.jpg)">
+  setHTML(box, ds.map(d => `<div class="disp${d.id === selDisp ? ' sel' : ''}" data-id="${d.id}" tabindex="0" role="button" aria-pressed="${d.id === selDisp}" aria-label="${esc(dname(d))}, ${esc(byId[d.theme] ? byId[d.theme].name : d.theme)}" style="left:${ox + (d.x - x0) * k + 3}px;top:${oy + (d.y - y0) * k + 3}px;width:${d.w * k - 6}px;height:${d.h * k - 6}px;background-image:url(thumbs/${esc(d.theme)}.jpg)">
     ${d.main ? '<div class="menu-notch"></div>' : ''}${(d.world || []).length > 1 ? `<span class="world">One world · ${d.world.length}</span>` : ''}<div class="lbl" title="${esc(dname(d))} · ${byId[d.theme] ? byId[d.theme].name : esc(d.theme)}"><b>${esc(dname(d))}</b> · ${byId[d.theme] ? byId[d.theme].name : esc(d.theme)}</div></div>`).join(''));
   const d = ds.find(x => x.id === selDisp);
   const others = (d.world || []).filter(id => id !== d.id).map(id => S.displays.find(x => x.id === id)).filter(Boolean);
   const curName = byId[S.current] ? byId[S.current].name : esc(S.current);
   setHTML($('#dispPanel'), `<div class="rowx"><div class="tx"><b>${esc(dname(d))}${d.main ? ' · main' : ''}</b><span>${d.own ? 'Has its own wall' : (d.main ? 'Shows the default wall' : 'Shows the main wall')} · ${Math.round(d.w)}×${Math.round(d.h)} pt${others.length ? ' · one world with ' + others.map(x => esc(dname(x))).join(', ') : ''}</span></div></div>
-    <div class="tpick"><button data-t="" class="def${d.own ? '' : ' on'}"><div class="th">${d.main ? 'Default' : 'Same as main'}<br>${curName}</div><span>${d.main ? 'Default' : 'Same as main'}</span></button>${THEMES.map(t => `<button data-t="${t.id}" class="${d.own && d.theme === t.id ? 'on' : ''}"><div class="th" style="background-image:url(thumbs/${t.id}.jpg)"></div><span>${t.name}</span></button>`).join('')}</div>`);
+    <div class="tpick"><button data-t="" class="def${d.own ? '' : ' on'}" aria-pressed="${!d.own}"><div class="th">${d.main ? 'Default' : 'Same as main'}<br>${curName}</div><span>${d.main ? 'Default' : 'Same as main'}</span></button>${THEMES.map(t => `<button data-t="${t.id}" class="${d.own && d.theme === t.id ? 'on' : ''}" aria-pressed="${!!(d.own && d.theme === t.id)}"><div class="th" style="background-image:url(thumbs/${t.id}.jpg)"></div><span>${t.name}</span></button>`).join('')}</div>`);
 }
-$('#desk').addEventListener('click', e => { const el = e.target.closest('.disp'); if (el) { selDisp = +el.dataset.id; drawDesk(); } });
+const pickDisp = e => { const el = e.target.closest('.disp'); if (el) { selDisp = +el.dataset.id; drawDesk(); } };
+$('#desk').addEventListener('click', pickDisp);
+$('#desk').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickDisp(e); } });
 $('#dispPanel').addEventListener('click', e => { const b = e.target.closest('.tpick button'), d = S.displays.find(x => x.id === selDisp); if (!b || !d) return;
   const v = b.dataset.t || null; send({ t: 'applyDisplay', display: d.id, theme: v }); toast(`${dname(d)}: ${v ? byId[v].name : (d.main ? 'the default wall' : 'same as main')}`, v || S.current); });
 
 /* ======================= settings ======================= */
+$$('.sw, .seg').forEach((el, i) => { const tx = el.closest('.rowx').querySelector('.tx'), b = tx && tx.querySelector('b'), d = tx && tx.querySelector('span');
+  if (b) { b.id = b.id || 'rowT' + i; el.setAttribute('aria-labelledby', b.id); }
+  if (d) { d.id = d.id || 'rowD' + i; el.setAttribute('aria-describedby', d.id); }
+  if (el.classList.contains('seg')) el.setAttribute('role', 'group'); });
 function toggle(el) { const k = el.dataset.k, v = !el.classList.contains('on'); el.classList.toggle('on', v); el.setAttribute('aria-checked', String(v)); S.settings[k] = v; send({ t: 'set', key: k, value: v }); drawLive(); if (/^react|^deskIcons$/.test(k)) sendWins(false); }
 $$('.sw').forEach(el => { el.addEventListener('click', () => toggle(el)); el.addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggle(el); } }); });
 $$('.seg').forEach(seg => seg.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { const k = seg.dataset.k, v = +b.dataset.v; S.settings[k] = v; drawSettings(); send({ t: 'set', key: k, value: v }); if (k === 'margin') sendWins(false); })));
@@ -696,7 +705,7 @@ function drawSettings() {
   const blocked = !!S.settings.loginBlocked; if (blocked) S.settings.login = false;
   $('#loginNote').textContent = blocked ? (WIN() ? 'Switched off in Windows’ Settings ▸ Apps ▸ Startup. Turn this on to allow it there.' : 'Switched off in System Settings ▸ General ▸ Login Items. Turn this on to allow it there.') : WIN() ? 'Start Tidewall when you sign in to Windows.' : 'Start Tidewall when you log in.';
   $$('.sw').forEach(el => { el.classList.toggle('on', !!S.settings[el.dataset.k]); el.setAttribute('aria-checked', String(!!S.settings[el.dataset.k])); });
-  $$('.seg').forEach(seg => seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.v === S.settings[seg.dataset.k])));
+  $$('.seg').forEach(seg => seg.querySelectorAll('button').forEach(b => { const on = +b.dataset.v === S.settings[seg.dataset.k]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }));
   // desktop icons: say so when macOS hasn't allowed it, and offer the way there
   const denied = S.settings.deskIcons && S.settings.deskIconsState === 'denied';
   if (WIN()) $('#iconsNote').textContent = 'Each wall keeps your desktop icons clear and readable.';
@@ -779,7 +788,7 @@ window.tw = { receive(m) {
     if (DESK && m.d && m.d.display === DESK.display && JSON.stringify(m.d.windows) === JSON.stringify(DESK.windows)) { DESK.icons = m.d.icons; drawWins(); sendWins(false); return; }
     if (DESK && m.d && m.d.display !== DESK.display && m.icons) { send({ t: 'desktop', display: DESK.display }); return; }   // icons changed: ask for the display on show
     const firstDesk = !DESK; DESK = m.d;
-    if (firstDesk && !DESK.windows.some(w => !w.sm && !w.widget)) { mode = 'sample'; $$('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.m === 'sample')); }   // nothing of yours to drag: start with the sample
+    if (firstDesk && !DESK.windows.some(w => !w.sm && !w.widget)) { mode = 'sample'; markMode(); }   // nothing of yours to drag: start with the sample
     if (firstDesk || !drag) { wins = layoutFor(mode); sizeScreen(); drawWins(); loadPreview(); sendWins(false); }   // another display: another shape
   } else if (m.t === 'notes') { NOTES = m.md || ''; drawNotes();
   } else if (m.t === 'usage') {
