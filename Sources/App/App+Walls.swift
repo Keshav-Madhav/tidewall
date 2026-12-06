@@ -141,6 +141,22 @@ extension App {
     }
   }
 
+  /// Where you are changed (a move, a new time zone): the walls that draw the real sky over you, and any whose default
+  /// variant follows your country, start again, those only (a move redrew every wall, twice). Let go while you're away,
+  /// the pages pick it up when they come back.
+  func placeChanged() {
+    appWindow.pushState()
+    guard !releasedAway else { return }
+    let stale = walls.filter { id, w in
+      let t = Cfg.theme(for: id)
+      return (Cfg.placeThemes.contains(t) && w.loadedSite != Cfg.siteQuery) || w.loadedVariant != Cfg.variant(t)
+    }.map(\.key)
+    if !stale.isEmpty {
+      log("where you are changed: \(stale.count) wall(s) drawn again")
+      freshPages(stale)
+    }
+  }
+
   /// Wind Tunnel with no model chosen draws your desktop icons while there are some, and its default model when there
   /// are none. When that flips, reopen it once things settle.
   func retuneTunnel() {

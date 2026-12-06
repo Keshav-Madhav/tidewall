@@ -16,8 +16,10 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
   private(set) var ready = false
   private(set) var paused: Bool?
   var onShown: (() -> Void)?
-  /// What the page was opened with (Wind Tunnel's automatic choice can change under it).
+  /// What the page was opened with (Wind Tunnel's automatic choice can change under it, and Wind Map's with your time
+  /// zone), and where it was told you are.
   private(set) var loadedVariant: String?
+  private(set) var loadedSite = ""
   var realRects: [CGRect] = []
   /// What the pointer can be over: windows' boxes, but Stage Manager's badges and cards as they're drawn (an icon, a
   /// turned card), so the empty corners of their windows still count as the wallpaper.
@@ -119,7 +121,8 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     let page = Self.pageFiles[Cfg.theme(for: screenID)] ?? "estate"
     loadedVariant = Cfg.variant(Cfg.theme(for: screenID))
     let v = loadedVariant.flatMap { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) }.map { "&v=\($0)" } ?? ""
-    web.load(URLRequest(url: URL(string: "tidewall://app/\(page).html?wallpaper=1\(v)\(Cfg.siteQuery)")!))
+    loadedSite = Cfg.siteQuery
+    web.load(URLRequest(url: URL(string: "tidewall://app/\(page).html?wallpaper=1\(v)\(loadedSite)")!))
   }
 
   func close() {

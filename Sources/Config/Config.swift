@@ -136,17 +136,28 @@ enum Cfg {
 
   // MARK: where you are
 
+  typealias Site = (name: String, lat: Double, lon: Double, tz: String, cc: String)
+
   /// Where the sky is drawn from: where Location Services says you are (Locator: rounded, kept on this Mac), else the
   /// city of your time zone. The country (for Wind Map's region) always comes from the time zone.
-  static var site: (name: String, lat: Double, lon: Double, tz: String, cc: String)? {
+  static var site: Site? {
     guard let h = Locator.here else { return zoneSite }
     let z = zoneSite
     return (h.name ?? z?.name ?? "Here", h.lat, h.lon, z?.tz ?? TimeZone.current.identifier, z?.cc ?? "")
   }
 
-  /// The city of your time zone, from the system's time-zone table (no location permission).
-  private static let zoneSite: (name: String, lat: Double, lon: Double, tz: String, cc: String)? = {
+  /// The city of your time zone, from the system's time-zone table (no location permission). Worked out again when the
+  /// time zone changes (it was once a launch: carried into another zone, a Mac kept the old city's sky until restarted).
+  private static var zoneSite: Site? {
     let tz = TimeZone.current.identifier
+    if let known = zoneCache, known.tz == tz { return known.site }
+    let site = readZoneSite(tz)
+    zoneCache = (tz, site)
+    return site
+  }
+  private static var zoneCache: (tz: String, site: Site?)?
+
+  private static func readZoneSite(_ tz: String) -> Site? {
     guard let table = try? String(contentsOfFile: "/usr/share/zoneinfo/zone.tab", encoding: .utf8) else { return nil }
     for line in table.split(separator: "\n") where !line.hasPrefix("#") {
       let fields = line.split(separator: "\t")
@@ -156,7 +167,7 @@ enum Cfg {
       return (city, at.lat, at.lon, tz, String(fields[0]))
     }
     return nil
-  }()
+  }
 
   /// zone.tab's "+2232+08822" or "+404251-0740023": ±DDMM[SS] then ±DDDMM[SS].
   private static func coordinates(_ iso: String) -> (lat: Double, lon: Double)? {
@@ -179,9 +190,18 @@ enum Cfg {
     return "&site=\(e(s.name))&lat=\(String(format: "%.3f", s.lat))&lon=\(String(format: "%.3f", s.lon))&tz=\(e(s.tz))"
   }
 
-  /// Wind Map's default region: the user's own country, if the map has it.
-  static let homeRegion: String? = {
-    guard let cc = zoneSite?.cc, !cc.isEmpty, let country = Locale(identifier: "en_US").localizedString(forRegionCode: cc),
+  /// Wind Map's default region: the user's own country, if the map has it (its time zone's, so it follows a new one).
+  static var homeRegion: String? {
+    let cc = zoneSite?.cc ?? ""
+    if let known = regionCache, known.cc == cc { return known.region }
+    let region = windRegion(cc)
+    regionCache = (cc, region)
+    return region
+  }
+  private static var regionCache: (cc: String, region: String?)?
+
+  private static func windRegion(_ cc: String) -> String? {
+    guard !cc.isEmpty, let country = Locale(identifier: "en_US").localizedString(forRegionCode: cc),
           let data = try? Data(contentsOf: themesRoot.appendingPathComponent("variants.json")),
           let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
           let wind = manifest["wind"] as? [String: Any] else { return nil }
@@ -193,7 +213,10 @@ enum Cfg {
     let wanted = norm(country)
     let match = options.first { name($0) == wanted } ?? options.first { name($0).hasPrefix(wanted) || wanted.hasPrefix(name($0)) }
     return match?["id"] as? String
-  }()
+  }
+
+  /// The walls that draw where you are (the real sun and stars over you): drawn again when that changes.
+  static let placeThemes: Set<String> = ["celestial", "courtyard"]
 
   // MARK: settings
 

@@ -155,6 +155,12 @@ final class App: NSObject, NSApplicationDelegate {
       self?.dispatch(live: false)
       self?.checkGPUContexts()
     }
+    // a new time zone: its city stands in for where you are (Wind Map's country, and the sky's clock, follow it too)
+    NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in
+      NSTimeZone.resetSystemTimeZone()
+      log("time zone changed")
+      self?.placeChanged()
+    }
     let distributed = DistributedNotificationCenter.default()
     distributed.addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
       self?.locked = true
@@ -180,7 +186,7 @@ final class App: NSObject, NSApplicationDelegate {
     updater.isAway = { [weak self] in self?.asleep ?? false }
     updater.start()
     // where you are, for the walls that draw the real sky (macOS asks once); a move redraws them
-    Locator.shared.onMove = { [weak self] in self?.reloadAll() }
+    Locator.shared.onMove = { [weak self] in self?.placeChanged() }
     Locator.shared.start()
     if Cfg.notesSeen == nil && !updater.justUpdated { Cfg.notesSeen = Cfg.version }   // a fresh install: nothing to announce
     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.updater.cameUp() }
