@@ -22,8 +22,10 @@ final class App: NSObject, NSApplicationDelegate {
   }
   var locked = false
   var displaysAsleep = false
+  /// Fast user switching: someone else's session is on the screen.
+  var switchedOut = false
   var idleRest = false
-  var asleep: Bool { locked || displaysAsleep }
+  var asleep: Bool { locked || displaysAsleep || switchedOut }
   private(set) var power = PowerState()
 
   // visibility (App+Visibility.swift)
@@ -158,6 +160,18 @@ final class App: NSObject, NSApplicationDelegate {
       self?.dispatch(live: false)
       self?.checkGPUContexts()
     }
+    // another user switched in: rest as if locked (the walls went on drawing for nobody), and let go after 90 s
+    workspace.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+      log("session: switched out")
+      self?.switchedOut = true
+      self?.dispatch(live: false)
+    }
+    workspace.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+      log("session: back")
+      self?.switchedOut = false
+      self?.dispatch(live: false)
+      self?.checkGPUContexts()
+    }
     // a new time zone: its city stands in for where you are (Wind Map's country, and the sky's clock, follow it too)
     NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in
       NSTimeZone.resetSystemTimeZone()
@@ -186,7 +200,7 @@ final class App: NSObject, NSApplicationDelegate {
       self?.statusMenu?.rebuild()
       self?.appWindow.pushState()
     }
-    updater.isAway = { [weak self] in self?.asleep ?? false }
+    updater.isAway = { [weak self] in self.map { $0.locked || $0.displaysAsleep } ?? false }   // (not switched out: untried)
     updater.start()
     // where you are, for the walls that draw the real sky (macOS asks once); a move redraws them
     Locator.shared.onMove = { [weak self] in self?.placeChanged() }
