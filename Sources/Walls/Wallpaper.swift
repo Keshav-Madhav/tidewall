@@ -16,8 +16,10 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
   private(set) var ready = false
   private(set) var paused: Bool?
   var onShown: (() -> Void)?
-  /// What the page was opened with (Wind Tunnel's automatic choice can change under it).
+  /// What the page was opened with (Wind Tunnel's automatic choice can change under it, and Wind Map's with your time
+  /// zone), and where it was told you are.
   private(set) var loadedVariant: String?
+  private(set) var loadedSite = ""
   var realRects: [CGRect] = []
   /// What the pointer can be over: windows' boxes, but Stage Manager's badges and cards as they're drawn (an icon, a
   /// turned card), so the empty corners of their windows still count as the wallpaper.
@@ -49,11 +51,14 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
   private var lastSent = Sent()
   private var lastLayout: (rects: [CGRect], owners: [String], pause: Bool)?
   private var pending: (() -> Void)?
+  /// Until then a paused page runs on, redrawing after a resize (redrawIfPaused).
+  private var redrawUntil = 0.0
   /// A theme that ignores the pointer says so ("nocursor"): no 120 Hz messages for it.
   private(set) var wantsCursor = true
   private var wasOverWindow = false
   private var lastOverSend = 0.0
   private var crashes: [Double] = []
+  private let logLines = LineLimiter()
 
   private static let pageFiles = [
     "beach": "flat", "meadow": "meadow", "inkmap": "inkmap", "celestial": "celestial", "snow": "snow", "reef": "reef",
@@ -75,11 +80,11 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     window.backgroundColor = NSColor(red: 0.914, green: 0.847, blue: 0.706, alpha: 1)
     web = WKWebView(frame: NSRect(origin: .zero, size: winRect.size), configuration: config)
     Wallpaper.live.add(web)
-    web.setValue(false, forKey: "drawsBackground")
+    clearBackground(web)
     super.init()
     config.userContentController.add(WeakHandler(self), name: "host")
     web.navigationDelegate = self
-    if benchMode { Wallpaper.keepDrawingWhenOccluded(web) }
+    if benchMode { keepDrawingWhenOccluded(web) }
     window.contentView = web
     window.setFrame(winRect, display: false)
     if hidden { window.alphaValue = 0 }   // built behind the still picture; shown once it has drawn
@@ -97,21 +102,14 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     unlockHighRefresh(cfg.preferences)
 
     let ucc = cfg.userContentController
-    if let k = argValue("--timescale").flatMap(Double.init), k != 1 {
+    if let k = devValue("--timescale").flatMap(Double.init), k != 1 {
       ucc.addUserScript(WKUserScript(source: timescaleScript(k), injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
-    let opaque = !stock && !args.contains("--no-opaque")
+    let opaque = !stock && !devFlag("--no-opaque")
     let early = earlyScript(fps: stock ? 0 : Cfg.fps, opaque: opaque, cap: Double(cap), maxHz: maxHz, tier: stock ? 1 : Cfg.tier, res: stock ? 1 : Cfg.tierRes)
     ucc.addUserScript(WKUserScript(source: early, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     ucc.addUserScript(WKUserScript(source: lateScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     return cfg
-  }
-
-  private static func keepDrawingWhenOccluded(_ web: WKWebView) {
-    let sel = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
-    guard web.responds(to: sel), let imp = class_getMethodImplementation(type(of: web), sel) else { return }
-    typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
-    unsafeBitCast(imp, to: Setter.self)(web, sel, false)
   }
 
   func load() {
@@ -123,10 +121,12 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     let page = Self.pageFiles[Cfg.theme(for: screenID)] ?? "estate"
     loadedVariant = Cfg.variant(Cfg.theme(for: screenID))
     let v = loadedVariant.flatMap { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) }.map { "&v=\($0)" } ?? ""
-    web.load(URLRequest(url: URL(string: "tidewall://app/\(page).html?wallpaper=1\(v)\(Cfg.siteQuery)")!))
+    loadedSite = Cfg.siteQuery
+    web.load(URLRequest(url: URL(string: "tidewall://app/\(page).html?wallpaper=1\(v)\(loadedSite)")!))
   }
 
   func close() {
+    for line in logLines.flush() { log("[\(screenID)] \(line)") }
     Wallpaper.live.remove(web)
     web.stopLoading()
     window.orderOut(nil)
@@ -153,7 +153,7 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
       if window.alphaValue < 1 { fadeIn() }
       pageReady()
     default:
-      if Self.isWorthLogging(message) { log("[\(screenID)] \(message)") }
+      if Self.isWorthLogging(message) { for line in logLines.pass(message) { log("[\(screenID)] \(line)") } }
     }
   }
 
@@ -219,8 +219,10 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
   /// A paused page whose screen changed size has had its canvas cleared by the resize and won't draw until it's resumed
   /// (a black or half-blank screen, which the away still could then capture): let it run a moment to redraw, then pause.
+  /// Meanwhile `update` doesn't pause it (the window watch's next look, within 2 s, paused it again mid-redraw).
   func redrawIfPaused() {
     guard paused == true else { return }
+    redrawUntil = ProcessInfo.processInfo.systemUptime + 1.5
     setPaused(false)
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
       guard let self, lastLayout?.pause == true, paused == false else { return }
@@ -231,12 +233,14 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
   // MARK: windows
 
   /// The windows over this screen (CG global points) and their owners' names; `live`: your hand is on one of them.
-  func update(rects: [CGRect], owners: [String], live: Bool, pause: Bool) {
-    lastLayout = (rects, owners, pause)
+  func update(rects: [CGRect], owners: [String], live: Bool, pause wantsPause: Bool) {
+    lastLayout = (rects, owners, wantsPause)
     guard ready else {
-      pending = { [weak self] in self?.update(rects: rects, owners: owners, live: live, pause: pause) }
+      pending = { [weak self] in self?.update(rects: rects, owners: owners, live: live, pause: wantsPause) }
       return
     }
+    // let run to redraw after a resize (redrawIfPaused): it pauses when that's done, not now
+    let pause = wantsPause && ProcessInfo.processInfo.systemUptime >= redrawUntil
     // A page paused before it ever laid out (relaunched while paused, or a theme changed while paused) lays out around
     // your windows once, draws, and only then pauses: otherwise it would freeze a scene that ignores them.
     let firstLayout = lastSent.windows.isEmpty
@@ -270,7 +274,7 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     var out = local, quads = [[CGPoint]?](repeating: nil, count: local.count)
     guard !Tracker.stageRects.isEmpty else { return (out, quads) }
     let u = (usable ?? cgFrame).offsetBy(dx: -cgFrame.minX, dy: -cgFrame.minY), vy = u.midY, s: CGFloat = 0.91
-    for i in local.indices where i < rects.count && Tracker.stageRects.contains("\(rects[i])") {
+    for i in local.indices where i < rects.count && Tracker.stageRects.contains(rects[i].key) {
       let r = local[i]
       if i < owners.count && owners[i] == "WindowManager" {
         let side = r.width * 0.5
@@ -291,10 +295,10 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     let raw = local.map { boxJSON($0, scale: k) }.joined(separator: ",")
     // Desktop widgets reach the themes under one name, whatever this Mac's language calls Notification Center.
     let named = owners.enumerated().map { i, o in
-      i < rects.count && Tracker.widgetRects.contains("\(rects[i])") ? "Notification Centre" : o
+      i < rects.count && Tracker.widgetRects.contains(rects[i].key) ? "Notification Centre" : o
     }
     let names = String(data: try! JSONSerialization.data(withJSONObject: named), encoding: .utf8)!
-    let sm = rects.map { Tracker.stageRects.contains("\($0)") ? "1" : "0" }.joined(separator: ",")
+    let sm = rects.map { Tracker.stageRects.contains($0.key) ? "1" : "0" }.joined(separator: ",")
     let q = quads.contains { $0 != nil } ? ",\"q\":[" + quads.map { c in c.map { "[" + $0.map { "\(Int($0.x * k)),\(Int($0.y * k))" }.joined(separator: ",") + "]" } ?? "0" }.joined(separator: ",") + "]" : ""
     let wins = "{\"t\":\"windows\",\"live\":\(live),\"r\":[\(raw)],\"n\":\(names),\"sm\":[\(sm)]\(q)}"
     guard wins != lastSent.windows else { return nil }
@@ -358,7 +362,7 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
       ? (NSScreen.screens.first?.cgFrame ?? cgFrame)
       : CGRect(origin: .zero, size: NSScreen.screens.first?.frame.size ?? .zero)
     let main = frames.first { $0 == mainFrame } ?? frames.first ?? cgFrame
-    if let f = argValue("--fakedesk"), let i = Int(f) { return pretendDesk(screen: i) }
+    if let f = devValue("--fakedesk"), let i = Int(f) { return pretendDesk(screen: i) }
     return (frames, cgFrame, main)
   }
 

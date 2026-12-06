@@ -7,7 +7,7 @@ mkdir -p build
 VERSION=$(tr -d " \n" < VERSION)          # the one place the version lives (tools/release.sh bumps it)
 APP=build/Tidewall.app
 # one universal binary: Apple silicon and Intel
-FW="-framework Cocoa -framework WebKit -framework IOKit -framework CoreLocation"
+FW="-framework Cocoa -framework WebKit -framework IOKit -framework CoreLocation -framework MapKit"
 # RELEASE=1 (the release workflow) makes a release build; anything else is a development build, which never updates
 # itself and is the only kind that honours the TIDEWALL_UPDATE_* test variables
 DEV="-D TIDEWALL_DEV"; [ "${RELEASE:-}" = 1 ] && DEV=""

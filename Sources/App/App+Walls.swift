@@ -9,17 +9,41 @@ extension App {
       tracker.forceResend()
       return
     }
-    let ids = Set(NSScreen.screens.map { $0.displayID })
+    // While displays reconfigure, a screen can report id 0 for a moment: building then would close its page and open
+    // one for "display 0". Look again shortly (after 5 s of it, go ahead without that screen).
+    let now = ProcessInfo.processInfo.systemUptime
+    if NSScreen.screens.contains(where: { $0.displayID == 0 }) {
+      if zeroIDSince == nil { zeroIDSince = now; log("a display has no id yet (reconfiguring): the walls wait a moment") }
+      if let since = zeroIDSince, now - since < 5 {
+        if !zeroIDRetry {
+          zeroIDRetry = true
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.zeroIDRetry = false
+            self?.buildWalls()
+          }
+        }
+        return
+      }
+    } else {
+      zeroIDSince = nil
+    }
+    Cfg.displaysChanged()
+    let ids = Set(NSScreen.screens.map { $0.displayID }).subtracting([0])
     for (id, still) in stills where !ids.contains(id) {   // a display unplugged while away
       still.close()
       stills[id] = nil
     }
+    // a display unplugged while covered: its covered clock, picture and dormancy go with it (its clock kept a cover
+    // check running every 16 s for good, and plugged back in it would have counted from the old time)
+    coveredSince = coveredSince.filter { ids.contains($0.key) }
+    pendingStills = pendingStills.filter { ids.contains($0.key) }
+    dormant.formIntersection(ids)
     if releasedAway { return }   // the pages come back when you do
     for (id, w) in walls where !ids.contains(id) {
       w.close()
       walls[id] = nil
     }
-    for s in NSScreen.screens where (!benchMode || s == NSScreen.screens.first) && !dormant.contains(s.displayID) {
+    for s in NSScreen.screens where (!benchMode || s == NSScreen.screens.first) && s.displayID != 0 && !dormant.contains(s.displayID) {
       if let w = walls[s.displayID] {
         let resized = w.window.frame.size != s.frame.size
         w.cgFrame = s.cgFrame
@@ -54,19 +78,23 @@ extension App {
   }
 
   func reloadAll() {
-    comeBackIfAway()
+    if comeBackIfAway() { return }
     freshPages(Array(walls.keys))
   }
 
   func reloadWall(_ id: CGDirectDisplayID) {
-    comeBackIfAway()
+    if comeBackIfAway() { return }
     freshPages([id])
   }
 
   /// New pages for these displays, handed over like coming back from away: each display's last frame stays up as a
   /// still picture until its new page has drawn, never your bare desktop between them. The old page stays until its
   /// picture is taken (a page that can't give one, a crashed one, goes after 2 s without).
-  func freshPages(_ ids: [CGDirectDisplayID]) {
+  /// `newProcess`: the new pages start a web process of their own rather than joining the old pages' (the memory watch).
+  /// A new page joins the process of any page still showing, and the old ones show until their pictures are taken: so
+  /// they're struck off that list first (with several displays, every new page had joined the bloated process).
+  func freshPages(_ ids: [CGDirectDisplayID], newProcess: Bool = false) {
+    if newProcess { for id in ids { if let w = walls[id] { Wallpaper.live.remove(w.web) } } }
     var missing = false
     for id in ids {
       guard let w = walls[id] else { missing = true; continue }
@@ -118,11 +146,27 @@ extension App {
     }
   }
 
+  /// Where you are changed (a move, a new time zone): the walls that draw the real sky over you, and any whose default
+  /// variant follows your country, start again, those only (a move redrew every wall, twice). Let go while you're away,
+  /// the pages pick it up when they come back.
+  func placeChanged() {
+    appWindow.pushState()
+    guard !releasedAway else { return }
+    let stale = walls.filter { id, w in
+      let t = Cfg.theme(for: id)
+      return (Cfg.placeThemes.contains(t) && w.loadedSite != Cfg.siteQuery) || w.loadedVariant != Cfg.variant(t)
+    }.map(\.key)
+    if !stale.isEmpty {
+      log("where you are changed: \(stale.count) wall(s) drawn again")
+      freshPages(stale)
+    }
+  }
+
   /// Wind Tunnel with no model chosen draws your desktop icons while there are some, and its default model when there
   /// are none. When that flips, reopen it once things settle.
   func retuneTunnel() {
     tunnelTimer?.invalidate()
-    tunnelTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { [weak self] _ in
+    tunnelTimer = Timer.common(2, repeats: false) { [weak self] _ in
       guard let self else { return }
       let v = Cfg.variant("tunnel")
       let stale = walls.filter { Cfg.theme(for: $0.key) == "tunnel" && $0.value.loadedVariant != v }.map(\.key)

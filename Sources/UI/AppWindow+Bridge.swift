@@ -50,7 +50,8 @@ extension AppWindow {
 
   private func settings(of app: App) -> [String: Any] {
     ["spanWorlds": Cfg.spanWorlds, "login": LoginItem.enabled, "loginBlocked": LoginItem.blocked,
-     "restWhenIdle": Cfg.restWhenIdle, "paused": app.userPaused, "fps": Cfg.fps, "tier": Cfg.tier, "margin": Cfg.margin,
+     "restWhenIdle": Cfg.restWhenIdle, "paused": app.userPaused, "resting": !app.restReason.isEmpty,
+     "restReason": app.restReason, "fps": Cfg.fps, "tier": Cfg.tier, "margin": Cfg.margin,
      "autoUpdate": Cfg.autoUpdate, "deskIcons": Cfg.deskIcons, "deskIconsState": app.deskIcons.state.rawValue,
      "reactWindows": Cfg.reactWindows, "reactStage": Cfg.reactStage, "reactWidgets": Cfg.reactWidgets,
      "reactCursor": Cfg.reactCursor, "idleMinutes": Cfg.idleMinutes, "battery": Cfg.battery,
@@ -61,7 +62,7 @@ extension AppWindow {
     NSScreen.screens.map { s -> [String: Any] in
       let f = s.cgFrame, id = s.displayID
       return ["id": Int(id), "name": s.localizedName, "x": f.minX, "y": f.minY, "w": f.width, "h": f.height,
-              "theme": Cfg.theme(for: id), "own": hasOwnTheme(id), "main": s == NSScreen.screens.first,
+              "theme": Cfg.theme(for: id), "own": Cfg.hasOwnTheme(id), "main": s == NSScreen.screens.first,
               "world": Cfg.world(of: id).map { Int($0.displayID) }]
     }
   }
@@ -75,11 +76,9 @@ extension AppWindow {
       let world = spans ? ids.filter { Cfg.theme(for: $0) == t }.map { Int($0) } : [Int(id)]
       return ["id": Int(id), "name": id == main ? "Built-in Retina Display" : "Monitor \(id - 1000)",
               "x": f.minX, "y": f.minY, "w": f.width, "h": f.height, "theme": t,
-              "own": hasOwnTheme(id), "main": id == main, "world": world]
+              "own": Cfg.hasOwnTheme(id), "main": id == main, "world": world]
     }
   }
-
-  private func hasOwnTheme(_ id: CGDirectDisplayID) -> Bool { Cfg.d.string(forKey: "theme.display.\(id)") != nil }
 
   /// A display (the main one by default) and what's on it now, so the preview shows your own desktop.
   private func desktopJSON(display: CGDirectDisplayID? = nil) -> String {
@@ -102,10 +101,9 @@ extension AppWindow {
     for (i, r) in app.lastRects.enumerated() where r.intersects(frame) {
       let owner = i < app.lastOwners.count ? app.lastOwners[i] : ""
       if ["Tidewall", "tidewall", "WindowManager", "Dock"].contains(owner) { continue }
-      let widget = Tracker.widgetRects.contains("\(r)")
-        || owner == "Notification Centre" || owner == "Notification Center" || owner == "WidgetKit Simulator"
+      let widget = Tracker.widgetRects.contains(r.key) || Tracker.isWidgetApp(owner)
       windows.append(["x": r.minX - frame.minX, "y": r.minY - frame.minY, "w": r.width, "h": r.height, "name": owner,
-                      "sm": Tracker.stageRects.contains("\(r)"), "widget": widget])
+                      "sm": Tracker.stageRects.contains(r.key), "widget": widget])
     }
     return windows
   }
@@ -123,7 +121,7 @@ extension AppWindow {
   func userContentController(_ u: WKUserContentController, didReceive m: WKScriptMessage) {
     if m.name == "host" {
       let s = "\(m.body)"
-      if s.hasPrefix("JSERR") || s.hasPrefix("NOTE") { log("[preview] \(s)") }
+      if s.hasPrefix("JSERR") || s.hasPrefix("NOTE") { for line in previewLines.pass(s) { log("[preview] \(line)") } }
       return
     }
     guard m.frameInfo.isMainFrame, let app, let str = m.body as? String, let data = str.data(using: .utf8),

@@ -1,15 +1,10 @@
 import Cocoa
 import Darwin
 
-func log(_ s: String) {
-  print(s)
-  fflush(stdout)
-}
-
-if let v = argValue("--fps").flatMap(Double.init) { Cfg.fps = v }
-if let v = argValue("--variant") { Cfg.variantOverride = v }
-if let v = argValue("--theme") { Cfg.themeOverride = v }
-if let v = argValue("--margin").flatMap(Double.init) { Cfg.margin = v }
+if let v = devValue("--fps").flatMap(Double.init) { Cfg.fps = v }
+if let v = devValue("--variant") { Cfg.variantOverride = v }
+if let v = devValue("--theme") { Cfg.themeOverride = v }
+if let v = devValue("--margin").flatMap(Double.init) { Cfg.margin = v }
 Cfg.migrate()
 if !benchMode {
   Cfg.resetInheritedFrameRate()
@@ -80,33 +75,27 @@ private func runPrintCommands() {
   }
 }
 
-/// The released app always logs to ~/Library/Logs/Tidewall.log (opened from Finder, stdout goes nowhere); past 5 MB it
-/// starts over.
+/// The released app always logs to ~/Library/Logs/Tidewall.log (opened from Finder, stdout goes nowhere), its lines
+/// timed; past 5 MB it starts over from its last megabyte (Log.swift).
 private func keepLogFile() {
   if Bundle.main.bundleIdentifier != nil && !benchMode && !stdoutIsAFile() {
-    let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs")
-    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    let name = TestIsolation.on ? "Tidewall-isolated-test.log" : "Tidewall.log"
+    try? FileManager.default.createDirectory(at: logFile.deletingLastPathComponent(), withIntermediateDirectories: true)
     // opened first and swapped in only if that worked: a failed freopen would leave fd 1 free for whatever opens next
-    let fd = open(dir.appendingPathComponent(name).path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+    let fd = open(logFile.path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
     if fd >= 0 {
       fflush(stdout)
       dup2(fd, STDOUT_FILENO)
       dup2(fd, STDERR_FILENO)
       close(fd)
+      logStamped = true
     }
   }
-  if let st = stdoutStat(), st.st_size > 5_000_000, (st.st_mode & S_IFMT) == S_IFREG { ftruncate(STDOUT_FILENO, 0) }
-}
-
-private func stdoutStat() -> stat? {
-  var st = stat()
-  return fstat(STDOUT_FILENO, &st) == 0 ? st : nil
+  trimLog()
 }
 
 private func stdoutIsAFile() -> Bool {
-  guard let st = stdoutStat() else { return false }
-  return (st.st_mode & S_IFMT) == S_IFREG
+  var st = stat()
+  return fstat(STDOUT_FILENO, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG
 }
 
 /// One Tidewall at a time: opening a second copy shows the running one's window instead, unless this copy is newer (an
@@ -115,6 +104,8 @@ private func settleWithOtherCopies(of id: String) {
   let others = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { $0.processIdentifier != getpid() }
   guard !others.isEmpty else { return }
   guard others.allSatisfy({ Updater.newer(Cfg.version, than: bundleVersion($0)) }) else {
+    // (macOS 14 activates cooperatively: the copy you just opened hands its turn to the running one, whose window comes up)
+    NSApplication.shared.yieldActivation(to: others[0])
     DistributedNotificationCenter.default().postNotificationName(.init("app.tidewall.show"), object: nil, userInfo: nil,
                                                                  deliverImmediately: true)
     exit(0)

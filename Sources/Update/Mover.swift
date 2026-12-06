@@ -78,7 +78,7 @@ enum Mover {
   }
 
   private static func askToMove() -> Bool {
-    NSApp.activate(ignoringOtherApps: true)
+    NSApp.activate()
     let alert = NSAlert()
     alert.icon = NSApp.applicationIconImage
     alert.messageText = "Move Tidewall to your Applications folder?"

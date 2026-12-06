@@ -90,6 +90,9 @@ extension App {
       }
     }
     if benchMode, let t = argValue("--uistress").flatMap(Double.init) { stressTheWindow(every: t) }
+    if let t = argValue("--dispatch-every").flatMap(Double.init), t > 0 {   // the window watch's look at rest, in a bench
+      Timer.scheduledTimer(withTimeInterval: t, repeats: true) { [weak self] _ in self?.dispatch(live: false) }
+    }
     if let a = argValue("--testpause").flatMap(Double.init) {   // pause at a, resume 8 s later
       after(a) { $0.userPaused = true; $0.dispatch(live: false) }
       after(a + 8) { $0.userPaused = false; $0.dispatch(live: false) }

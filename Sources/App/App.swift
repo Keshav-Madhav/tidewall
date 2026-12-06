@@ -1,4 +1,5 @@
 import Cocoa
+import IOKit.ps
 
 /// Owns the wallpapers (one per display), the window tracker that feeds them, and everything that decides whether
 /// they draw: covered screens, idle, sleep and lock, battery.
@@ -21,8 +22,22 @@ final class App: NSObject, NSApplicationDelegate {
   }
   var locked = false
   var displaysAsleep = false
+  /// Fast user switching: someone else's session is on the screen.
+  var switchedOut = false
   var idleRest = false
-  var asleep: Bool { locked || displaysAsleep }
+  var asleep: Bool { locked || displaysAsleep || switchedOut }
+  /// Why every wall rests now, for the Settings window's sidebar (it said "Live" while battery or idle paused them):
+  /// "paused" (by you), "locked", "asleep" (the displays), "idle", "battery" or "lowpower" (Settings ▸ On battery:
+  /// paused), or "" (drawing).
+  var restReason: String {
+    if userPaused { return "paused" }
+    if locked || switchedOut { return "locked" }
+    if displaysAsleep { return "asleep" }
+    if idleRest { return "idle" }
+    if power.paused { return power.onBattery ? "battery" : "lowpower" }
+    return ""
+  }
+  var shownRestReason = ""   // what the Settings window was last told (App+Visibility)
   private(set) var power = PowerState()
 
   // visibility (App+Visibility.swift)
@@ -32,6 +47,8 @@ final class App: NSObject, NSApplicationDelegate {
   var releasedAway = false
   var awayTimer: Timer?
   var coverTimer: Timer?
+  var zeroIDSince: Double?   // a screen without its id yet, since (App+Walls)
+  var zeroIDRetry = false
 
   var tunnelTimer: Timer?
   private var idleTimer: Timer?
@@ -43,7 +60,7 @@ final class App: NSObject, NSApplicationDelegate {
     atLogin = LoginItem.launchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)   // (the launch event is current only now)
     if !benchMode { updater.launching() }
     startUsageMeter()
-    if let a = argValue("--appearance") { NSApp.appearance = NSAppearance(named: a == "light" ? .aqua : .darkAqua) }
+    if let a = devValue("--appearance") { NSApp.appearance = NSAppearance(named: a == "light" ? .aqua : .darkAqua) }
     handleTerminationSignals()
     #if TIDEWALL_DEV
     if args.contains("--ui-only") { return runWindowOnly() }
@@ -113,16 +130,19 @@ final class App: NSObject, NSApplicationDelegate {
   }
 
   /// Nobody at the Mac (no mouse or key for Settings' idle minutes): every page rests until the first touch. Reading
-  /// the system's input clock once a second needs no permission. The power source is checked every tenth tick.
+  /// the system's input clock once a second needs no permission. The power source is checked when it changes, and
+  /// every minute should a change go unannounced.
   private func startIdleWatch() {
-    let testLimit = argValue("--idletest").flatMap(Double.init)
+    let testLimit = devValue("--idletest").flatMap(Double.init)
     guard !benchMode || testLimit != nil else { return }
+    watchPower()
     var tick = 0
-    idleTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+    // (a second, give or take: macOS can fold it in with other wake-ups)
+    idleTimer = Timer.common(1, repeats: true, tolerance: 0.25) { [weak self] _ in
       guard let self else { return }
       tick += 1
-      if tick % 10 == 1 { checkPower() }
-      let quiet = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+      if tick % 60 == 1 { checkPower() }
+      let quiet = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .anyInput)
       memoryTick(tick, quiet: quiet)
       let limit = testLimit ?? Cfg.idleMinutes * 60
       let rest = limit > 0 && quiet > limit
@@ -132,7 +152,6 @@ final class App: NSObject, NSApplicationDelegate {
         dispatch(live: false)
       }
     }
-    idleTimer?.tolerance = 0.25                                        // a second, give or take: macOS can fold it in with other wake-ups
   }
 
   private func observeSystem() {
@@ -152,6 +171,24 @@ final class App: NSObject, NSApplicationDelegate {
       self?.displaysAsleep = false
       self?.dispatch(live: false)
       self?.checkGPUContexts()
+    }
+    // another user switched in: rest as if locked (the walls went on drawing for nobody), and let go after 90 s
+    workspace.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+      log("session: switched out")
+      self?.switchedOut = true
+      self?.dispatch(live: false)
+    }
+    workspace.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+      log("session: back")
+      self?.switchedOut = false
+      self?.dispatch(live: false)
+      self?.checkGPUContexts()
+    }
+    // a new time zone: its city stands in for where you are (Wind Map's country, and the sky's clock, follow it too)
+    NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in
+      NSTimeZone.resetSystemTimeZone()
+      log("time zone changed")
+      self?.placeChanged()
     }
     let distributed = DistributedNotificationCenter.default()
     distributed.addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
@@ -175,10 +212,10 @@ final class App: NSObject, NSApplicationDelegate {
       self?.statusMenu?.rebuild()
       self?.appWindow.pushState()
     }
-    updater.isAway = { [weak self] in self?.asleep ?? false }
+    updater.isAway = { [weak self] in self.map { $0.locked || $0.displaysAsleep } ?? false }   // (not switched out: untried)
     updater.start()
     // where you are, for the walls that draw the real sky (macOS asks once); a move redraws them
-    Locator.shared.onMove = { [weak self] in self?.reloadAll() }
+    Locator.shared.onMove = { [weak self] in self?.placeChanged() }
     Locator.shared.start()
     if Cfg.notesSeen == nil && !updater.justUpdated { Cfg.notesSeen = Cfg.version }   // a fresh install: nothing to announce
     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.updater.cameUp() }
@@ -213,6 +250,20 @@ final class App: NSObject, NSApplicationDelegate {
   }
 
   // MARK: power
+
+  /// Plugged in or out (any change to the power sources), Low Power Mode on or off: the walls hear at once. (Polled
+  /// every 10 s, unplugging took up to 10 s to reach them.)
+  private func watchPower() {
+    NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
+      self?.checkPower()
+    }
+    let me = Unmanaged.passUnretained(self).toOpaque()   // (the app delegate lives as long as the app)
+    let source = IOPSNotificationCreateRunLoopSource({ context in
+      guard let context else { return }
+      Unmanaged<App>.fromOpaque(context).takeUnretainedValue().checkPower()
+    }, me)?.takeRetainedValue()
+    if let source { CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes) }
+  }
 
   func checkPower() {
     let now = PowerState.current(), was = power

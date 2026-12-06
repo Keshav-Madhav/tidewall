@@ -75,9 +75,54 @@ enum Cfg {
     }
   }
 
-  static func theme(for id: CGDirectDisplayID) -> String { themeOverride ?? d.string(forKey: "theme.display.\(id)") ?? theme }
+  static func theme(for id: CGDirectDisplayID) -> String { themeOverride ?? ownTheme(id) ?? theme }
 
-  static func setTheme(_ t: String?, for id: CGDirectDisplayID) { d.set(t, forKey: "theme.display.\(id)") }
+  /// A display's own theme, if it has one.
+  static func ownTheme(_ id: CGDirectDisplayID) -> String? {
+    let key = displayKey(id)
+    if let t = d.string(forKey: "theme.display.\(key)") { return t }
+    return key == "\(id)" ? nil : adoptIDKeyedTheme(id, key)
+  }
+
+  static func hasOwnTheme(_ id: CGDirectDisplayID) -> Bool { ownTheme(id) != nil }
+
+  static func setTheme(_ t: String?, for id: CGDirectDisplayID) {
+    let key = displayKey(id)
+    d.set(t, forKey: "theme.display.\(key)")
+    if key != "\(id)" { d.removeObject(forKey: "theme.display.\(id)") }
+  }
+
+  /// What a display's own theme is kept under: its UUID. Its CGDirectDisplayID (the key up to 1.6.0) can change when
+  /// it's plugged in again or the Mac restarts, and its choice then went to another screen or was lost. Pretend displays
+  /// (and id 0, which a screen reports for a moment while displays reconfigure) keep the id.
+  static func displayKey(_ id: CGDirectDisplayID) -> String {
+    if let k = displayKeys[id] { return k }
+    let uuid = id == 0 ? nil : CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue()
+    let k = uuid.map { CFUUIDCreateString(nil, $0) as String } ?? "\(id)"
+    displayKeys[id] = k
+    return k
+  }
+  private static var displayKeys: [CGDirectDisplayID: String] = [:]
+
+  /// The displays changed (ids may now name other screens): each connected one's theme kept by id moves to its UUID.
+  /// (Kept by the id of a display that isn't connected, it moves the first time that display is seen.)
+  static func displaysChanged() {
+    displayKeys = [:]
+    for s in NSScreen.screens where s.displayID != 0 {
+      let id = s.displayID, key = displayKey(id)
+      guard key != "\(id)" else { continue }
+      if d.string(forKey: "theme.display.\(key)") == nil { _ = adoptIDKeyedTheme(id, key) } else { d.removeObject(forKey: "theme.display.\(id)") }
+    }
+  }
+
+  /// A theme kept under the display's id (up to 1.6.0) moves to its UUID; under both, the UUID's wins.
+  private static func adoptIDKeyedTheme(_ id: CGDirectDisplayID, _ key: String) -> String? {
+    guard let old = d.string(forKey: "theme.display.\(id)") else { return nil }
+    d.removeObject(forKey: "theme.display.\(id)")
+    d.set(old, forKey: "theme.display.\(key)")
+    log("display \(id): its own theme is kept under its UUID now")
+    return old
+  }
 
   static func clearDisplayThemes() {
     for k in d.dictionaryRepresentation().keys where k.hasPrefix("theme.display.") {
@@ -94,14 +139,14 @@ enum Cfg {
   /// The sharpest a theme is drawn, in device pixels per point: 8, the display's own, for all. 1.1.0's 1.5× retina caps
   /// saved little GPU and looked soft; --lowres-test brings them back, for comparisons only.
   static func renderCap(_ t: String) -> Double {
-    guard CommandLine.arguments.contains("--lowres-test") else { return 8 }
+    guard devFlag("--lowres-test") else { return 8 }
     let oldCaps = ["lava": 1.25, "reef": 1.5, "beach": 1.5, "meadow": 1.5, "tunnel": 1.5, "wind": 1.5, "snow": 1.5]
     return oldCaps[t] ?? 8
   }
 
   /// Displays showing the same spanning theme share one world (off: each draws its own). --solo (dev) turns it off.
   static var spanWorlds: Bool {
-    get { CommandLine.arguments.contains("--solo") ? false : d.object(forKey: "spanWorlds") as? Bool ?? true }
+    get { devFlag("--solo") ? false : d.object(forKey: "spanWorlds") as? Bool ?? true }
     set { d.set(newValue, forKey: "spanWorlds") }
   }
 
@@ -136,17 +181,28 @@ enum Cfg {
 
   // MARK: where you are
 
+  typealias Site = (name: String, lat: Double, lon: Double, tz: String, cc: String)
+
   /// Where the sky is drawn from: where Location Services says you are (Locator: rounded, kept on this Mac), else the
   /// city of your time zone. The country (for Wind Map's region) always comes from the time zone.
-  static var site: (name: String, lat: Double, lon: Double, tz: String, cc: String)? {
+  static var site: Site? {
     guard let h = Locator.here else { return zoneSite }
     let z = zoneSite
     return (h.name ?? z?.name ?? "Here", h.lat, h.lon, z?.tz ?? TimeZone.current.identifier, z?.cc ?? "")
   }
 
-  /// The city of your time zone, from the system's time-zone table (no location permission).
-  private static let zoneSite: (name: String, lat: Double, lon: Double, tz: String, cc: String)? = {
+  /// The city of your time zone, from the system's time-zone table (no location permission). Worked out again when the
+  /// time zone changes (it was once a launch: carried into another zone, a Mac kept the old city's sky until restarted).
+  private static var zoneSite: Site? {
     let tz = TimeZone.current.identifier
+    if let known = zoneCache, known.tz == tz { return known.site }
+    let site = readZoneSite(tz)
+    zoneCache = (tz, site)
+    return site
+  }
+  private static var zoneCache: (tz: String, site: Site?)?
+
+  private static func readZoneSite(_ tz: String) -> Site? {
     guard let table = try? String(contentsOfFile: "/usr/share/zoneinfo/zone.tab", encoding: .utf8) else { return nil }
     for line in table.split(separator: "\n") where !line.hasPrefix("#") {
       let fields = line.split(separator: "\t")
@@ -156,7 +212,7 @@ enum Cfg {
       return (city, at.lat, at.lon, tz, String(fields[0]))
     }
     return nil
-  }()
+  }
 
   /// zone.tab's "+2232+08822" or "+404251-0740023": ±DDMM[SS] then ±DDDMM[SS].
   private static func coordinates(_ iso: String) -> (lat: Double, lon: Double)? {
@@ -179,9 +235,18 @@ enum Cfg {
     return "&site=\(e(s.name))&lat=\(String(format: "%.3f", s.lat))&lon=\(String(format: "%.3f", s.lon))&tz=\(e(s.tz))"
   }
 
-  /// Wind Map's default region: the user's own country, if the map has it.
-  static let homeRegion: String? = {
-    guard let cc = zoneSite?.cc, !cc.isEmpty, let country = Locale(identifier: "en_US").localizedString(forRegionCode: cc),
+  /// Wind Map's default region: the user's own country, if the map has it (its time zone's, so it follows a new one).
+  static var homeRegion: String? {
+    let cc = zoneSite?.cc ?? ""
+    if let known = regionCache, known.cc == cc { return known.region }
+    let region = windRegion(cc)
+    regionCache = (cc, region)
+    return region
+  }
+  private static var regionCache: (cc: String, region: String?)?
+
+  private static func windRegion(_ cc: String) -> String? {
+    guard !cc.isEmpty, let country = Locale(identifier: "en_US").localizedString(forRegionCode: cc),
           let data = try? Data(contentsOf: themesRoot.appendingPathComponent("variants.json")),
           let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
           let wind = manifest["wind"] as? [String: Any] else { return nil }
@@ -193,7 +258,10 @@ enum Cfg {
     let wanted = norm(country)
     let match = options.first { name($0) == wanted } ?? options.first { name($0).hasPrefix(wanted) || wanted.hasPrefix(name($0)) }
     return match?["id"] as? String
-  }()
+  }
+
+  /// The walls that draw where you are (the real sun and stars over you): drawn again when that changes.
+  static let placeThemes: Set<String> = ["celestial", "courtyard"]
 
   // MARK: settings
 
@@ -203,7 +271,7 @@ enum Cfg {
   /// Settings ▸ Optimize for: 0 Performance, 1 Balanced (the default), 2 Quality. Every wall a little leaner or richer
   /// in every part (resolution, frame rates, particles, simulation detail, effects): see themes/host/early.js.
   static var tier: Int {
-    get { if let t = argValue("--tier").flatMap(Int.init) { return max(0, min(2, t)) }   // (benches and tests)
+    get { if let t = devValue("--tier").flatMap(Int.init) { return max(0, min(2, t)) }   // (benches and tests)
           return d.object(forKey: "tier") == nil ? 1 : max(0, min(2, d.integer(forKey: "tier"))) }
     set { d.set(newValue, forKey: "tier") } }
   /// The share of the display's pixels Performance draws (the page and the host's messages both use it).

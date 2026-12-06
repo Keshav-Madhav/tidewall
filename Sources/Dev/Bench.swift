@@ -43,7 +43,7 @@ final class Bench {
     setUpDesk()
     if !sweep {
       after(1.5) { [self] in
-        for r in stageCards { Tracker.stageRects.insert("\(r)") }
+        for r in stageCards { Tracker.stageRects.insert(r.key) }
         app.lastRects = rects
         app.lastOwners = owners
         app.dispatch(live: false)
@@ -173,7 +173,7 @@ final class Bench {
     var prev: [CGRect] = []
     Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [self] timer in
       let t = clock(), (r, o, sm) = c.at(t)
-      Tracker.stageRects = Set(zip(r, sm).filter { $0.1 }.map { "\($0.0)" })
+      Tracker.stageRects = Set(zip(r, sm).filter { $0.1 }.map { $0.0.key })
       app.lastRects = r
       app.lastOwners = o
       app.dispatch(live: r != prev && r.count == prev.count)

@@ -8,6 +8,24 @@ func argValue(_ k: String) -> String? {
   return args[i + 1]
 }
 
+/// A test switch (--theme, --fps, --tier, --solo, --stock, …): read in development builds only, so a release build
+/// ignores them all (tools/*.sh pass them to the ./tidewall development build).
+func devValue(_ k: String) -> String? {
+  #if TIDEWALL_DEV
+  return argValue(k)
+  #else
+  return nil
+  #endif
+}
+
+func devFlag(_ k: String) -> Bool {
+  #if TIDEWALL_DEV
+  return args.contains(k)
+  #else
+  return false
+  #endif
+}
+
 /// A test run (--bench, development builds only): no updates, login item, menu or saved settings.
 #if TIDEWALL_DEV
 let benchMode = args.contains("--bench")
@@ -26,7 +44,7 @@ let behindLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindo
 var shotsPending = 0
 
 /// --stock: the baseline, with the native pixel ratio, and the theme's own pacing.
-let stock = args.contains("--stock")
+let stock = devFlag("--stock")
 
 let themesRoot: URL = {
   if let p = argValue("--themes") { return URL(fileURLWithPath: p).standardized }
