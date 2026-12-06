@@ -24,7 +24,7 @@ extension AppWindow {
 
   func pushDesktop(icons: Bool = false) {
     guard web != nil else { return }
-    js("{\"t\":\"desktop\",\"d\":\(desktopJSON())\(icons ? ",\"icons\":1" : "")}")
+    js("{\"t\":\"desktop\",\"d\":\(desktopJSON(display: deskShown))\(icons ? ",\"icons\":1" : "")}")
   }
 
   /// What the wallpaper costs, and apart from it what this window costs while it's open.
@@ -131,6 +131,7 @@ extension AppWindow {
       greet()
     case "desktop":
       let display = (o["display"] as? Int).flatMap { CGDirectDisplayID(exactly: $0) }
+      deskShown = display
       js("{\"t\":\"desktop\",\"d\":\(desktopJSON(display: display))}")
     case "report":
       ProblemReport.send()

@@ -54,6 +54,8 @@ final class AppWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNav
   weak var app: App?
   var window: NSWindow?
   var web: WKWebView?
+  /// The display the preview shows (Show on): a desktop pushed by the app, after a change, is that display's, not the main one's.
+  var deskShown: CGDirectDisplayID?
   var pendingPage: String?
   let previewLines = LineLimiter()   // what the preview's page logs (AppWindow+Bridge)
   private var usageTimer: Timer?

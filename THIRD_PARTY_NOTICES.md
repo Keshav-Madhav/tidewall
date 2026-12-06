@@ -54,3 +54,9 @@ are reproduced. Everything else on the board (land, water, track, trains, cars, 
 
 The app icon artwork was generated for Tidewall with Google Gemini (gemini-3-pro-image) and shaped into the macOS icon
 grid by hand. The theme thumbnails in themes/ui/thumbs are renders of Tidewall's own themes.
+
+## Instrument Sans and JetBrains Mono (site/fonts)
+
+Latin and Latin Extended subsets, as Google Fonts serves them, hosted with the site so it makes no third-party
+request. SIL Open Font License 1.1: © 2022 The Instrument Sans Project Authors, © 2020 The JetBrains Mono Project
+Authors. The licences are in site/fonts/OFL-InstrumentSans.txt and site/fonts/OFL-JetBrainsMono.txt.
