@@ -159,7 +159,7 @@ extension App {
 
   private func scheduleRelease() {
     guard awayTimer == nil, !walls.isEmpty else { return }
-    let wait = userPaused || asleep ? Double(argValue("--away") ?? "90") ?? 90 : Double(argValue("--idleaway") ?? "600") ?? 600
+    let wait = userPaused || asleep ? Double(devValue("--away") ?? "90") ?? 90 : Double(devValue("--idleaway") ?? "600") ?? 600
     awayTimer = Timer.common(wait, repeats: false) { [weak self] _ in
       guard let self, userPaused || asleep || idleRest else { return }
       releaseToStills()

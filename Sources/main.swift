@@ -1,10 +1,10 @@
 import Cocoa
 import Darwin
 
-if let v = argValue("--fps").flatMap(Double.init) { Cfg.fps = v }
-if let v = argValue("--variant") { Cfg.variantOverride = v }
-if let v = argValue("--theme") { Cfg.themeOverride = v }
-if let v = argValue("--margin").flatMap(Double.init) { Cfg.margin = v }
+if let v = devValue("--fps").flatMap(Double.init) { Cfg.fps = v }
+if let v = devValue("--variant") { Cfg.variantOverride = v }
+if let v = devValue("--theme") { Cfg.themeOverride = v }
+if let v = devValue("--margin").flatMap(Double.init) { Cfg.margin = v }
 Cfg.migrate()
 if !benchMode {
   Cfg.resetInheritedFrameRate()

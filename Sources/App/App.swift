@@ -60,7 +60,7 @@ final class App: NSObject, NSApplicationDelegate {
     atLogin = LoginItem.launchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)   // (the launch event is current only now)
     if !benchMode { updater.launching() }
     startUsageMeter()
-    if let a = argValue("--appearance") { NSApp.appearance = NSAppearance(named: a == "light" ? .aqua : .darkAqua) }
+    if let a = devValue("--appearance") { NSApp.appearance = NSAppearance(named: a == "light" ? .aqua : .darkAqua) }
     handleTerminationSignals()
     #if TIDEWALL_DEV
     if args.contains("--ui-only") { return runWindowOnly() }
@@ -133,7 +133,7 @@ final class App: NSObject, NSApplicationDelegate {
   /// the system's input clock once a second needs no permission. The power source is checked when it changes, and
   /// every minute should a change go unannounced.
   private func startIdleWatch() {
-    let testLimit = argValue("--idletest").flatMap(Double.init)
+    let testLimit = devValue("--idletest").flatMap(Double.init)
     guard !benchMode || testLimit != nil else { return }
     watchPower()
     var tick = 0

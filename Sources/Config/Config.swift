@@ -139,14 +139,14 @@ enum Cfg {
   /// The sharpest a theme is drawn, in device pixels per point: 8, the display's own, for all. 1.1.0's 1.5× retina caps
   /// saved little GPU and looked soft; --lowres-test brings them back, for comparisons only.
   static func renderCap(_ t: String) -> Double {
-    guard CommandLine.arguments.contains("--lowres-test") else { return 8 }
+    guard devFlag("--lowres-test") else { return 8 }
     let oldCaps = ["lava": 1.25, "reef": 1.5, "beach": 1.5, "meadow": 1.5, "tunnel": 1.5, "wind": 1.5, "snow": 1.5]
     return oldCaps[t] ?? 8
   }
 
   /// Displays showing the same spanning theme share one world (off: each draws its own). --solo (dev) turns it off.
   static var spanWorlds: Bool {
-    get { CommandLine.arguments.contains("--solo") ? false : d.object(forKey: "spanWorlds") as? Bool ?? true }
+    get { devFlag("--solo") ? false : d.object(forKey: "spanWorlds") as? Bool ?? true }
     set { d.set(newValue, forKey: "spanWorlds") }
   }
 
@@ -271,7 +271,7 @@ enum Cfg {
   /// Settings ▸ Optimize for: 0 Performance, 1 Balanced (the default), 2 Quality. Every wall a little leaner or richer
   /// in every part (resolution, frame rates, particles, simulation detail, effects): see themes/host/early.js.
   static var tier: Int {
-    get { if let t = argValue("--tier").flatMap(Int.init) { return max(0, min(2, t)) }   // (benches and tests)
+    get { if let t = devValue("--tier").flatMap(Int.init) { return max(0, min(2, t)) }   // (benches and tests)
           return d.object(forKey: "tier") == nil ? 1 : max(0, min(2, d.integer(forKey: "tier"))) }
     set { d.set(newValue, forKey: "tier") } }
   /// The share of the display's pixels Performance draws (the page and the host's messages both use it).

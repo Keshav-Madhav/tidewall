@@ -102,10 +102,10 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     unlockHighRefresh(cfg.preferences)
 
     let ucc = cfg.userContentController
-    if let k = argValue("--timescale").flatMap(Double.init), k != 1 {
+    if let k = devValue("--timescale").flatMap(Double.init), k != 1 {
       ucc.addUserScript(WKUserScript(source: timescaleScript(k), injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
-    let opaque = !stock && !args.contains("--no-opaque")
+    let opaque = !stock && !devFlag("--no-opaque")
     let early = earlyScript(fps: stock ? 0 : Cfg.fps, opaque: opaque, cap: Double(cap), maxHz: maxHz, tier: stock ? 1 : Cfg.tier, res: stock ? 1 : Cfg.tierRes)
     ucc.addUserScript(WKUserScript(source: early, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     ucc.addUserScript(WKUserScript(source: lateScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
@@ -361,7 +361,7 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
       ? (NSScreen.screens.first?.cgFrame ?? cgFrame)
       : CGRect(origin: .zero, size: NSScreen.screens.first?.frame.size ?? .zero)
     let main = frames.first { $0 == mainFrame } ?? frames.first ?? cgFrame
-    if let f = argValue("--fakedesk"), let i = Int(f) { return pretendDesk(screen: i) }
+    if let f = devValue("--fakedesk"), let i = Int(f) { return pretendDesk(screen: i) }
     return (frames, cgFrame, main)
   }
 
