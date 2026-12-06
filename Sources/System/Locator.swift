@@ -1,5 +1,6 @@
 import Cocoa
 import CoreLocation
+import MapKit
 
 /// Where you are, from Location Services, so the walls that draw the real sky (Courtyard's sun and shadows, Celestial
 /// Atlas's stars) draw it over you. A time zone alone put all of India at Kolkata and all of China at Shanghai: an
@@ -9,13 +10,16 @@ import CoreLocation
 /// Kept rounded to a tenth of a degree (about 10 km) in Tidewall's own settings and used only on this Mac; the town's
 /// name comes from Apple's own lookup (the one Location Services already uses). Looked again every six hours (and on
 /// waking, if it's been that long) and when your time zone changes; the walls are redrawn only when you've moved more
-/// than about 25 km.
+/// than about 25 km, once the town's name is known.
 final class Locator: NSObject, CLLocationManagerDelegate {
   static let shared = Locator()
   /// You moved (or the first fix came): the sky's pages need drawing again.
   var onMove: () -> Void = {}
   private let manager = CLLocationManager()
   private var timer: Timer?
+  /// The town-name lookup in flight (MKReverseGeocodingRequest from macOS 26, CLGeocoder before), and which move it's for.
+  private var naming: AnyObject?
+  private var move = 0
 
   struct Here { let lat: Double, lon: Double, name: String?, at: Date }
   static var here: Here? {
@@ -66,16 +70,46 @@ final class Locator: NSObject, CLLocationManagerDelegate {
     store(lat, lon, name: moved ? nil : was?.name)
     guard moved else { return }
     log("location: moved (the sky is redrawn)")
-    onMove()
-    // the town's name, for the walls that print it (Celestial's cartouche)
-    CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: lat, longitude: lon)) { [weak self] marks, _ in
-      guard let name = marks?.first.flatMap({ $0.locality ?? $0.subAdministrativeArea ?? $0.administrativeArea }) else { return }
-      DispatchQueue.main.async {
-        guard let h = Self.here, h.lat == lat, h.lon == lon, h.name != name else { return }
-        self?.store(lat, lon, name: name)
-        self?.onMove()
-      }
+    // the town's name first, for the walls that print it (Celestial's cartouche), then the walls redrawn once with it:
+    // they were redrawn at the fix and again when the name came. A lookup that fails, or takes over 10 s, goes without.
+    move += 1
+    let thisMove = move
+    let done = { [weak self] (name: String?) in
+      guard let self, move == thisMove else { return }
+      move += 1   // (once: the lookup or the 10 s, whichever comes first)
+      naming = nil
+      if let name, let h = Self.here, h.lat == lat, h.lon == lon { store(lat, lon, name: name) }
+      onMove()
     }
+    lookUpName(CLLocation(latitude: lat, longitude: lon)) { name in DispatchQueue.main.async { done(name) } }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 10) { done(nil) }
+  }
+
+  /// The name of the town at a place (any earlier lookup still going is called off). MapKit's lookup from macOS 26
+  /// (CLGeocoder is deprecated there), when built with its SDK (Swift 6.2, Xcode 26: CI's default may be older).
+  private func lookUpName(_ place: CLLocation, _ found: @escaping (String?) -> Void) {
+    cancelLookUp()
+    #if compiler(>=6.2)
+    if #available(macOS 26, *) {
+      guard let request = MKReverseGeocodingRequest(location: place) else { return found(nil) }
+      naming = request
+      request.getMapItems { items, _ in found(items?.first?.addressRepresentations?.cityName) }
+      return
+    }
+    #endif
+    let geocoder = CLGeocoder()
+    naming = geocoder
+    geocoder.reverseGeocodeLocation(place) { marks, _ in
+      found(marks?.first.flatMap { $0.locality ?? $0.subAdministrativeArea ?? $0.administrativeArea })
+    }
+  }
+
+  private func cancelLookUp() {
+    #if compiler(>=6.2)
+    if #available(macOS 26, *), let request = naming as? MKReverseGeocodingRequest { request.cancel() }
+    #endif
+    (naming as? CLGeocoder)?.cancelGeocode()
+    naming = nil
   }
 
   func locationManager(_ m: CLLocationManager, didFailWithError error: Error) {
