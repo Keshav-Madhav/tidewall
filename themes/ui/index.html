@@ -565,6 +565,12 @@ addEventListener('keydown', e => {
 let pvWatch = 0, pvRetried = false, pvIcons = '', DESK = null, mode = 'mine', VW = 1512, VH = 982, wins = [], pvReady = false, pvKey = null, pvTimer = 0, pvShowT = 0, pvGen = 0, pvNoCursor = false, pvMoved = false;
 const MARGIN = () => S.settings.margin || 140;
 const pv = $('#pv'), screenEl = $('#screen'), stageEl = $('#stage');
+/* The preview runs at an origin of its own where the host can serve one (the Mac's scheme serves every host name; another
+   host says so in state.previewOrigin, e.g. "https://preview.tidewall"): a wall page there can't reach into this page.
+   At this page's own origin it could (parent.webkit…, or a script put into this document), and the host would take
+   what it sent for this page's own messages, past its main-frame check. Sandboxed there too, so it can't navigate this
+   window away either. Without one it shares this page's origin, as before. Messages go to that origin only. */
+const pvOrigin = () => S.previewOrigin || (location.protocol === 'tidewall:' ? 'tidewall://preview' : '');
 const SAMPLE = () => [{ x: Math.round(VW * .15), y: Math.round(VH * .17), w: Math.round(VW * .43), h: Math.round(VH * .45), name: 'Safari' },
                       { x: Math.round(VW * .56), y: Math.round(VH * .45), w: Math.round(VW * .32), h: Math.round(VH * .34), name: 'Notes' }];
 function layoutFor(m) {
@@ -609,7 +615,9 @@ function loadPreview(retry) {
   pvKey = key; pvReady = false; pv.classList.remove('shown'); $('#loading').style.display = ''; $('#loadingTxt').textContent = 'Loading preview…';
   $('#loading').querySelector('.spin').style.display = '';
   clearTimeout(pvTimer); clearTimeout(pvShowT); clearTimeout(pvWatch); const gen = ++pvGen;
-  pvTimer = setTimeout(() => { if (gen !== pvGen) return; freePreview(); pv.dataset.gen = gen; pvNoCursor = false; pv.src = `../${t.page}.html?wallpaper=1&pdpr=${k}${v ? '&v=' + encodeURIComponent(v) : ''}${S.siteQuery || ''}`;
+  pvTimer = setTimeout(() => { if (gen !== pvGen) return; freePreview(); pv.dataset.gen = gen; pvNoCursor = false;
+    const o = pvOrigin(); if (o) pv.setAttribute('sandbox', 'allow-scripts allow-same-origin'); else pv.removeAttribute('sandbox');   // (its own origin: allow-same-origin is that one, not ours)
+    pv.src = `${o ? o + '/' : '../'}${t.page}.html?wallpaper=1&pdpr=${k}${v ? '&v=' + encodeURIComponent(v) : ''}${S.siteQuery || ''}`;
     // a preview that never says it's ready (its page failed to start) is tried once more, then said so: never a spinner forever
     pvWatch = setTimeout(() => { if (gen !== pvGen || pvReady) return;
       if (!pvRetried) { pvRetried = true; send({ t: 'log', s: 'preview of ' + sel + ' did not start; trying again' }); pvKey = null; loadPreview(true); return; }
@@ -617,11 +625,15 @@ function loadPreview(retry) {
       send({ t: 'log', s: 'preview of ' + sel + ' did not start' }); }, 10000); }, 140);
 }
 // the page being replaced lets go of its graphics at once (not whenever its document is collected): quick switching
-// can't pile up WebGL contexts, which WebKit caps per process (past the cap it drops the oldest, a wallpaper's maybe)
-function freePreview() { try { const d = pv.contentDocument; if (!d) return;
-  d.querySelectorAll('canvas').forEach(c => { const g = c.__twGL; if (g) { const x = g.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); } }); } catch (_) { } }
+// can't pile up WebGL contexts, which WebKit caps per process (past the cap it drops the oldest, a wallpaper's maybe).
+// The frame's shim does it (__twFree): asked by message at its own origin (handled before the next page arrives), at once at ours.
+function freePreview() {
+  const w = pv.contentWindow; if (!w) return;
+  if (pvOrigin()) { try { w.postMessage({ __twFree: 1 }, pvOrigin()); } catch (_) { } return; }
+  try { if (w.__twFree) w.__twFree(); } catch (_) { }
+}
 function unloadPreview() { clearTimeout(pvTimer); clearTimeout(pvShowT); clearTimeout(pvWatch); pvGen++; freePreview(); pv.src = 'about:blank'; pvKey = null; pvReady = false; }
-const toFrame = s => pv.contentWindow && pv.contentWindow.postMessage({ __tw: s }, '*');
+const toFrame = s => pv.contentWindow && pv.contentWindow.postMessage({ __tw: s }, pvOrigin() || '/');
 // the preview is a live theme: while this window sits in the background (another app in front) it rests, a few seconds
 // after you leave; hidden or minimised it rests at once; it carries on the moment you're back
 let pvRest = false, pvRestT = 0;
@@ -640,7 +652,7 @@ function sendWins(live) {
   if (di !== pvIcons) { pvIcons = di; toFrame(di); }                    // (not on every frame of a drag: only when they change)
 }
 addEventListener('message', e => {
-  if (e.source !== pv.contentWindow || !e.data || e.data.__twFrom === undefined) return;
+  if (e.source !== pv.contentWindow || e.origin !== (pvOrigin() || location.origin) || !e.data || e.data.__twFrom === undefined) return;
   if (+pv.dataset.gen !== pvGen) return;                              // an earlier preview, still finishing
   if (String(e.data.__twFrom) === 'nocursor') { pvNoCursor = true; return; }   // (a wall that ignores the pointer: as the host, stop sending it)
   if (String(e.data.__twFrom) !== 'ready') return;
