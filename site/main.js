@@ -29,20 +29,25 @@ for (const [id, name, cost, line] of WALLS) {
   top.append(n, c);
   const p = document.createElement('p'); p.textContent = line;
   // every wall runs live behind this page too: try it here
-  const t = document.createElement('button'); t.type = 'button'; t.className = 'try'; t.dataset.wall = id;
+  const t = document.createElement('button'); t.type = 'button'; t.className = 'try'; t.dataset.wall = id; t.dataset.name = name;
   t.addEventListener('click', () => tryWall(id, name));
   cap.append(top, p, t); f.append(img, cap); strip.append(f);
 }
 const live = document.getElementById('live');
+// each button says which wall it is (sixteen "Try it live" read alike to a screen reader)
+function markTry(id) {
+  for (const b of document.querySelectorAll('.try')) {
+    const on = b.dataset.wall === id, name = b.dataset.name;
+    b.textContent = on ? 'Behind this page' : 'Try it live'; b.disabled = on; b.classList.toggle('on', on);
+    b.setAttribute('aria-label', on ? `${name} is running behind this page` : `Try ${name} live behind this page`);
+  }
+}
 function tryWall(id, name) {
   window.tide.swap(id === 'beach' ? 'flat' : id);
-  for (const b of document.querySelectorAll('.try')) {
-    const on = b.dataset.wall === id;
-    b.textContent = on ? 'Behind this page' : 'Try it live'; b.disabled = on; b.classList.toggle('on', on);
-  }
+  markTry(id);
   if (live) live.textContent = name;
 }
-for (const b of document.querySelectorAll('.try')) { const on = b.dataset.wall === 'inkmap'; b.textContent = on ? 'Behind this page' : 'Try it live'; b.disabled = on; b.classList.toggle('on', on); }
+markTry('inkmap');
 const step = dir => strip.scrollBy({ left: dir * (strip.firstElementChild.getBoundingClientRect().width + 18), behavior: 'smooth' });
 document.getElementById('prev').addEventListener('click', () => step(-1));
 document.getElementById('next').addEventListener('click', () => step(1));
@@ -52,34 +57,54 @@ strip.addEventListener('keydown', e => {
 });
 
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const narrow = innerWidth < 760;
-// panels move only with a mouse or trackpad: on a touch screen a drag would fight the scroll (and moving windows isn't
-// what a phone is for), so there they ride the page
-const drag = !narrow && matchMedia('(hover: hover) and (pointer: fine)').matches;
+// panels move only with a mouse or trackpad, in a window wider than the phone layout (style.css: max-width 760px): on a
+// touch screen a drag would fight the scroll (and moving windows isn't what a phone is for), so there they ride the
+// page. Followed as it changes: a window resized across 760 px, a tablet's trackpad coming and going.
+const narrowQ = matchMedia('(max-width: 760px)'), fineQ = matchMedia('(hover: hover) and (pointer: fine)');
 const wall = window.tide;
 if (reduce) { let t; addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(() => wall.update(false), 200); }, { passive: true }); }
 
-// the hero panel is a window you can move
 const head = document.getElementById('head'), hint = document.getElementById('hint');
-if (!drag) hint.lastChild.textContent = '. Try another wall below.';   // (only the words after the wall's name: `live` is held above)
-if (drag) {
-  const r = head.getBoundingClientRect(), hero = head.parentElement.getBoundingClientRect();
-  head.style.top = (r.top - hero.top) + 'px'; head.style.transform = 'none';   // (centred with a transform: fix it in pixels)
-  TW.draggable(head, {
-    within: head.parentElement,
-    onStart: () => { hint.style.opacity = 0; },
-    onMove: () => wall.update(true), onDrop: () => wall.update(false),
-  });
+const hintDrag = hint.lastChild.textContent;                         // (only the words after the wall's name: `live` is held above)
+let panels = null;                                                    // the draggables, while panels can be moved
+function setDraggable(on) {
+  hint.lastChild.textContent = on ? hintDrag : '. Try another wall below.';
+  if (!!panels === on) return;
+  if (on) {
+    // the hero panel is a window you can move (and focus, and move with the arrow keys)
+    head.style.top = ''; head.style.transform = '';
+    const r = head.getBoundingClientRect(), hero = head.parentElement.getBoundingClientRect();
+    head.style.top = (r.top - hero.top) + 'px'; head.style.transform = 'none';   // (centred with a transform: fix it in pixels)
+    head.tabIndex = 0; head.setAttribute('aria-label', 'Drag this panel, or move it with the arrow keys, and the map makes room for it');
+    panels = [TW.draggable(head, {
+      within: head.parentElement,
+      onStart: () => { hint.style.opacity = 0; },
+      onMove: () => wall.update(true), onDrop: () => wall.update(false),
+    })];
+    // the panels below are windows too: moved by their grip (so the film's controls and the walls' strip still work as
+    // they look); a double-click on the grip puts one back
+    for (const id of ['film', 'walls', 'perf', 'end']) {
+      const el = document.getElementById(id), grip = el.querySelector('.grip');
+      const d = TW.draggable(el, { within: document.body, handle: '.grip', onMove: () => wall.update(true), onDrop: () => wall.update(false) });
+      el.style.touchAction = '';                                     // (only the grip takes the pointer: the page still scrolls)
+      const back = () => { d.moveTo(0, 0); wall.update(false); };
+      grip.addEventListener('dblclick', back);
+      panels.push({ moveTo: d.moveTo, get x() { return d.x; }, get y() { return d.y; }, destroy() { d.destroy(); grip.removeEventListener('dblclick', back); } });
+    }
+  } else {
+    // back to the page's own layout: no pixel position, no transform, not a stop for the Tab key
+    for (const d of panels) d.destroy();
+    panels = null;
+    head.style.top = ''; head.style.transform = '';
+    head.removeAttribute('tabindex'); head.removeAttribute('aria-label');
+  }
 }
-// the panels below are windows too: moved by their grip (so the film's controls and the walls' strip still work as
-// they look); a double-click on the grip puts one back
-if (drag) for (const id of ['film', 'walls', 'perf', 'end']) {
-  const el = document.getElementById(id);
-  const d = TW.draggable(el, { within: document.body, handle: '.grip', onMove: () => wall.update(true), onDrop: () => wall.update(false) });
-  el.style.touchAction = '';                                         // (only the grip takes the pointer: the page still scrolls)
-  el.querySelector('.grip').addEventListener('dblclick', () => { d.moveTo(0, 0); wall.update(false); });
-}
-wall.update(false);   // the page has laid out: tell the map where its panels are
+const follow = () => { setDraggable(!narrowQ.matches && fineQ.matches); wall.update(false); };
+narrowQ.addEventListener('change', follow); fineQ.addEventListener('change', follow);
+// a resized window: panels moved earlier are kept inside it
+let fit = 0;
+addEventListener('resize', () => { if (!panels || fit) return; fit = requestAnimationFrame(() => { fit = 0; if (panels) for (const d of panels) d.moveTo(d.x, d.y); wall.update(false); }); });
+follow();   // the page has laid out: tell the map where its panels are
 
 // the film plays only while you can see it
 const video = document.getElementById('video');

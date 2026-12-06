@@ -1,8 +1,9 @@
 // Runs a real Tidewall wall inside a web page. The page plays Tidewall's part: the elements you name are the
 // "windows", and the wall grows, parts and settles around them as they move, scroll or resize.
 //
-//   const wall = TW.mount(hostEl, { wall: 'inkmap', windows: () => [...elements], margin: 24 });
-//   TW.draggable(panelEl, { within: hostEl, onMove: () => wall.update(true), onDrop: () => wall.update(false) });
+//   const wall = TW.mount(hostEl, { wall: 'inkmap', windows: () => [...elements], margin: 24 });   // (margin: a number, or a function)
+//   const d = TW.draggable(panelEl, { within: hostEl, onMove: () => wall.update(true), onDrop: () => wall.update(false) });
+//   d.destroy();   // no longer draggable: back where the page's own layout puts it
 //
 // Rects go to the wall in its own device pixels, relative to the wall's box. Off screen or in a hidden tab the wall
 // rests (Tidewall's own "pause"), so a page full of walls costs nothing while you aren't looking at them.
@@ -31,10 +32,11 @@
 
     let ready = false, paused = false, last = '', raf = 0, liveT = 0, seen = true;
     const post = m => frame.contentWindow && frame.contentWindow.postMessage({ __tw: JSON.stringify(m) }, frame.__origin);
+    const margin = () => (typeof o.margin === 'function' ? o.margin() : o.margin) ?? 24;
     const box = () => host.getBoundingClientRect();
 
     function rects() {
-      const b = box(), m = o.margin ?? 24, els = (o.windows ? o.windows() : []).filter(Boolean);
+      const b = box(), m = margin(), els = (o.windows ? o.windows() : []).filter(Boolean);
       return els.map(el => el.getBoundingClientRect())
         .filter(r => r.width > 0 && r.right > b.left && r.left < b.right && r.bottom > b.top && r.top < b.bottom)
         .map(r => ({ l: (r.left - b.left), t: (r.top - b.top), r: (r.right - b.left), b: (r.bottom - b.top), m }));
@@ -105,8 +107,10 @@
   }
 
   // A panel you can drag (pointer or arrow keys), kept inside `within`. Moves with a transform, so nothing reflows.
+  // destroy() lets it go: no more dragging, and back where the page's own layout puts it.
   function draggable(el, o = {}) {
     let x = 0, y = 0, sx = 0, sy = 0, x0 = 0, y0 = 0, drag = false;
+    const on = [], listen = (t, f) => { el.addEventListener(t, f); on.push([t, f]); };
     const set = () => { el.style.transform = `translate3d(${x}px, ${y}px, 0)`; };
     const clampToBox = () => {
       if (!o.within) return;
@@ -116,21 +120,22 @@
       x += dx; y += dy;
     };
     el.style.touchAction = 'none';
-    el.addEventListener('pointerdown', e => {
+    listen('pointerdown', e => {
       if (o.handle && !e.target.closest(o.handle)) return;
       if (e.target.closest('a,button,input')) return;
       drag = true; sx = e.clientX; sy = e.clientY; x0 = x; y0 = y;
       el.setPointerCapture(e.pointerId); el.classList.add('is-dragging'); o.onStart && o.onStart();
     });
-    el.addEventListener('pointermove', e => {
+    listen('pointermove', e => {
       if (!drag) return;
       x = x0 + e.clientX - sx; y = y0 + e.clientY - sy; set(); clampToBox(); set();
       o.onMove && o.onMove();
     });
     const end = () => { if (!drag) return; drag = false; el.classList.remove('is-dragging'); o.onDrop && o.onDrop(); };
-    el.addEventListener('pointerup', end);
-    el.addEventListener('pointercancel', end);
-    el.addEventListener('keydown', e => {
+    listen('pointerup', end);
+    listen('pointercancel', end);
+    listen('lostpointercapture', end);
+    listen('keydown', e => {
       const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
       if (!k || e.target !== el) return;
       e.preventDefault();
@@ -138,7 +143,11 @@
       x += k[0] * s; y += k[1] * s; set(); clampToBox(); set();
       o.onMove && o.onMove(); o.onDrop && o.onDrop();
     });
-    return { moveTo(nx, ny) { x = nx; y = ny; set(); clampToBox(); set(); }, get x() { return x; }, get y() { return y; } };
+    return {
+      moveTo(nx, ny) { x = nx; y = ny; set(); clampToBox(); set(); }, get x() { return x; }, get y() { return y; },
+      destroy() { for (const [t, f] of on) el.removeEventListener(t, f); on.length = 0; drag = false; x = y = 0;
+        el.classList.remove('is-dragging'); el.style.transform = ''; el.style.touchAction = ''; },
+    };
   }
 
   window.TW = { mount, draggable };

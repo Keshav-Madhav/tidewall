@@ -20,7 +20,7 @@
 <body>
 <div id="sea"></div>
 <script src="tw-embed.js"></script>
-<script>window.tide = TW.mount(document.getElementById("sea"), { wall: "inkmap", title: "The live Ink Map wall", seed: 11, margin: innerWidth < 760 ? 16 : 30, windows: () => [...document.querySelectorAll(".win")], followScroll: !matchMedia("(prefers-reduced-motion: reduce)").matches });</script>
+<script>window.tide = TW.mount(document.getElementById("sea"), { wall: "inkmap", title: "The live Ink Map wall", seed: 11, margin: () => matchMedia("(max-width: 760px)").matches ? 16 : 30, windows: () => [...document.querySelectorAll(".win")], followScroll: !matchMedia("(prefers-reduced-motion: reduce)").matches });</script>
 
 <nav class="top" aria-label="Site">
   <a class="mark pane" href="#top"><img src="img/icon-64.png" alt="">Tidewall</a>
@@ -29,7 +29,7 @@
 
 <div class="page" id="top">
   <div class="hero">
-    <div class="pane win" id="head" tabindex="0" aria-label="Drag this panel, or move it with the arrow keys, and the map makes room for it">
+    <div class="pane win" id="head">
       <div class="grip" title="Drag to move" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
       <h1>The world makes room for your windows.</h1>
       <p>A live wallpaper for Mac and Windows. Move a window and the land grows, parts and settles around it. Free and open source.</p>
