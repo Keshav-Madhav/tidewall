@@ -33,7 +33,7 @@ final class Locator: NSObject, CLLocationManagerDelegate {
     manager.delegate = self
     manager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
     if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() } else { look() }
-    timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in self?.look(force: true) }
+    timer = Timer.common(6 * 3600, repeats: true, tolerance: 60) { [weak self] _ in self?.look(force: true) }
     NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in self?.look(force: true) }
     // (a timer doesn't count time asleep: a laptop shut overnight would never reach its six hours)
     NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.look() }

@@ -120,7 +120,8 @@ final class App: NSObject, NSApplicationDelegate {
     let testLimit = argValue("--idletest").flatMap(Double.init)
     guard !benchMode || testLimit != nil else { return }
     var tick = 0
-    idleTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+    // (a second, give or take: macOS can fold it in with other wake-ups)
+    idleTimer = Timer.common(1, repeats: true, tolerance: 0.25) { [weak self] _ in
       guard let self else { return }
       tick += 1
       if tick % 10 == 1 { checkPower() }
@@ -134,7 +135,6 @@ final class App: NSObject, NSApplicationDelegate {
         dispatch(live: false)
       }
     }
-    idleTimer?.tolerance = 0.25                                        // a second, give or take: macOS can fold it in with other wake-ups
   }
 
   private func observeSystem() {

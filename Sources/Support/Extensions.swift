@@ -5,6 +5,19 @@ extension NSFont {
   func withWeight(_ w: NSFont.Weight) -> NSFont { NSFont.systemFont(ofSize: pointSize, weight: w) }
 }
 
+extension Timer {
+  /// A timer on the main run loop's common modes: it keeps time while a menu is open or an alert waits. One scheduled
+  /// the usual way (default mode only) stopped until they closed: idle rest, the battery pause, the away and covered
+  /// releases and the memory watch all waited on a menu left open.
+  @discardableResult
+  static func common(_ interval: Double, repeats: Bool, tolerance: Double = 0, _ block: @escaping (Timer) -> Void) -> Timer {
+    let t = Timer(timeInterval: interval, repeats: repeats, block: block)
+    t.tolerance = tolerance
+    RunLoop.main.add(t, forMode: .common)
+    return t
+  }
+}
+
 extension NSImage {
   @discardableResult
   func writePNG(to path: String) -> Bool {

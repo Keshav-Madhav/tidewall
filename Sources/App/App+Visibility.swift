@@ -116,7 +116,7 @@ extension App {
   /// Covered screens are only let go after a while, and nothing else may call dispatch meanwhile: look again then.
   private func scheduleCoverCheck() {
     guard coverTimer == nil, !coveredSince.isEmpty else { return }
-    coverTimer = Timer.scheduledTimer(withTimeInterval: 16, repeats: false) { [weak self] _ in
+    coverTimer = Timer.common(16, repeats: false) { [weak self] _ in
       self?.coverTimer = nil
       self?.dispatch(live: false)
     }
@@ -145,7 +145,7 @@ extension App {
   private func scheduleRelease() {
     guard awayTimer == nil, !walls.isEmpty else { return }
     let wait = userPaused || asleep ? Double(argValue("--away") ?? "90") ?? 90 : Double(argValue("--idleaway") ?? "600") ?? 600
-    awayTimer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
+    awayTimer = Timer.common(wait, repeats: false) { [weak self] _ in
       guard let self, userPaused || asleep || idleRest else { return }
       releaseToStills()
     }

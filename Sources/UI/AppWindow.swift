@@ -126,7 +126,7 @@ final class AppWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNav
   }
 
   private func startUsageTimer() {
-    usageTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+    usageTimer = Timer.common(2, repeats: true) { [weak self] _ in
       guard let w = self?.window, w.occlusionState.contains(.visible), !w.isMiniaturized else { return }
       self?.pushUsage()
     }

@@ -108,7 +108,7 @@ final class Updater {
       return
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + (Self.testFeed ? 8 : 45)) { [weak self] in self?.check(manual: false) }
-    timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in self?.check(manual: false) }
+    timer = Timer.common(6 * 3600, repeats: true, tolerance: 60) { [weak self] _ in self?.check(manual: false) }
   }
 
   private func readLastInstall() {

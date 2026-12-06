@@ -166,7 +166,7 @@ extension App {
   /// are none. When that flips, reopen it once things settle.
   func retuneTunnel() {
     tunnelTimer?.invalidate()
-    tunnelTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { [weak self] _ in
+    tunnelTimer = Timer.common(2, repeats: false) { [weak self] _ in
       guard let self else { return }
       let v = Cfg.variant("tunnel")
       let stale = walls.filter { Cfg.theme(for: $0.key) == "tunnel" && $0.value.loadedVariant != v }.map(\.key)

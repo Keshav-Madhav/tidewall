@@ -45,9 +45,8 @@ final class DeskIcons {
       set(fake.map(\.0), fake.map(\.1))
       return
     }
-    timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.read() }
+    timer = Timer.common(3, repeats: true, tolerance: 0.5) { [weak self] _ in self?.read() }
     read()
-    timer?.tolerance = 0.5
     // an icon dragged to a new spot: look again as soon as it's dropped, at most once a second
     monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] _ in
       guard let self, ProcessInfo.processInfo.systemUptime - lastClick > 1 else { return }
