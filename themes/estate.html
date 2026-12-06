@@ -229,18 +229,26 @@ gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
 gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlasCv); gl.generateMipmap(gl.TEXTURE_2D);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+let glyphsN = 0;   // letters in the instance buffer on the GPU (the last frame drawn)
 function drawGlyphs(inst, n) {
   ST.draws++; { const nw = performance.now(); if (ST.lastDraw && nw - ST.lastDraw < 500) ST.dgap = Math.max(ST.dgap || 0, nw - ST.lastDraw); ST.lastDraw = nw; }
+  if (n) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+    if (n * 6 > instCap) { instCap = Math.max(n * 6, instCap * 2); gl.bufferData(gl.ARRAY_BUFFER, instCap * 4, gl.DYNAMIC_DRAW); }
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, inst.subarray(0, n * 6));
+  }
+  glyphsN = n; paintGlyphs();
+}
+// the letters already on the GPU, drawn into the canvas as it is now: every new frame, and at once after a resize
+// (setting the canvas's size clears it; drawn only at the next frame, the lettering blinked out on a resolution change)
+function paintGlyphs() {
   gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-  if (!n) return;
+  if (!glyphsN) return;
   gl.useProgram(PR); gl.bindVertexArray(vao);
-  gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
-  if (n * 6 > instCap) { instCap = Math.max(n * 6, instCap * 2); gl.bufferData(gl.ARRAY_BUFFER, instCap * 4, gl.DYNAMIC_DRAW); }
-  gl.bufferSubData(gl.ARRAY_BUFFER, 0, inst.subarray(0, n * 6));
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, atlas); gl.uniform1i(U.uTex, 0);
   gl.uniform2f(U.uRes, W, H); gl.uniform2f(U.uOff, OX, OY); gl.uniform2f(U.uAtlas, AC, AR); gl.uniform1f(U.uScale, CELL / FONT_PX);
-  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, glyphsN);
 }
 
 /* ---------- windows: eased toward where they really are; new ones push in, closed ones let go ---------- */
@@ -584,7 +592,8 @@ function startStrangers(seed) {
 /* ---------- boot + host protocol ---------- */
 function size() {
   W = innerWidth; H = innerHeight; K = devicePixelRatio;   // (read again: a display switched between HiDPI and 1x kept the old scale)
-  { const c = $('ink'); c.width = Math.round(W * K); c.height = Math.round(H * K); }
+  { const c = $('ink'), cw = Math.round(W * K), ch = Math.round(H * K);
+    if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; if (glyphsN) paintGlyphs(); } }   // (the old letters, until the next frame)
   needFrame = true; if (typeof wake === 'function') wake();
 }
 size();

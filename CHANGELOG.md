@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.6.2]
+
+### Estate
+- The street names no longer blink out for a moment when a display changes resolution or scale. The letters already
+  drawn stay up until the new ones come, paused too.
+
 ## [1.6.1]
 
 A release of fixes, all over: nothing new to look at, a lot less that can go wrong.
