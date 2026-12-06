@@ -176,13 +176,19 @@ extension App {
     log("away: released every page (still pictures on show)")
   }
 
-  /// While the pages are let go, a new theme or setting must still show: bring them back (each still stays up until its
-  /// new page has drawn) and let the away timer let them go again later.
-  func comeBackIfAway() {
-    guard releasedAway else { return }
+  /// While the pages are let go, a new theme or setting must still show: new pages now, each opened behind its screen's
+  /// still picture and taking over once it has drawn, and the away timer lets them go again later. True when it built
+  /// them: they open with the new settings already, so they needn't be made fresh again. (It only cleared the flag
+  /// once: nothing was built, and coming back built nothing either, so the stills stayed up for good.)
+  @discardableResult
+  func comeBackIfAway() -> Bool {
+    guard releasedAway else { return false }
     releasedAway = false
     awayTimer?.invalidate()
     awayTimer = nil
+    log("away: new pages for a change of theme or setting (the still pictures stay up until they draw)")
+    buildWalls()
     DispatchQueue.main.async { [weak self] in self?.dispatch(live: false) }
+    return true
   }
 }

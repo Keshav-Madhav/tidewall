@@ -54,12 +54,12 @@ extension App {
   }
 
   func reloadAll() {
-    comeBackIfAway()
+    if comeBackIfAway() { return }
     freshPages(Array(walls.keys))
   }
 
   func reloadWall(_ id: CGDirectDisplayID) {
-    comeBackIfAway()
+    if comeBackIfAway() { return }
     freshPages([id])
   }
 
