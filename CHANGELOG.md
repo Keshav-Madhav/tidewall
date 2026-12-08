@@ -3,16 +3,17 @@
 ## [1.7.0]
 
 ### Moon Surface (new wall)
-- Your desktop as a 19th-century engraved plate of the Moon: craters and plains drawn in hachures, each crater's
-  shadow hatched across its floor, the maria finely ruled, a SELENOGRAPHIA cartouche and a scale of English miles.
-- Lit by the real Moon tonight: night, engraved in cross-hatching, creeps across the plate with the Moon's phase, and
-  just past its edge the highest rims and peaks catch the dawn as points of light. A small key Moon in the cartouche
-  shows the phase.
-- Your windows are raised plateaus, each named in Latin after its app (Safari's is MENSA SAFARII); when there's no
-  room beside a plateau, its name runs up its side, as on the old maps. A dragged window's plateau follows it every
-  frame.
-- Now and then a meteor streaks in and leaves a small fresh crater, which stays.
-- The plate is drawn once, off the main thread, at your screen's own resolution; at rest nothing animates at all.
+- Your desktop as a 19th-century engraved plate of the Moon: craters, walled plains and rilles drawn in hachures, the
+  maria finely ruled, a SELENOGRAPHIA cartouche with a key Moon, and a scale of English miles.
+- It shows tonight's real Moon: the plate is always the region along tonight's terminator, the edge of lunar day,
+  named in the cartouche ("The Region of Ptolemaeus, as it is seen on the ninth day of the Moon"). Long shadows run
+  across the craters near the edge, the high rims past it catch the first light, and the night side is engraved with
+  the faint forms of the craters still in darkness. Around full Moon the whole plate is lit; around new Moon it's dark.
+- Your windows are raised plateaus, each named in Latin after its app (Safari's is TERRA SAFARII); with no room
+  beside a plateau, its name runs up its side, as on the old maps. A dragged window's plateau follows it every frame.
+- Now and then a meteor streaks in and leaves a small fresh crater.
+- The plate is drawn once, off the main thread, at your screen's own resolution, and again only every ten minutes or
+  so as the Moon moves on; at rest nothing animates at all.
 
 ## [1.6.2]
 
