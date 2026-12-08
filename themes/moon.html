@@ -240,8 +240,10 @@ const PAD = 7, SCARP = 9;   // the rim's band of paper, and how far its scarp's 
 // the light on a plateau (where its middle is): how long a shadow it casts (the sun's height there), and whether its rim
 // is in the night (a plateau stands high: just past the terminator its rim still has the first light)
 function winLight(w) {
-  const l = lightAt(phaseNow()), dT = dTof(l, OX + (w.xd + w.wd / 2) / K, OY + (w.yd + w.hd / 2) / K), t = KAPPA * dT + 2 * l.A;
-  const night = dT < -30, L = dT <= 0 || l.A > .95 ? 0 : clamp(.32 / Math.max(t, 1e-4), 4, 64);
+  const l = lightAt(phaseNow()), cy = OY + (w.yd + w.hd / 2) / K, dT = dTof(l, OX + (w.xd + w.wd / 2) / K, cy);
+  // (the shadow falls on the side away from the sun: no shadow where that side is already in the night)
+  const ex = OX + (l.side > 0 ? w.xd + w.wd : w.xd) / K, dS = Math.min(dT, dTof(l, ex, cy)), t = KAPPA * dS + 2 * l.A;
+  const night = dT < -30, L = dS <= 0 || l.A > .95 ? 0 : clamp(.32 / Math.max(t, 1e-4), 4, 64);
   return { night, L: Math.round(L / 4) * 4 };
 }
 const lightKey = g => g ? (g.night ? 'n' : 'd') + g.L : '-';
