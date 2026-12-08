@@ -441,10 +441,13 @@ function plate(m) {
         if (s > 0) {
           // unlit: a cast shadow (close cross-hatch, the darkest ink) or the night (an earthshine of single lines). An
           // engraver's lines change at staggered points, not at a line: each line has its own place to thin or end
-          const a1 = coverW(F1, X, Y, dT, -6, 12, wS1, wN1, -1);
-          const a2 = coverW(F2, X, Y, dT, -4, 12, wS2, wN2, NEW);
-          const day = smooth(-4, 4, dT), al1 = .96 * day + nightA * (1 - day), al2 = .9 * day + .3 * NEW * (1 - day);
-          const u = 1 - (1 - al1 * a1) * (1 - al2 * a2), us = u * s;
+          // (just past the terminator the night is as dark as the shadows that run into it, and its lines thin as they
+          // go, over the first fifty points or so: an engraver's swelling line, no straight cut through a crater whose
+          // floor is in shadow; deeper in, the earthshine's single light lines)
+          const e = dT >= 0 ? 1 : dT <= -52 ? 0 : Math.pow(1 + dT / 52, 1.4);
+          const a1 = coverW(F1, X, Y, 1, 0, 0, wN1 * nightA / .96 + (wS1 - wN1 * nightA / .96) * e, 0, -1);
+          const a2 = coverW(F2, X, Y, 1, 0, 0, Math.max(wS2 * e, NEW > 0 ? wN2 * .33 * NEW / .9 : 0), 0, -1);
+          const u = 1 - (1 - .96 * a1) * (1 - .9 * a2), us = u * s;
           ink = ink + us - ink * us;
         }
         d[o] = r0 + (INK[0] - r0) * ink; d[o + 1] = g1 + (INK[1] - g1) * ink; d[o + 2] = b0 + (INK[2] - b0) * ink; d[o + 3] = 255;
