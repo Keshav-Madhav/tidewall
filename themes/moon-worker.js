@@ -1,17 +1,18 @@
 // Moon Surface: the engraved plate, drawn off the main thread (a Web Worker with an OffscreenCanvas).
 //
-// The land is the Moon's: the plate shows a band of it whose longitude follows the terminator (land x = longitude x deg
-// points, y from latitude), with the real named craters (Copernicus, Eratosthenes, Ptolemaeus...) at their places and
-// sizes and procedural ones round them, from heroes down to craterlets, in clusters and chains; the real maria where
-// they lie (ragged-shored), ruled evenly, their ruling ending raggedly; rough highland hills; rilles as tapered banks;
-// wrinkle ridges and domes that only a low sun brings out.
-// Two layers, as Beer and Madler engraved it: the relief, always there (hachures down every slope, tapered thin-swell-
-// thin, weighted by steepness, lighter where the slope faces the sun and heavier where it is turned from it), and the
-// light: the sun's ray climbs with the distance from the terminator, so shadows are long near it and short under a high
-// sun. Everything unlit (the night, crater shadows, the plateaus' cast shadows) is one dark: a single family of lines
-// along the sun's direction at least 4 device px apart, the night flat at about 42% and showing the land only through
-// its lines' weight, a shadow's lines tapering to its tip and solid at the crest that casts it. Past the terminator the highest rims catch the light: bare paper. Near full Moon the
-// plate turns to albedo: no shadows, the maria's ruling heavier, Copernicus's rays as crisp breaks in it.
+// The land is the Moon's: land x = longitude x deg points, y from latitude, the page choosing where it lies under the
+// display (shift, shiftY) so the terminator and the region's named crater fall in the open. The real named craters
+// (Copernicus, Ptolemaeus, Gassendi...) at their places and sizes, procedural ones round them on a power law, from old
+// walled plains with broken rims down to craterlets, in clusters and chains; the real maria where they lie, ruled
+// evenly; rough highland hills and mountain chains; rilles; wrinkle ridges and domes that only a low sun brings out.
+// Two layers, as Beer and Madler engraved it. The relief, always there: tapered hachures down the slopes, heavy and close
+// on the side turned from the sun, almost none on the sunward side, unevenly laid. The light: the sun's ray climbs with
+// the distance from the terminator (itself ragged with the land), so shadows are long near it and short under a high
+// sun; a shadow is solid black with a crisp edge, its tail tapering and breaking up with the rim's height, a peak's a
+// spire. Past the terminator the highest rims catch the light: bare paper. The night is ruled level, whole pixels apart,
+// at about 42%, the land showing through its lines' weight only as far as the earthshine lights it (a young or old
+// Moon). The lit ground carries a fine stipple. Near full Moon the plate turns to albedo: no shadows, the maria ruled
+// darker and crisp-edged, the young craters' rays as clean breaks.
 'use strict';
 const INK = [27, 22, 16];
 const TAU = Math.PI * 2, SUN_A = .15;
@@ -32,16 +33,17 @@ function fbm(x, y, o, s) { let t = 0, a = .5, f = 1; for (let i = 0; i < o; i++)
 function rng(seed) { let a = seed >>> 0; return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-const SIN_N = 4096, SINT = new Float32Array(SIN_N + 1);
-for (let i = 0; i <= SIN_N; i++) SINT[i] = Math.sin(i / SIN_N * TAU);
-const fsin = a => { let t = a * (SIN_N / TAU); t -= Math.floor(t / SIN_N) * SIN_N; const i = t | 0; return SINT[i] + (SINT[i + 1] - SINT[i]) * (t - i); };
+// the terminator's own raggedness, in land points (the page works out the same: a plateau's night rim follows it)
+const TN_AMP = 56, TN_SCALE = 44;
+const tnoise = (lx, ly, S) => TN_AMP * 2 * (fbm(lx / TN_SCALE, ly / TN_SCALE, 3, (S + 515) | 0) - .5) + 160 * (fbm(lx / 260, ly / 260, 2, (S + 525) | 0) - .5);
 
 /* ---------- the world, in land coordinates ----------
    Procedural craters by fixed land cells, each seeded with a 2D hash of (cell, seed); a candidate gives way to a bigger
    one (ties by hash) in its own or a neighbouring cell, so a cell depends only on its neighbours. The named craters are
    given (longitude, latitude, diameter): heroes at their places. */
-const CELL = 512, HCELL = 700, CELL_TRIES = 340, MARE_T = .525, TRUNC = 1 - Math.pow(32 / 1.6, -1.3);   // (a power law truncated at 32 pt: no pile at the top)
-// a crater: [x, y, r, depth factor, priority, age (0 old .. 1 fresh), its own seed, kind (0 plain, 1 hero, 2 named, 3 Copernicus-like, 4 dome)]
+const CELL = 512, HCELL = 700, PCELL = 1100, MCELL = 900, CELL_TRIES = 360, MARE_T = .525, TRUNC = 1 - Math.pow(48 / 1.6, -1.25);   // (a power law truncated at 48 pt)
+// a crater: [x, y, r, depth factor, priority, age (0 old .. 1 fresh), its own seed, kind (0 plain, 1 hero, 2 named,
+// 3 young and rayed, 4 dome, 5 old walled plain, 6 a peak of a mountain chain)]
 let CELLS = null;
 function cellsFor(m) {
   const S = m.seed >>> 0, key = S + '|' + JSON.stringify(m.named || []) + '|' + JSON.stringify(m.maria || []) + '|' + m.deg + '|' + m.phi0 + '|' + m.y0;
@@ -62,15 +64,15 @@ function cellsFor(m) {
       let v = .29 + .47 * g + .55 * (fbm(wx / 640, wy / 640, 4, sM) - .5) + .45 * (fbm(x / 95, y / 95, 3, (sM + 7) | 0) - .5);
       for (const c of cops) { const d = Math.hypot(x - c[0], y - c[1]) / (c[2] * 2.6); if (d < 2.5) v -= .14 * Math.exp(-d * d); }   // (Copernicus stands on highland)
       return v; };
-    CELLS = { key, S, raw, named, mareAt: (x, y) => raw(x, y) > MARE_T, body: new Map(), hero: new Map(), heroOk: new Map(), bodyOk: new Map(), rille: new Map() };
+    CELLS = { key, S, raw, named, mareAt: (x, y) => raw(x, y) > MARE_T, body: new Map(), hero: new Map(), heroOk: new Map(), bodyOk: new Map(), rille: new Map(), plain: new Map(), mons: new Map() };
   }
   return CELLS;
 }
 const nearNamed = (C, x, y, pad) => C.named.some(n => Math.hypot(x - n[0], y - n[1]) < n[2] * 1.3 + pad);
 function heroCands(C, i, j) {
   const k = i + ',' + j; let out = C.hero.get(k); if (out) return out;
-  const R = rng(ihash(i, j, C.S ^ 0x4e3a1)), n = 1 + (R() < .45 ? 1 : 0); out = [];
-  for (let q = 0; q < n; q++) { const r = 26 + R() * 26, x = (i + .08 + .84 * R()) * HCELL, y = (j + .08 + .84 * R()) * HCELL, kk = .85 + R() * .15, age = R() * .6, s = (R() * 4294967296) >>> 0;
+  const R = rng(ihash(i, j, C.S ^ 0x4e3a1)), n = 1 + (R() < .5 ? 1 : 0); out = [];
+  for (let q = 0; q < n; q++) { const r = 28 + R() * 34, x = (i + .08 + .84 * R()) * HCELL, y = (j + .08 + .84 * R()) * HCELL, kk = .85 + R() * .15, age = R() * .6, s = (R() * 4294967296) >>> 0;
     if (C.mareAt(x, y) && R() < .6) continue;
     if (nearNamed(C, x, y, r * 1.2)) continue;
     out.push([x, y, r, kk, r + R() * 1e-3, age, s, 1]); }
@@ -79,16 +81,42 @@ function heroCands(C, i, j) {
 function heroesIn(C, i, j) {
   const k = i + ',' + j; let out = C.heroOk.get(k); if (out) return out;
   const near = []; for (let b = j - 1; b <= j + 1; b++) for (let a = i - 1; a <= i + 1; a++) near.push(...heroCands(C, a, b));
-  out = heroCands(C, i, j).filter(h => !near.some(o => o !== h && o[4] > h[4] && Math.hypot(o[0] - h[0], o[1] - h[1]) < (o[2] + h[2]) * 1.6));
+  out = heroCands(C, i, j).filter(h => !near.some(o => o !== h && o[4] > h[4] && Math.hypot(o[0] - h[0], o[1] - h[1]) < (o[2] + h[2]) * 1.3));
   C.heroOk.set(k, out); return out;
+}
+// old walled plains: big, shallow, their rims broken down, overlapping whatever they like (younger craters sit in them)
+function plainsIn(C, i, j) {
+  const k = i + ',' + j; let out = C.plain.get(k); if (out) return out; out = [];
+  const R = rng(ihash(i, j, C.S ^ 0x51a1e)), n = R() < .8 ? 1 + (R() < .45 ? 1 : 0) : 0;
+  for (let q = 0; q < n; q++) { const r = 52 + 58 * R(), x = (i + .1 + .8 * R()) * PCELL, y = (j + .1 + .8 * R()) * PCELL, kk = .6 + .3 * R(), age = .03 + .17 * R(), s = (R() * 4294967296) >>> 0;
+    if (C.mareAt(x, y) && R() < .85) continue;
+    if (nearNamed(C, x, y, r * .4)) continue;
+    out.push([x, y, r, kk, r * .5, age, s, 5]); }
+  C.plain.set(k, out); return out;
+}
+// a mountain chain: peaks strung along a wandering line (higher in its middle), with a spur now and then
+function montesIn(C, i, j) {
+  const k = i + ',' + j; let out = C.mons.get(k); if (out) return out; out = [];
+  const R = rng(ihash(i, j, C.S ^ 0x30a7e5));
+  if (R() < .8) {
+    let x = (i + .15 + .7 * R()) * MCELL, y = (j + .15 + .7 * R()) * MCELL, a = R() * TAU; const n = 9 + Math.floor(R() * 12);
+    for (let q = 0; q < n; q++) {
+      const r = 4.5 + 7.5 * R() * (1 - 1.2 * Math.abs(q / n - .5)), v = C.raw(x, y);
+      if (v < MARE_T + .1 && !nearNamed(C, x, y, 4)) out.push([x, y, r, .7 + .5 * R(), 0, .1 + .2 * R(), (R() * 4294967296) >>> 0, 6]);
+      if (R() < .28) { const b = a + (R() < .5 ? 1 : -1) * (1 + .6 * R()), r2 = r * (.5 + .3 * R()), sx = x + Math.cos(b) * r * 1.7, sy = y + Math.sin(b) * r * 1.7;
+        if (C.raw(sx, sy) < MARE_T + .1) out.push([sx, sy, r2, .6, 0, .15, (R() * 4294967296) >>> 0, 6]); }
+      a += (R() - .5) * .5; const st = r * (1.15 + .6 * R()); x += Math.cos(a) * st; y += Math.sin(a) * st;
+    }
+  }
+  C.mons.set(k, out); return out;
 }
 function bodyCands(C, i, j) {
   const k = i + ',' + j; let out = C.body.get(k); if (out) return out;
   const R = rng(ihash(i, j, C.S ^ 0x2545F491)); out = [];
   const add = (cx, cy, r, kk, age, t, s) => { if (nearNamed(C, cx, cy, r > 3 ? r * .5 : 0)) return; out.push([cx, cy, r, kk, r + t * 1e-3, age, s, 0]); };
   for (let q = 0; q < CELL_TRIES; q++) {
-    // a power law from craterlets of a point and a half to craters of 60
-    const r = 1.6 * Math.pow(1 - R() * TRUNC, -1 / 1.3), cx = (i + R()) * CELL, cy = (j + R()) * CELL, a = R(), kk = .7 + R() * .3, age = R(), t = R(), s = (R() * 4294967296) >>> 0;
+    // a power law from craterlets of a point and a half to craters of 48
+    const r = 1.6 * Math.pow(1 - R() * TRUNC, -1 / 1.25), cx = (i + R()) * CELL, cy = (j + R()) * CELL, a = R(), kk = .7 + R() * .3, age = R(), t = R(), s = (R() * 4294967296) >>> 0;
     if (a < .55 && C.mareAt(cx, cy)) continue;                           // the maria hold fewer
     add(cx, cy, r, kk, age, t, s);
   }
@@ -111,7 +139,7 @@ function bodyIn(C, i, j) {
   for (const c of bodyCands(C, i, j)) {
     if (c[7] === 4) { out.push(c); continue; }
     if (heroes.some(h => Math.hypot(h[0] - c[0], h[1] - c[1]) < h[2] * .92 + c[2] * (c[2] > 6 ? 1 : -.5))) continue;
-    if (c[2] > 6 && big.some(o => o !== c && o[4] > c[4] && Math.hypot(o[0] - c[0], o[1] - c[1]) < (o[2] + c[2]) * .9)) continue;
+    if (c[2] > 6 && big.some(o => o !== c && o[4] > c[4] && Math.hypot(o[0] - c[0], o[1] - c[1]) < (o[2] + c[2]) * .75)) continue;   // (overlaps allowed, not swallowing)
     out.push(c);
   }
   C.bodyOk.set(k, out); return out;
@@ -119,7 +147,7 @@ function bodyIn(C, i, j) {
 function rilleIn(C, i, j) {   // a winding valley across a mare
   const k = i + ',' + j; if (C.rille.has(k)) return C.rille.get(k);
   const R = rng(ihash(i, j, C.S ^ 0x7111e)); let pts = null;
-  if (R() < .75) {
+  if (R() < .85) {
     let best = null;
     for (let t = 0; t < 40; t++) { const x = (i + .1 + .8 * R()) * 900, y = (j + .1 + .8 * R()) * 900, v = C.raw(x, y); if (!best || v > best[2]) best = [x, y, v]; }
     if (best[2] > MARE_T + .02) {
@@ -133,7 +161,7 @@ function rilleIn(C, i, j) {   // a winding valley across a mare
 }
 let WORLD = null;
 function world(m) {
-  const C = cellsFor(m), x0 = m.LX - 220, y0 = m.OY - 220, x1 = m.LX + m.SW + 220, y1 = m.OY + m.SH + 220;
+  const C = cellsFor(m), x0 = m.LX - 220, y0 = m.LY - 220, x1 = m.LX + m.SW + 220, y1 = m.LY + m.SH + 220;
   const key = [C.key, Math.round(x0), Math.round(y0), Math.round(x1), Math.round(y1)].join('|');
   if (WORLD && WORLD.key === key) return WORLD;
   const reach = c => c[0] + c[2] * 2.6 > x0 && c[0] - c[2] * 2.6 < x1 && c[1] + c[2] * 2.6 > y0 && c[1] - c[2] * 2.6 < y1;
@@ -147,10 +175,8 @@ function world(m) {
           cr.push([cx, cy, r, .8, r, Math.min(1, n[5] + .1), (R() * 4294967296) >>> 0, 0]); d += r * 2.4 + 1; a += (R() - .5) * .08; } }
     }
   }
-  for (let b = Math.floor((y0 - 180) / HCELL); b <= Math.floor((y1 + 180) / HCELL); b++) for (let a = Math.floor((x0 - 180) / HCELL); a <= Math.floor((x1 + 180) / HCELL); a++)
-    for (const h of heroesIn(C, a, b)) if (reach(h)) cr.push(h);
-  for (let b = Math.floor((y0 - 100) / CELL); b <= Math.floor((y1 + 100) / CELL); b++) for (let a = Math.floor((x0 - 100) / CELL); a <= Math.floor((x1 + 100) / CELL); a++)
-    for (const c of bodyIn(C, a, b)) if (reach(c)) cr.push(c);
+  const cells = (S, pad, f) => { for (let b = Math.floor((y0 - pad) / S); b <= Math.floor((y1 + pad) / S); b++) for (let a = Math.floor((x0 - pad) / S); a <= Math.floor((x1 + pad) / S); a++) for (const c of f(C, a, b)) if (reach(c)) cr.push(c); };
+  cells(PCELL, 300, plainsIn); cells(MCELL, 400, montesIn); cells(HCELL, 180, heroesIn); cells(CELL, 100, bodyIn);
   cr.sort((p, q) => p[5] - q[5] || p[4] - q[4]);                       // oldest first: a younger crater is drawn over an older
   const rilles = [];
   for (let b = Math.floor((y0 - 600) / 900); b <= Math.floor((y1 + 600) / 900); b++) for (let a = Math.floor((x0 - 600) / 900); a <= Math.floor((x1 + 600) / 900); a++) {
@@ -160,61 +186,80 @@ function world(m) {
 
 /* ---------- a crater's shape ---------- */
 function craterShape(c) {
-  const [, , r, kk, , age, s, kind] = c, R = rng(s), hero = kind >= 1 && kind <= 3, cop = kind === 3;
-  const D = (r < 10 ? .05 + r / 50 : Math.min(1.15, .14 + r / 78)) * kk * (.5 + .5 * age), rimH = D * (.24 + .1 * age), rimW = .07 + .1 * (1 - age);
-  const floor = r >= 12 ? .3 + .2 * Math.min(1, r / 60) : 0, terr = cop ? 3 : r >= 34 ? 2 : r >= 22 && R() < .5 ? 1 : 0;
-  const peaks = [], np = cop ? 3 + (R() < .5 ? 1 : 0) : hero && r >= 26 ? 2 + Math.floor(R() * 2) : r >= 18 ? 1 : 0;
-  for (let q = 0; q < np; q++) { const a = R() * TAU, d = q === 0 && !cop ? R() * .05 : (.05 + .1 * R()), h = D * (.22 + .16 * R()) * (cop ? 1.3 : 1);
-    peaks.push([Math.cos(a) * d * r, Math.sin(a) * d * r, h, r * (.028 + .02 * R())]); }
-  // a scalloped rim for the big ones: the crest wanders in and out
-  const sc = hero && r >= 22 ? [.03 + .02 * R(), 5 + Math.floor(R() * 4), R() * TAU, .02 + .015 * R(), 11 + Math.floor(R() * 5), R() * TAU] : null;
-  return { r, D, rimH, rimW, floor, terr, peaks, age, R, sc, hero, cop };
+  const [, , r, kk, , age, s, kind] = c, R = rng(s), hero = kind >= 1 && kind <= 3, cop = kind === 3, old = kind === 5;
+  let D = (r < 10 ? .05 + r / 50 : Math.min(1.15, .14 + r / 78)) * kk * (.5 + .5 * age), rimH = D * (.24 + .1 * age), rimW = .07 + .1 * (1 - age);
+  let floor = r >= 12 ? .3 + .2 * Math.min(1, r / 60) : 0, terr = cop ? 3 : r >= 34 ? 2 : r >= 22 && R() < .5 ? 1 : 0;
+  if (old) { D = (.17 + .1 * R()) * kk; rimH = D * .55; rimW = .2; floor = .74; terr = 0; }
+  const peaks = [], np = old ? (R() < .3 ? 1 : 0) : cop ? 3 + (R() < .5 ? 1 : 0) : hero && r >= 26 ? 2 + Math.floor(R() * 2) : r >= 16 ? 1 : 0;
+  // central peaks: tall and narrow, so a low sun throws a spire from each
+  for (let q = 0; q < np; q++) { const a = R() * TAU, d = q === 0 && !cop ? R() * .05 : (.05 + .1 * R()), h = D * (.34 + .24 * R()) * (cop ? 1.35 : 1);
+    peaks.push([Math.cos(a) * d * r, Math.sin(a) * d * r, h, r * (.022 + .016 * R())]); }
+  // a scalloped rim for the big ones (an old plain's wanders more): the crest wanders in and out
+  const sc = (hero && r >= 22) || old ? [(old ? .05 : .03) + .02 * R(), (old ? 3 : 5) + Math.floor(R() * 4), R() * TAU, .02 + .015 * R(), 11 + Math.floor(R() * 5), R() * TAU] : null;
+  // and its height wanders round it (an old one's breaks down to gaps): shadows and their tails break up with it
+  const rh = r >= 5 ? [old ? .8 : .3 + .25 * (1 - age), 3 + Math.floor(R() * 3), R() * TAU, 7 + Math.floor(R() * 5), R() * TAU] : null;
+  return { r, D, rimH, rimW, floor, terr, peaks, age, R, sc, rh, hero, cop, old };
+}
+function fatan2(y, x) {   // atan2, to a few thousandths of a radian
+  const ax = Math.abs(x), ay = Math.abs(y), a = (ax < ay ? ax : ay) / ((ax > ay ? ax : ay) || 1), q = a * a;
+  let r = ((-0.0464964749 * q + 0.15931422) * q - 0.327622764) * q * a + a;
+  if (ay > ax) r = 1.57079637 - r; if (x < 0) r = 3.14159274 - r; return y < 0 ? -r : r;
 }
 const rimAt = (sh, a) => sh.sc ? 1 + sh.sc[0] * Math.sin(sh.sc[1] * a + sh.sc[2]) + sh.sc[3] * Math.sin(sh.sc[4] * a + sh.sc[5]) : 1;
+const rimHAt = (sh, a) => sh.rh ? Math.max(.1, 1 + sh.rh[0] * (.6 * Math.sin(sh.rh[1] * a + sh.rh[2]) + .4 * Math.sin(sh.rh[3] * a + sh.rh[4]))) : 1;
 
 /* ---------- this display's stretch of land, 1 pt a cell (with a margin: shadows reach across the edge) ---------- */
 const MARGIN = 80;
 let TCACHE = null;
 function terrain(m, W) {
-  const gx0 = Math.floor(m.LX - MARGIN), gy0 = Math.floor(m.OY - MARGIN), GW = Math.ceil(m.SW + 2 * MARGIN) + 2, GH = Math.ceil(m.SH + 2 * MARGIN) + 2;
+  const gx0 = Math.floor(m.LX - MARGIN), gy0 = Math.floor(m.LY - MARGIN), GW = Math.ceil(m.SW + 2 * MARGIN) + 2, GH = Math.ceil(m.SH + 2 * MARGIN) + 2;
   const key = W.key + '|' + gx0 + ',' + gy0 + ',' + GW + ',' + GH;
   if (TCACHE && TCACHE.key === key) return TCACHE;
   TCACHE = null;
-  const S = W.S, sB = (S + 202) | 0, sRg = (S + 222) | 0, sH = (S + 242) | 0;
-  const MC = 6, MW = Math.ceil(GW / MC) + 2, MH = Math.ceil(GH / MC) + 2, raw = new Float32Array(MW * MH), broad = new Float32Array(MW * MH);
-  for (let j = 0; j < MH; j++) for (let i = 0; i < MW; i++) { const x = gx0 + i * MC, y = gy0 + j * MC, rv = W.C.raw(x, y); raw[j * MW + i] = rv;
-    // wrinkle ridges: low crests along a noise field's level lines, out on the maria only
-    const rn = fbm(x / 150, y / 150, 3, sRg), ridge = Math.max(0, 1 - Math.abs(rn - .47) / .018) * smooth(MARE_T + .005, MARE_T + .03, rv);
+  const S = W.S, sB = (S + 202) | 0, sRg = (S + 222) | 0, sH = (S + 242) | 0, sMr = (S + 262) | 0;
+  const MC = 6, MW = Math.ceil(GW / MC) + 2, MH = Math.ceil(GH / MC) + 2, raw = new Float32Array(MW * MH), broad = new Float32Array(MW * MH), tn = new Float32Array(MW * MH);
+  for (let j = 0; j < MH; j++) for (let i = 0; i < MW; i++) { const x = gx0 + i * MC, y = gy0 + j * MC, rv = W.C.raw(x, y), k = j * MW + i; raw[k] = rv; tn[k] = tnoise(x, y, S);
+    // wrinkle ridges: low crests along a noise field's level lines, out on the maria only; and the maria's own small
+    // undulations (a tail breaks up on them)
+    const rn = fbm(x / 150, y / 150, 3, sRg), mw = smooth(MARE_T + .005, MARE_T + .03, rv), ridge = Math.max(0, 1 - Math.abs(rn - .47) / .018) * mw;
     // the highlands: rough, hill on hill (their slopes carry hachures always, and catch shadows near the terminator)
     const hl = 1 - smooth(.3, MARE_T + .02, rv), hills = hl > 0 ? hl * .34 * (fbm(x / 85, y / 85, 4, sH) - .5) : 0;
-    broad[j * MW + i] = .06 * fbm(x / 300, y / 300, 3, sB) + .05 * ridge + hills; }
+    broad[k] = .06 * fbm(x / 300, y / 300, 3, sB) + .05 * ridge + hills + mw * .03 * (fbm(x / 24, y / 24, 2, sMr) - .5); }
   const he = new Float32Array(GW * GH), cover = new Uint8Array(GW * GH);
   for (let y = 0; y < GH; y++) { const fy = y / MC, j = Math.floor(fy), ty = fy - j;
     for (let x = 0; x < GW; x++) { const fx = x / MC, i = Math.floor(fx), tx = fx - i, k = j * MW + i;
       he[y * GW + x] = (broad[k] * (1 - tx) + broad[k + 1] * tx) * (1 - ty) + (broad[k + MW] * (1 - tx) + broad[k + MW + 1] * tx) * ty; } }
   for (const c of W.cr) {
-    const [cx, cy, r0, , , , , kind] = c, R2 = r0 * 2.3;
+    const [cx, cy, r0, kk, , , , kind] = c, R2 = r0 * (kind === 6 ? 2.5 : 2.3);
     const x0 = Math.max(0, Math.floor(cx - R2 - gx0)), x1 = Math.min(GW - 1, Math.ceil(cx + R2 - gx0)), y0 = Math.max(0, Math.floor(cy - R2 - gy0)), y1 = Math.min(GH - 1, Math.ceil(cy + R2 - gy0));
     if (x0 > x1 || y0 > y1) continue;
-    if (kind === 4) {   // a dome
-      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const dx = gx0 + x - cx, dy = gy0 + y - cy, q = (dx * dx + dy * dy) / (r0 * r0); if (q < 4) he[y * GW + x] += .07 * Math.exp(-q * 1.6); }
+    if (kind === 4 || kind === 6) {   // a dome; a mountain's peak
+      const hh = kind === 4 ? .07 : .24 * kk, f = kind === 4 ? 1.6 : 1.5;
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const dx = gx0 + x - cx, dy = gy0 + y - cy, q = (dx * dx + dy * dy) / (r0 * r0); if (q < 6) he[y * GW + x] += hh * Math.exp(-q * f); }
       continue;
     }
-    const sh = craterShape(c), { D, rimH, rimW, floor, terr, peaks } = sh, fl = -D * .85;
+    const sh = craterShape(c), { D, rimH, rimW, floor, terr, peaks } = sh, fl = -D * .85, ang = sh.sc || sh.rh;
+    // (the rim's wander round the crater, tabled by angle: a sine or two a pixel adds up over the big ones)
+    let TA = null, THt = null;
+    if (ang) { TA = new Float32Array(257); THt = new Float32Array(257); for (let i = 0; i <= 256; i++) { const a = i / 256 * TAU - Math.PI; TA[i] = rimAt(sh, a); THt[i] = rimHAt(sh, a); } }
+    const inv = 1 / r0;
     for (let y = y0; y <= y1; y++) {
       const dy = gy0 + y - cy;
       for (let x = x0; x <= x1; x++) {
-        const dx = gx0 + x - cx, rr = sh.sc ? r0 * rimAt(sh, Math.atan2(dy, dx)) : r0, d = Math.sqrt(dx * dx + dy * dy) / rr; if (d > 2.2) continue;
-        const e = (d - 1) / (d < 1 ? rimW : rimW * 3.2), ring = rimH * Math.exp(-e * e);
+        const dx = gx0 + x - cx, d0 = Math.sqrt(dx * dx + dy * dy) * inv; if (d0 > 2.4) continue;
+        let k = 1, kh = 1;
+        if (ang) { const ti = ((fatan2(dy, dx) + Math.PI) * (256 / TAU)) | 0; k = TA[ti]; kh = THt[ti]; }
+        const d = d0 / k; if (d > 2.2) continue;
+        const e = (d - 1) / (d < 1 ? rimW : rimW * 3.2), rH = rimH * kh, ring = e * e < 11 ? rH * Math.exp(-e * e) : 0;
         let v;
         if (d < 1) {
           if (!floor) v = -D * (1 - d * d);
-          else { let s = Math.pow(smooth(floor, 1, d), 1.7);
+          else { let s = smooth(floor, 1, d); s *= s;
             if (terr) { const t = s * (terr + 1), f = Math.floor(t); s = (f + smooth(.25, .75, t - f)) / (terr + 1); }
             v = fl + D * .85 * s; }
           for (const [px, py, ph, pw] of peaks) { const qx = dx - px, qy = dy - py, q = (qx * qx + qy * qy) / (pw * pw); if (q < 9) v += ph * Math.exp(-q); }
           v += ring; cover[y * GW + x] = 1;
-        } else v = ring + rimH * .38 * (2.2 - d) / 1.2 * Math.exp(-(d - 1) * 1.9);
+        } else v = ring + rH * .38 * (2.2 - d) / 1.2 * Math.exp(-(d - 1) * 1.9);
         he[y * GW + x] += v;
       }
     }
@@ -222,7 +267,7 @@ function terrain(m, W) {
   const bgx = new Float32Array(MW * MH), bgy = new Float32Array(MW * MH);   // the broad land's slope, for its hachures
   for (let j = 0; j < MH; j++) for (let i = 0; i < MW; i++) { const k = j * MW + i, i0 = i > 0 ? k - 1 : k, i1 = i < MW - 1 ? k + 1 : k, j0 = j > 0 ? k - MW : k, j1 = j < MH - 1 ? k + MW : k;
     bgx[k] = (broad[i1] - broad[i0]) / ((i1 - i0) * MC); bgy[k] = (broad[j1] - broad[j0]) / ((j1 - j0) / MW * MC); }
-  return TCACHE = { key, gx0, gy0, GW, GH, he, cover, raw, bgx, bgy, MC, MW, MH, strokes: new Map() };
+  return TCACHE = { key, gx0, gy0, GW, GH, he, cover, raw, tn, bgx, bgy, MC, MW, MH, strokes: new Map() };
 }
 function heAt(T, wx, wy) {
   let x = wx - T.gx0, y = wy - T.gy0;
@@ -236,102 +281,128 @@ function gridAt(T, a, wx, wy) {
   const i = x | 0, j = y | 0, tx = x - i, ty = y - j, k = j * T.MW + i;
   return (a[k] * (1 - tx) + a[k + 1] * tx) * (1 - ty) + (a[k + T.MW] * (1 - tx) + a[k + T.MW + 1] * tx) * ty;
 }
-function rawAt(T, wx, wy) {
-  let x = (wx - T.gx0) / T.MC, y = (wy - T.gy0) / T.MC;
-  x = x < 0 ? 0 : x > T.MW - 1.001 ? T.MW - 1.001 : x; y = y < 0 ? 0 : y > T.MH - 1.001 ? T.MH - 1.001 : y;
-  const i = x | 0, j = y | 0, tx = x - i, ty = y - j, k = j * T.MW + i, a = T.raw;
-  return (a[k] * (1 - tx) + a[k + 1] * tx) * (1 - ty) + (a[k + T.MW] * (1 - tx) + a[k + T.MW + 1] * tx) * ty;
-}
+const rawAt = (T, wx, wy) => gridAt(T, T.raw, wx, wy);
 
-/* ---------- the relief: hachures down every slope, whatever the light (they depend on the sun's side only) ---------- */
+/* ---------- the relief: hachures down the slopes, whatever the light (they depend on the sun's side only) ---------- */
 // a tapered stroke from (ax, ay) to (bx, by): thin, swelling a little past its start, thin again
+// (into an array of path strings, made one Path2D at the end: far quicker than a Path2D call a point)
+const f2 = v => Math.round(v * 50) / 50;
 function lens(p, ax, ay, bx, by, w) {
   const dx = bx - ax, dy = by - ay, l = Math.hypot(dx, dy) || 1, nx = -dy / l * w * .5, ny = dx / l * w * .5;
   const m1x = ax + dx * .3, m1y = ay + dy * .3, m2x = ax + dx * .62, m2y = ay + dy * .62;
-  p.moveTo(ax, ay); p.lineTo(m1x + nx, m1y + ny); p.lineTo(m2x + nx * .7, m2y + ny * .7); p.lineTo(bx, by); p.lineTo(m2x - nx * .7, m2y - ny * .7); p.lineTo(m1x - nx, m1y - ny); p.closePath();
+  p.push(`M${f2(ax)} ${f2(ay)}L${f2(m1x + nx)} ${f2(m1y + ny)}L${f2(m2x + nx * .7)} ${f2(m2y + ny * .7)}L${f2(bx)} ${f2(by)}L${f2(m2x - nx * .7)} ${f2(m2y - ny * .7)}L${f2(m1x - nx)} ${f2(m1y - ny)}Z`);
 }
 function strokes(m, W, T, side, DW, DH) {
   const key = side + '|' + m.K + '|' + DW + 'x' + DH;
   if (T.strokes.has(key)) return T.strokes.get(key);
   const K = m.K, cv = new OffscreenCanvas(DW, DH), x = cv.getContext('2d');
-  x.setTransform(K, 0, 0, K, -m.LX * K, -m.OY * K); x.fillStyle = '#000'; x.strokeStyle = '#000'; x.lineCap = 'round';
+  x.setTransform(K, 0, 0, K, -m.LX * K, -m.LY * K); x.fillStyle = '#000'; x.strokeStyle = '#000'; x.lineCap = 'round';
   const SUN = [-side * Math.cos(SUN_A), -Math.sin(SUN_A)], minW = .7 / K;
-  const vx0 = m.LX - 4, vy0 = m.OY - 4, vx1 = m.LX + m.SW + 4, vy1 = m.OY + m.SH + 4;
-  const fillW = (p, a) => { x.globalAlpha = a; x.fill(p); };
+  const vx0 = m.LX - 4, vy0 = m.LY - 4, vx1 = m.LX + m.SW + 4, vy1 = m.LY + m.SH + 4;
+  const fillW = (p, a) => { if (Array.isArray(p)) { if (!p.length) return; p = new Path2D(p.join('')); } x.globalAlpha = a; x.fill(p); };
   const W2 = w => w < minW ? minW : w;
+  // the crests on the sunward side catch the light: a thin bright lip between the ground and the pit's black
+  const lc = new OffscreenCanvas(DW, DH), lx = lc.getContext('2d'), lip = [], a0 = Math.atan2(SUN[1], SUN[0]);
+  lx.setTransform(K, 0, 0, K, -m.LX * K, -m.LY * K);
   // the land's own slopes first (the craters, drawn over them, erase what lies beneath): short strokes down the fall
-  // line, more and heavier where it's steep, heavier again on slopes turned from the sun
-  { const SP = 2.7, sL = (W.S + 909) | 0, hv = [], md = [], lt = [], f2 = v => Math.round(v * 50) / 50;   // (as path strings: far quicker than a Path2D call a point)
+  // line, more and heavier where it's steep, heavier again on slopes turned from the sun, few on those facing it
+  { const SP = 2.7, sL = (W.S + 909) | 0, hv = [], md = [], lt = [];   // (as path strings)
     for (let gy = Math.floor(vy0 / SP); gy <= Math.ceil(vy1 / SP); gy++) for (let gx = Math.floor(vx0 / SP); gx <= Math.ceil(vx1 / SP); gx++) {
       const hA = ihash(gx, gy, sL), px = (gx + (hA & 1023) / 1023) * SP, py = (gy + ((hA >>> 10) & 1023) / 1023) * SP;
       const gxv = gridAt(T, T.bgx, px, py), gyv = gridAt(T, T.bgy, px, py);
       const g = Math.hypot(gxv, gyv), st = smooth(.0011, .0062, g);
-      if (st <= 0 || ((hA >>> 20) & 1023) / 1023 > st * 1.15) continue;
+      if (st <= 0) continue;
       const ux = -gxv / g, uy = -gyv / g, shade = Math.max(0, -(ux * SUN[0] + uy * SUN[1])), lit = Math.max(0, ux * SUN[0] + uy * SUN[1]);
+      if (((hA >>> 20) & 1023) / 1023 > st * (1.25 - .9 * lit)) continue;
       const L = 1.3 + 2.6 * st * (.6 + .4 * ((hA >>> 4) & 63) / 63), w = (.18 + .5 * st) * (.75 + .6 * shade) * (1 - .3 * lit);
       const p = shade > .5 ? hv : lit > .4 ? lt : md, hw = W2(w) * .5, ax = px - ux * L * .3, ay = py - uy * L * .3, mx = px - ux * L * .05, my = py - uy * L * .05;
       p.push(`M${f2(ax)} ${f2(ay)}L${f2(mx - uy * hw)} ${f2(my + ux * hw)}L${f2(px + ux * L * .7)} ${f2(py + uy * L * .7)}L${f2(mx + uy * hw)} ${f2(my - ux * hw)}Z`);
     }
     fillW(new Path2D(lt.join('')), .42); fillW(new Path2D(md.join('')), .58); fillW(new Path2D(hv.join('')), .8); }
+  const CRES = [[], []], HAIR = [];
   for (const c of W.cr) {
     const [cx, cy, , , , , , kind] = c; if (kind === 4) continue;
+    if (kind === 6) {   // a mountain's peak: strokes running down from it, heavy and many on the side turned from the sun
+      const r = c[2], R = rng(c[6]), L0 = r * 2.1;
+      if (cx + L0 < vx0 || cx - L0 > vx1 || cy + L0 < vy0 || cy - L0 > vy1) continue;
+      const hv = [], lt = [], n = 8 + Math.round(r * 1.4), g1 = 2 + Math.floor(R() * 3), g2 = R() * TAU;
+      for (let q = 0; q < n; q++) {
+        const a = (q + (R() - .5) * .9) / n * TAU, ux = Math.cos(a), uy = Math.sin(a), so = -(ux * SUN[0] + uy * SUN[1]), gap = .5 + .5 * Math.sin(a * g1 + g2);
+        if (R() > smooth(-.4, .5, so) * (.45 + .7 * gap) + .04) continue;
+        const L = r * (.9 + 1.1 * R()) * (.6 + .5 * Math.max(0, so)), w = (.25 + .75 * Math.max(0, so)) * Math.min(1, .6 + r / 14);
+        lens(so > .35 ? hv : lt, cx + ux * r * .12, cy + uy * r * .12, cx + ux * L, cy + uy * L, W2(w));
+      }
+      fillW(lt, .5); fillW(hv, .88); continue;
+    }
     const sh = craterShape(c), r = sh.r, R = sh.R, reachR = r * (r < 3.2 ? 1.4 : sh.cop ? 2.6 : sh.hero ? 2.1 : 1.8);
     if (cx + reachR < vx0 || cx - reachR > vx1 || cy + reachR < vy0 || cy - reachR > vy1) continue;
-    const life = .6 + .4 * sh.age;
-    // a younger crater erases the lines of an older one beneath it
-    x.globalCompositeOperation = 'destination-out'; x.globalAlpha = 1; x.beginPath(); x.arc(cx, cy, r * (r < 3.2 ? 1.3 : sh.hero ? 1.5 : 1.38), 0, TAU); x.fill();
-    x.globalCompositeOperation = 'source-over';
-    if (r < 3.2) {   // a craterlet: its shaded inner wall, a little crescent; a few hairs on its outer slope away from the sun
-      const p = new Path2D(), a0 = Math.atan2(SUN[1], SUN[0]);
-      p.arc(cx, cy, r * .95, a0 - 1.3, a0 + 1.3); p.arc(cx + SUN[0] * r * .4, cy + SUN[1] * r * .4, r * .62, a0 + 1.05, a0 - 1.05, true); p.closePath();
-      fillW(p, .62 * life);
-      if (r > 2) { const o = new Path2D(); for (let q = -2; q <= 2; q++) { const a = a0 + Math.PI + q * .5; lens(o, cx + Math.cos(a) * r * 1.1, cy + Math.sin(a) * r * 1.1, cx + Math.cos(a) * r * 1.8, cy + Math.sin(a) * r * 1.8, W2(.22)); } fillW(o, .4 * life); }
+    const life = sh.old ? .6 : .6 + .4 * sh.age;
+    if (r < 3.2) {   // a craterlet (gathered up, drawn last): its shaded inner wall, a little crescent; a few hairs on its outer slope away from the sun
+      const pts = [], a0 = Math.atan2(SUN[1], SUN[0]), b = life > .8 ? 1 : 0;
+      for (let q = 0; q <= 6; q++) { const a = a0 - 1.3 + q / 6 * 2.6; pts.push(`${f2(cx + Math.cos(a) * r * .95)} ${f2(cy + Math.sin(a) * r * .95)}`); }
+      for (let q = 6; q >= 0; q--) { const a = a0 - 1.05 + q / 6 * 2.1; pts.push(`${f2(cx + SUN[0] * r * .4 + Math.cos(a) * r * .62)} ${f2(cy + SUN[1] * r * .4 + Math.sin(a) * r * .62)}`); }
+      CRES[b].push('M' + pts.join('L') + 'Z');
+      if (r > 2) for (let q = -2; q <= 2; q++) { if (R() < .3) continue; const a = a0 + Math.PI + q * .5; lens(HAIR, cx + Math.cos(a) * r * 1.1, cy + Math.sin(a) * r * 1.1, cx + Math.cos(a) * r * (1.6 + .4 * R()), cy + Math.sin(a) * r * (1.6 + .4 * R()), W2(.24)); }
       continue;
     }
-    const inner = new Path2D(), outer = new Path2D(), heavy = new Path2D(), light = new Path2D();
-    const sc = Math.min(1, .55 + r / 45), terr = sh.terr;
-    // the inner walls: a short dense ring of strokes down the slope, all round (lighter where it faces the sun); a ring per terrace
+    // a younger crater erases the lines of an older one beneath it
+    x.globalCompositeOperation = 'destination-out'; x.globalAlpha = 1; x.beginPath(); x.arc(cx, cy, r * (sh.old ? 1.1 : sh.hero ? 1.5 : 1.38), 0, TAU); x.fill();
+    x.globalCompositeOperation = 'source-over';
+    if (r >= 4.5 && !sh.old) {   // (its lip: a crescent along the crest, widest facing the sun)
+      const w = Math.max(.9, r * .05) * (.6 + .4 * sh.age), span = 1.25;
+      const pts = [];
+      for (let q = -10; q <= 10; q++) { const a = a0 + q / 10 * span, k = rimAt(sh, a); pts.push(`${f2(cx + Math.cos(a) * r * k * 1.01)} ${f2(cy + Math.sin(a) * r * k * 1.01)}`); }
+      for (let q = 10; q >= -10; q--) { const a = a0 + q / 10 * span, k = rimAt(sh, a), ww = w * Math.cos(q / 10 * Math.PI / 2); pts.push(`${f2(cx + Math.cos(a) * (r * k - ww))} ${f2(cy + Math.sin(a) * (r * k - ww))}`); }
+      lip.push('M' + pts.join('L') + 'Z');
+    }
+    const outer = [], heavy = [], light = [];
+    const sc = Math.min(1, .55 + r / 45), terr = sh.terr, g1 = 2 + Math.floor(R() * 4), g2 = R() * TAU, g3 = 5 + Math.floor(R() * 4), g4 = R() * TAU;
+    const gapAt = a => .5 + .5 * Math.sin(a * g1 + g2) * Math.sin(a * g3 + g4);   // (strokes laid in loose groups, not evenly)
+    // the inner walls: the wall on the sunward side (turned from the sun) hachured down to the floor, close and evenly
+    // weighted; the lit far wall only a stroke here and there. A ring per terrace
     const bands = terr ? Array.from({ length: terr + 1 }, (_, b) => { const f = sh.floor, top = 1 - b * (1 - f) / (terr + 1); return [top, top - (1 - f) / (terr + 1) * .8]; }) : [[1, sh.floor ? sh.floor + (1 - sh.floor) * .12 : .45]];
     for (const [d0, d1] of bands) {
-      const n = Math.max(14, Math.round(TAU * r * d0 / (r < 8 ? 1.45 : 1.2))), lower = d0 < .99;
+      const n = Math.max(14, Math.round(TAU * r * d0 / (r < 8 ? 1.4 : 1.15))), lower = d0 < .99;
       for (let q = 0; q < n; q++) {
-        const a = (q + (R() - .5) * .6) / n * TAU, ux = Math.cos(a), uy = Math.sin(a), sh0 = ux * SUN[0] + uy * SUN[1], shade = Math.max(0, sh0), lit = Math.max(0, -sh0);
-        if (lower && R() < .25 + .4 * lit) continue;
-        if (lit > .5 && R() < .3) continue;                          // (the lit wall: lighter, a little sparser)
-        const k = rimAt(sh, a), rr = r * d0 * k;
-        const len = (d0 - d1) * (sh.floor && !terr ? .45 + .4 * R() : .7 + .35 * R()) * (.75 + .35 * shade), w = (.3 + .95 * Math.pow(shade, 1.2)) * sc * life * (lower ? .7 : 1) * (1 - .25 * lit);
-        const sx = cx + ux * rr, sy = cy + uy * rr, ex = cx + ux * r * k * (d0 - len), ey = cy + uy * r * k * (d0 - len);
-        lens(shade > .45 ? heavy : lit > .3 ? light : inner, sx, sy, ex, ey, W2(w));
+        const a = (q + (R() - .5) * .9) / n * TAU, ux = Math.cos(a), uy = Math.sin(a), sIn = ux * SUN[0] + uy * SUN[1], gap = gapAt(a), shaded = sIn > .12;
+        if (R() > (shaded ? (.5 + .55 * gap) * (lower ? .75 : 1) : .07 + .1 * gap) * (sh.old ? .6 : 1)) continue;
+        const k = rimAt(sh, a), rr = r * d0 * k, len = (d0 - d1) * (sh.floor && !terr ? .45 + .4 * R() : .7 + .35 * R());
+        const w = (shaded ? .82 : .3) * sc * life * (lower ? .75 : 1);
+        lens(shaded ? heavy : light, cx + ux * rr, cy + uy * rr, cx + ux * r * k * (d0 - len), cy + uy * r * k * (d0 - len), W2(w));
       }
     }
-    // the outer slopes: longer, sparser strokes running down and away, all round, heavier on the side turned from the sun
-    const no = Math.max(14, Math.round(TAU * r / (r < 8 ? 1.45 : 1.35)));
+    // the outer slopes, as Beer and Madler laid them: tapered strokes running down and away, heavy and close on the side
+    // turned from the sun, thinning round to almost none on the sunward side (its crest stays bright), unevenly spaced
+    const no = Math.max(12, Math.round(TAU * r / (r < 8 ? 1.6 : 1.7)));
     for (let q = 0; q < no; q++) {
-      const a = (q + (R() - .5) * .8) / no * TAU, ux = Math.cos(a), uy = Math.sin(a), sh0 = -(ux * SUN[0] + uy * SUN[1]), shade = Math.max(0, sh0), lit = Math.max(0, -sh0);
-      if (lit > .4 && R() < .35) continue;
-      const k = rimAt(sh, a), d0 = (1.03 + .07 * R()) * k, len = (sh.hero ? .13 + .2 * R() : r < 8 ? .2 + .22 * R() : .16 + .26 * R()) * (.7 + .45 * shade);
-      const w = (.28 + .7 * Math.pow(shade, 1.1)) * sc * life * (1 - .25 * lit);
-      lens(shade > .55 ? heavy : lit > .3 ? light : outer, cx + ux * r * d0, cy + uy * r * d0, cx + ux * r * (d0 + len), cy + uy * r * (d0 + len), W2(w));
+      const a = (q + (R() - .5) * .9) / no * TAU, ux = Math.cos(a), uy = Math.sin(a), so = -(ux * SUN[0] + uy * SUN[1]), shade = Math.max(0, so);
+      if (R() > smooth(-.3, .6, so) * (.35 + .85 * gapAt(a)) * (sh.old ? .5 : 1)) continue;
+      const k = rimAt(sh, a), d0 = (1.03 + .06 * R()) * k, len = (sh.hero ? .16 + .3 * R() : r < 8 ? .25 + .3 * R() : .2 + .34 * R()) * (.5 + .7 * shade) * (sh.old ? .7 : 1);
+      const w = (.3 + 1.05 * Math.pow(shade, 1.2)) * sc * life;
+      lens(shade > .45 ? heavy : shade > .05 ? outer : light, cx + ux * r * d0, cy + uy * r * d0, cx + ux * r * (d0 + len), cy + uy * r * (d0 + len), W2(w));
     }
     // a young rayed crater's ejecta: thin tapered strokes running out over its rampart, in loose bundles
     if (sh.cop) {
       const ne = Math.round(TAU * r / 1.5);
       for (let q = 0; q < ne; q++) {
-        const a = (q + (R() - .5) * .9) / ne * TAU, bundle = .5 + .5 * Math.sin(a * 9 + r) * Math.sin(a * 4 + 1.7); if (R() > .35 + .6 * bundle) continue;
-        const ux = Math.cos(a), uy = Math.sin(a), shade = Math.max(0, -(ux * SUN[0] + uy * SUN[1])), d0 = (1.28 + .2 * R()) * rimAt(sh, a), len = (.25 + .7 * R() * R()) * (.6 + .5 * bundle);
+        const a = (q + (R() - .5) * .9) / ne * TAU, bundle = .5 + .5 * Math.sin(a * 9 + r) * Math.sin(a * 4 + 1.7), ux = Math.cos(a), uy = Math.sin(a), so = -(ux * SUN[0] + uy * SUN[1]);
+        if (R() > (.3 + .6 * bundle) * (.35 + .65 * smooth(-.6, .4, so))) continue;
+        const shade = Math.max(0, so), d0 = (1.28 + .2 * R()) * rimAt(sh, a), len = (.25 + .7 * R() * R()) * (.6 + .5 * bundle);
         lens(shade > .55 ? heavy : light, cx + ux * r * d0, cy + uy * r * d0, cx + ux * r * (d0 + len), cy + uy * r * (d0 + len), W2((.16 + .4 * shade) * (.7 + .5 * bundle)));
       }
     }
     // central peaks: small hachured cones, heavier on the side turned from the sun
     for (const [px, py, , pw] of sh.peaks) {
-      if (pw < 1.15) continue;                                             // (too small to engrave: a dot in the middle; its shadow still shows it)
-      const n = 9 + Math.round(pw * 1.2), L = pw * 1.9;
+      if (pw < 1.15) continue;                                             // (too small to engrave: a dot in the middle; its spire shows it)
+      const n = 9 + Math.round(pw * 1.2), L = pw * 2.1;
       for (let q = 0; q < n; q++) { const a = (q + R() * .5) / n * TAU, ux = Math.cos(a), uy = Math.sin(a), shade = Math.max(0, -(ux * SUN[0] + uy * SUN[1]));
+        if (shade < .05 && R() < .6) continue;
         const LL = L * (.55 + .6 * shade);
         lens(shade > .4 ? heavy : light, cx + px + ux * LL * .1, cy + py + uy * LL * .1, cx + px + ux * LL, cy + py + uy * LL, W2((.14 + .7 * shade) * sc)); }
     }
-    fillW(light, .52 * life); fillW(outer, .72 * life); fillW(inner, .8 * life); fillW(heavy, .95 * life);
+    fillW(light, .45 * life); fillW(outer, .72 * life); fillW(heavy, .95 * life);
   }
+  fillW(CRES[0], .5); fillW(CRES[1], .66); fillW(HAIR, .4);
   // rilles: a pair of banks, tapered at both ends; the bank whose inner slope faces from the sun hachured into the trough
   for (const pts of W.rilles) {
     const n = pts.length / 2; if (n < 3) continue;
@@ -342,7 +413,7 @@ function strokes(m, W, T, side, DW, DH) {
       const nx = -ty, ny = tx, px = pts[2 * q], py = pts[2 * q + 1];
       bankL.push([px + nx * w, py + ny * w, nx, ny, w]); bankR.push([px - nx * w, py - ny * w, -nx, -ny, w]);
     }
-    const hp = new Path2D(), lp = new Path2D();
+    const hp = [], lp = new Path2D();
     for (const bank of [bankL, bankR]) {
       const a = [], b = [];
       for (let q = 0; q < n; q++) { const [px, py, nx, ny, w] = bank[q], shade = Math.max(0, -(nx * SUN[0] + ny * SUN[1])), lw = Math.max(minW * .5, (.12 + .26 * shade) * (w / 2.6));
@@ -356,32 +427,12 @@ function strokes(m, W, T, side, DW, DH) {
   x.globalAlpha = 1;
   const d = x.getImageData(0, 0, DW, DH).data, a = new Uint8Array(DW * DH);
   for (let i = 0, o = 3; i < a.length; i++, o += 4) a[i] = d[o];
-  const out = { a };
+  lx.fillStyle = '#000'; if (lip.length) lx.fill(new Path2D(lip.join('')));
+  const ld = lx.getImageData(0, 0, DW, DH).data, L = new Uint8Array(DW * DH);
+  for (let i = 0, o = 3; i < L.length; i++, o += 4) L[i] = ld[o];
+  const out = { a, L };
   if (T.strokes.size > 1) T.strokes.clear();
   T.strokes.set(key, out); return out;
-}
-
-/* ---------- engraved line families: analytic, per pixel ----------
-   Lines run along (dx, dy); u is the distance across them. Line k sits at k·p, moved by its own offset (±10% of p)
-   and a slow wander. Coverage is the overlap of the line's band with a pixel-wide box. */
-const FW = 1.2;
-function family(dx, dy, p, s, U0, U1) {
-  const l = Math.hypot(dx, dy); dx /= l; dy /= l;
-  const k0 = Math.floor(U0 / p) - 2, n = Math.ceil(U1 / p) + 2 - k0 + 1;
-  const J = new Float32Array(n), A = new Float32Array(n), O = new Float32Array(n), PH = new Float32Array(n);
-  for (let i = 0; i < n; i++) { const k = k0 + i; J[i] = (hash(k, 1, s) - .5) * .2 * p; A[i] = (.008 + .012 * hash(k, 2, s)) * p; O[i] = TAU / (160 + 260 * hash(k, 3, s)); PH[i] = hash(k, 4, s) * TAU; }
-  return { dx, dy, nx: dy, ny: -dx, p, k0, n, J, A, O, PH };
-}
-const uRange = (dx, dy, x0, y0, x1, y1) => { const l = Math.hypot(dx, dy), nx = dy / l, ny = -dx / l, us = [x0 * nx + y0 * ny, x1 * nx + y0 * ny, x0 * nx + y1 * ny, x1 * nx + y1 * ny]; return [Math.min(...us), Math.max(...us)]; };
-function cover(F, X, Y, w) {
-  const u = X * F.nx + Y * F.ny, t = X * F.dx + Y * F.dy, kf = u / F.p, k = Math.round(kf), i = k - F.k0;
-  if (i < 1 || i >= F.n - 1) return 0;
-  const hf = FW * .5, hw = w * .5; let c = 0;
-  for (let q = 0; q < 2; q++) {
-    const j = q === 0 ? i : kf > k ? i + 1 : i - 1;
-    const d = u - ((j + F.k0) * F.p + F.J[j] + F.A[j] * fsin(t * F.O[j] + F.PH[j])), a = (d - hw > -hf ? d - hw : -hf), b = (d + hw < hf ? d + hw : hf); if (b > a) c += b - a;
-  }
-  return c >= FW ? 1 : c / FW;
 }
 
 /* ---------- the paper ---------- */
@@ -401,53 +452,48 @@ function grain() {
 /* ---------- the plate: the land under tonight's light ---------- */
 function plate(m) {
   const t0 = performance.now(), K = m.K, side = m.side, DW = Math.round(m.SW * K), DH = Math.round(m.SH * K);
-  m = Object.assign({}, m, { LX: m.OX + (m.shift || 0) });             // the land under this display
-  const shift = m.shift || 0;
+  const shift = m.shift || 0, shiftY = m.shiftY || 0;
+  m = Object.assign({}, m, { LX: m.OX + shift, LY: m.OY + shiftY });   // the land under this display
   const W = world(m), tA = performance.now(), T = terrain(m, W), tB = performance.now();
   const ST = strokes(m, W, T, side, DW, DH), tC = performance.now();
   const OXd = Math.round(m.OX * K), OYd = Math.round(m.OY * K), S = W.S;
-  const A = m.A || 0, NEW = m.newness || 0, kap = m.kappa;
+  const A = m.A || 0, kap = m.kappa, E = m.earth || 0;
   const termX = wy => { const v = m.uh > 0 ? (wy - m.uh / 2) / (m.uh / 2) : 0; return m.X0 + m.c * (1 - v * v); };
-  const dTat = (wx, wy) => side > 0 ? termX(wy) - wx : wx - termX(wy);   // > 0: on the sun's side of the terminator (points)
+  // > 0: on the sun's side of the terminator (points), the terminator wandering with the land
+  const dTat = (wx, wy) => (side > 0 ? termX(wy) - wx : wx - termX(wy)) + gridAt(T, T.tn, wx + shift, wy + shiftY);
 
   // the light: swept along lines running away from the sun, keeping the horizon; the sun's ray climbs by t per point,
-  // t growing with the distance from the terminator (negative past it: only the highest places still catch it). For
-  // each shadowed pixel, how far its shadow still runs before the floor is lit again (its lines taper to that tip)
-  const sh = new Uint8Array(DW * DH), tip = new Uint8Array(DW * DH), bas = new Uint8Array(DW * DH), q = Math.tan(SUN_A), MK = Math.ceil(64 * K), stepPt = Math.hypot(1, q) / K, boost = A * 2;
-  const span = DW + MK, lineIdx = new Int32Array(span), lineSh = new Uint8Array(span);
+  // t growing with the distance from the terminator (negative past it: only the highest places still catch it)
+  const sh = new Uint8Array(DW * DH), night = new Uint8Array(DW * DH), q = Math.tan(SUN_A), MK = Math.ceil(64 * K), stepPt = Math.hypot(1, q) / K, boost = A * 2;
+  const span = DW + MK;
   if (A < 1) for (let y0 = -Math.ceil(q * span) - 1; y0 < DH; y0++) {   // (a full Moon casts no shadow: nothing to sweep)
-    let hz = -1e9, hp = -1e9, started = false, n = 0, fr = 0;
+    let hz = -1e9, hp = -1e9, started = false;
     for (let i = 0; i < span; i++) {
       const x = side > 0 ? i - MK : DW - 1 + MK - i, y = y0 + q * i;
       if (y < -MK || y > DH + MK) { started = false; continue; }
-      const wx = m.OX + (x + .5) / K, wy = m.OY + (y + .5) / K, dT = dTat(wx, wy), h = heAt(T, wx + shift, wy);
+      const wx = m.OX + (x + .5) / K, wy = m.OY + (y + .5) / K, dT = dTat(wx, wy), h = heAt(T, wx + shift, wy + shiftY);
       if (!started) { started = true; hz = dT < 0 ? kap * dT * dT * .5 : -1e9; hp = -1e9; }
       const t = kap * dT + boost;
       hz = (hz > hp ? hz : hp) - t * stepPt;
-      let sv = 0;
-      if (hz > h) { const eps = Math.abs(t) * stepPt + (hp > -1e8 ? Math.abs(h - hp) : 0) + 1e-6, s = (hz - h) / eps; sv = s >= 1 ? 255 : s * 255; }
-      const yy = Math.round(y), inside = x >= 0 && x < DW && yy >= 0 && yy < DH;
-      lineIdx[n] = inside ? yy * DW + x : -1; lineSh[n] = sv; n++;
-      fr = sv > 128 ? fr + 1 : 0;
-      if (inside && sv) { const idx = yy * DW + x; sh[idx] = sv; bas[idx] = fr * stepPt * 32 > 255 ? 255 : fr * stepPt * 32; }
+      const yy = Math.round(y);
+      if (x >= 0 && x < DW && yy >= 0 && yy < DH) {
+        const idx = yy * DW + x;
+        if (hz > h) { const eps = Math.abs(t) * stepPt + (hp > -1e8 ? Math.abs(h - hp) : 0) + 1e-6, s = (hz - h) / eps; sh[idx] = s >= 1 ? 255 : s * 255; }
+        if (dT < 0) night[idx] = 1;
+      }
       hp = h;
     }
-    // back along the line: the distance to each shadow's tip
-    let run = 0;
-    for (let k = n - 1; k >= 0; k--) { if (lineSh[k] > 128) run++; else run = 0; const idx = lineIdx[k]; if (idx >= 0 && lineSh[k]) tip[idx] = run * stepPt * 8 > 255 ? 255 : run * stepPt * 8; }
   }
   const tD = performance.now();
 
   const margins = m.margins || [];
-  // the dark: one family of lines along the sun's direction, at least 4 device px apart (a little more on a 1x screen),
-  // ~42% luminance: the night, the crater shadows and the plateaus' cast shadows all share it
-  const box = [OXd - 4, OYd - 4, OXd + DW + 4, OYd + DH + 4], fine = K >= 1.5;
-  const PD = fine ? 4.6 : 5.2, ax = side * Math.cos(SUN_A), ay = Math.sin(SUN_A);
-  const FD = family(ax, ay, PD, S + 727, ...uRange(ax, ay, ...box));
-  const wNight = PD * .59 * (1 + .12 * NEW), wMax = PD * .9;
-  // the rays of the fresh named craters (in the albedo of a high sun): crisp-edged breaks, tapering to points
+  // the night: ruled level, whole pixels apart (5 device px; 4 on a 1x screen), each line a little heavier or lighter
+  // than the next, ~42%; the land shows through their weight as far as the earthshine lights it
+  const PN = K >= 1.5 ? 5 : 4, wN = PN * .6;
+  // the rays of the young named craters (in the albedo of a high sun): crisp-edged breaks, tapering to points
   const rays = [];
-  if (A > 0) for (const c of W.cops) { const R = rng(ihash(5, 5, c[6])); for (let i = 0; i < 18; i++) { const a = R() * TAU; rays.push([c[0] - shift, c[1], c[2], Math.cos(a), Math.sin(a), 2.5 + 5 * R(), c[2] * (2.4 + 4.6 * R())]); } }
+  if (A > 0) for (const c of W.cops) { const R = rng(ihash(5, 5, c[6])), big = c[2] >= 38, nr = big ? 30 : 16;
+    for (let i = 0; i < nr; i++) { const a = R() * TAU; rays.push([c[0] - shift, c[1] - shiftY, c[2], Math.cos(a), Math.sin(a), (big ? 3 : 2.2) + (big ? 6 : 4) * R(), c[2] * ((big ? 3 : 2.4) + (big ? 7 : 4.6) * R())]); } }
   // drawn once into a mask (anti-aliased: crisp, not glowing), not tested pixel by pixel
   let RM = null;
   if (rays.length) {
@@ -456,7 +502,7 @@ function plate(m) {
     for (const [cx, cy, r, ux, uy, w, L] of rays) {
       if (Math.max(cx, cx + ux * L) + w < m.OX || Math.min(cx, cx + ux * L) - w > m.OX + m.SW || Math.max(cy, cy + uy * L) + w < m.OY || Math.min(cy, cy + uy * L) - w > m.OY + m.SH) continue;
       const a0 = r * 1.2, N = 12, sideA = [], sideB = [];
-      for (let q = 0; q <= N; q++) { const f = q / N, al = a0 + (L - a0) * f, hw = w * Math.min(1, f * 6) * (1 - f) * 1.15, px = cx + ux * al, py = cy + uy * al;
+      for (let qq = 0; qq <= N; qq++) { const f = qq / N, al = a0 + (L - a0) * f, hw = w * Math.min(1, f * 6) * (1 - f) * 1.15, px = cx + ux * al, py = cy + uy * al;
         sideA.push(`${(px + uy * hw).toFixed(2)} ${(py - ux * hw).toFixed(2)}`); sideB.push(`${(px - uy * hw).toFixed(2)} ${(py + ux * hw).toFixed(2)}`); }
       P.push('M' + sideA.join('L') + 'L' + sideB.reverse().join('L') + 'Z');
     }
@@ -464,43 +510,45 @@ function plate(m) {
   }
   const G = grain(), RP = Math.max(2.1 * K, 3.4);
   const isRule = Y => { const a = Y / RP + .12 * vnoise(Y / 13, 0, S + 606), b = (Y - 1) / RP + .12 * vnoise((Y - 1) / 13, 0, S + 606); return Math.floor(a) !== Math.floor(b); };
-  const ruleA = Math.min(.5, (.068 * RP) * (1 + .7 * A));
+  const ruleA = Math.min(.66, (.068 * RP) * (1 + 1.5 * A)), stip = .024 + .03 * A, crisp = A > .5;   // (at full: the maria darker, their edges clean)
   const out = new OffscreenCanvas(DW, DH), x = out.getContext('2d');
-  const SA = ST.a, BAND = 128, stip = .03 * A;
+  const SA = ST.a, LP = ST.L, BAND = 128;
   const rowOut = new Uint8Array(DW);
   for (let by = 0; by < DH; by += BAND) {
     const bh = Math.min(BAND, DH - by), img = x.createImageData(DW, bh), d = img.data;
     for (let ry = 0; ry < bh; ry++) {
-      const py = by + ry, Y = py + OYd, wy = m.OY + (py + .5) / K, rule = isRule(Y), tx = termX(wy), rag = (hash(Y, 3, S + 13) - .5) * .02;   // (the ruling ends raggedly, row by row)
+      const py = by + ry, Y = py + OYd, wy = m.OY + (py + .5) / K, ly = wy + shiftY, rule = isRule(Y), rag = crisp ? 0 : (hash(Y, 3, S + 13) - .5) * .02;   // (the ruling ends raggedly, row by row)
+      // this row's night line: which, its middle, its weight
+      const kN = Math.floor(Y / PN), cN = kN * PN + PN / 2, wRow = wN * (1 + .18 * (hash(kN, 9, S + 31) - .5));
       rowOut.fill(0);
       for (const g of margins) if (wy >= g[1] && wy < g[3]) { const a = Math.max(0, Math.floor((g[0] - m.OX) * K)), b = Math.min(DW, Math.ceil((g[2] - m.OX) * K)); for (let i = a; i < b; i++) rowOut[i] = 1; }
-      const gyy = Math.min(T.GH - 1, Math.max(0, Math.round(wy - T.gy0)));
+      const gyy = Math.min(T.GH - 1, Math.max(0, Math.round(ly - T.gy0)));
       let o = ry * DW * 4;
       for (let px = 0; px < DW; px++, o += 4) {
         const X = px + OXd, g0 = G[((Y & 255) << 8) | (X & 255)], r0 = 241 + g0, g1 = 233 + g0, b0 = 214 + g0 * .9;
         if (rowOut[px]) { d[o] = r0; d[o + 1] = g1; d[o + 2] = b0; d[o + 3] = 255; continue; }
-        const wx = m.OX + (px + .5) / K, lx = wx + shift, dT = side > 0 ? tx - wx : wx - tx, idx = py * DW + px;
-        const s = sh[idx] / 255 * (1 - A), sa = SA[idx] / 255;
-        let ink = 0, mare = -1;
-        if (s < 1) {
-          // lit: the maria's ruling (ragged at the shore, broken by rays), the relief's hachures
-          const ray = RM ? RM[idx] / 255 : 0;
-          if (rule) { mare = rawAt(T, lx, wy) - MARE_T + rag;
-            if (mare > 0) { if (!T.cover[gyy * T.GW + Math.min(T.GW - 1, Math.max(0, Math.round(lx - T.gx0)))]) ink = ruleA * (1 - ray); }
-            else if (stip && ray < .5 && hash(X, Y, 919) < stip) ink = .45; }
-          else if (stip && ray < .5 && hash(X, Y, 919) < stip && rawAt(T, lx, wy) - MARE_T + rag <= 0) ink = .45;   // (the highland's stipple)
-          if (sa) { const k = sa * (1 - .35 * A) * (1 - .7 * ray); ink = ink + k - ink * k; }
-          ink *= 1 - s;
-        }
-        if (s > 0) {
-          // unlit: the one dark. In the night flat (its lines a little heavier on the relief's slopes and the maria: the
-          // land shows only through their weight); a shadow's lines swell from its tapered tip to solid
-          let w;
-          if (dT < 0) { if (mare < -.9) mare = rawAt(T, lx, wy) - MARE_T; w = wNight * (1 + .6 * sa + (mare > 0 ? .06 : 0)); }
-          else { const tp = tip[idx] / 8, fb = bas[idx] / 32;   // (from a fine tip, swelling into the dark, and solid at the crest that casts it)
-            w = wNight * (.3 + .78 * smooth(0, 9, tp)) * (1 + .2 * sa); w += (PD * 1.05 - w) * (1 - smooth(.9, 2.4, fb)) * smooth(0, 1.2, tp); }
-          const u = cover(FD, X, Y, w < wMax ? w : wMax) * .97 * s;
-          ink = ink + u - ink * u;
+        const idx = py * DW + px, sa = SA[idx] / 255;
+        let ink = 0;
+        if (night[idx]) {
+          // the night: its line's weight, swollen a little where the earthshine shows the land's slopes
+          const w0 = wRow * (1 + .9 * E * sa), w = w0 < PN * .94 ? w0 : PN * .94, a = cN - w / 2 > Y ? cN - w / 2 : Y, b = cN + w / 2 < Y + 1 ? cN + w / 2 : Y + 1;
+          ink = b > a ? (b - a) * .95 : 0;
+          const lit = 1 - sh[idx] / 255;   // (a rim still in the sun past the terminator: bare paper, its own relief on it)
+          if (lit > 0) ink = ink * (1 - lit) + lit * sa * .8;
+        } else {
+          const s = sh[idx] / 255 * (1 - A);
+          if (s < 1) {
+            // lit: the maria's ruling (ragged at the shore, broken by rays), the ground's stipple, the relief's hachures
+            const wx = m.OX + (px + .5) / K, lx = wx + shift, ray = RM ? RM[idx] / 255 : 0;
+            if (rule) { const mare = rawAt(T, lx, ly) - MARE_T + rag;
+              if (mare > 0) { if (!T.cover[gyy * T.GW + Math.min(T.GW - 1, Math.max(0, Math.round(lx - T.gx0)))]) ink = ruleA * (1 - ray); }
+              else if (ray < .5 && hash(X, Y, 919) < stip) ink = .4; }
+            else if (ray < .5 && hash(X, Y, 919) < stip && rawAt(T, lx, ly) - MARE_T + rag <= 0) ink = .4;   // (the highland's stipple)
+            if (sa) { const k = sa * (1 - .3 * A) * (1 - .85 * ray); ink = ink + k - ink * k; }
+            ink *= 1 - s;
+          }
+          if (s > 0) { const u = .93 * s; ink = ink + u - ink * u; }   // a shadow: solid black, its edge as crisp as the land makes it
+          const lp = LP[idx]; if (lp) ink *= 1 - lp / 255 * (1 - A);
         }
         d[o] = r0 + (INK[0] - r0) * ink; d[o + 1] = g1 + (INK[1] - g1) * ink; d[o + 2] = b0 + (INK[2] - b0) * ink; d[o + 3] = 255;
       }
@@ -520,7 +568,7 @@ function plate(m) {
   const bitmap = out.transferToImageBitmap();
   // the craters a name must keep clear of (display points)
   const craters = [];
-  for (const c of W.cr) { if (c[7] === 4 || c[2] < 5) continue; const cx = c[0] - shift - m.OX, cy = c[1] - m.OY; if (cx + c[2] < 0 || cy + c[2] < 0 || cx - c[2] > m.SW || cy - c[2] > m.SH) continue; craters.push([Math.round(cx), Math.round(cy), Math.round(c[2])]); }
+  for (const c of W.cr) { if (c[7] === 4 || c[7] === 6 || c[2] < 5) continue; const cx = c[0] - shift - m.OX, cy = c[1] - shiftY - m.OY; if (cx + c[2] < 0 || cy + c[2] < 0 || cx - c[2] > m.SW || cy - c[2] > m.SH) continue; craters.push([Math.round(cx), Math.round(cy), Math.round(c[2])]); }
   return { plate: true, gen: m.gen, side, K, bitmap, craters, ms: Math.round(performance.now() - t0),
     split: `world ${(tA - t0).toFixed(0)} land ${(tB - tA).toFixed(0)} relief ${(tC - tB).toFixed(0)} light ${(tD - tC).toFixed(0)} pixels ${(tE - tD).toFixed(0)}` };
 }
