@@ -67,7 +67,9 @@ function fadeOut(el, after) { el.style.opacity = 0; setTimeout(() => { el.remove
 
 /* ---------- where this display is in the world ---------- */
 let K = devicePixelRatio || 1, SW = innerWidth, SH = innerHeight, OX = 0, OY = 0, UW = SW, UH = SH, seed = null;
-function measure() { K = devicePixelRatio || 1; SW = innerWidth; SH = innerHeight; OX = Span.x; OY = Span.y; UW = Span.uw; UH = Span.uh; }
+function measure() { K = devicePixelRatio || 1; SW = innerWidth; SH = innerHeight; OX = Span.x; OY = Span.y; UW = Span.uw; UH = Span.uh;
+  if (!FB) { cv = cv || document.createElement('canvas'); cv.width = Math.round(SW * K); cv.height = Math.round(SH * K); } }   // (the probe's main canvas until the first plate: no context, so no memory)
+measure();
 const isMain = () => { if (!Span.world) return true; const [mx, my] = Span.main; return mx >= OX && my >= OY && mx < OX + SW && my < OY + SH; };
 // the plate's double rule round the world's outer edges, every display's (each page draws the parts on its own screen)
 function frameRules() {
@@ -322,18 +324,17 @@ function dropWin(w) {
   if (w.lab) { w.lab.el.classList.add('fast'); fadeOut(w.lab.el); }
   for (const d of w.dying) d.el.remove();
 }
-let lastWinMsg = null, winSig = '';
+let lastWinMsg = null;
 function onWindows(m) {
   lastWinMsg = m;
   const live = !!m.live; if (live) liveAt = performance.now();
-  const rects = [], dpx = K;
+  const rects = [];
   (m.r || []).forEach(([l, t, r, b], i) => {
     const sm = m.sm && m.sm[i] === 1;
     rects.push({ kind: sm ? 'card' : 'win', app: (m.n && m.n[i]) || '', xd: Math.round(l), yd: Math.round(t), wd: Math.round(r - l), hd: Math.round(b - t), z: 500 - i });
   });
   for (const c of deskIc) rects.push({ kind: 'icons', app: '', xd: c[0], yd: c[1], wd: c[2] - c[0], hd: c[3] - c[1], z: 10 });
   wins = match(rects);
-  void dpx;
   layoutWindows(live);
   if (live) { clearTimeout(liveTimer); liveTimer = setTimeout(() => layoutWindows(false), 350); }
 }
@@ -392,7 +393,8 @@ function layoutNames(live) {
   for (const w of wins) {
     const t = texts.get(w) || '';
     let want = null;
-    if (t && w.wd / K >= 90 && w.hd / K >= 40) {
+    const cxl = (w.xd + w.wd / 2) / K, cyl = (w.yd + w.hd / 2) / K;   // (named by the display its middle is on: never twice across a seam)
+    if (t && w.wd / K >= 90 && w.hd / K >= 40 && cxl >= 0 && cyl >= 0 && cxl < SW && cyl < SH) {
       if (!w.lab || w.lab.text !== t) { if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d'); measureCtx.font = NAME_FONT; }
       const lw = w.lab && w.lab.text === t ? w.lab.el.__w : spacedWidth(measureCtx, t, NAME_SP) + 2 * 32 + 8, tw = lw - 72;
       const x = w.xd / K, y = w.yd / K, ww = w.wd / K, hh = w.hd / K, g = geom(ww, hh, plateSide || 1);
@@ -405,20 +407,22 @@ function layoutNames(live) {
           for (const b of taken) if (overlap(bx, b)) return false;
           for (const k of KEYS) if (k.shown && k.box && overlap(bx, k.box)) return false;
           return true; };
-        const cur = w.lab && w.lab.text === t && w.lab.off ? w.lab.off : null;
-        want = cur && cands.some(c => c[0] === cur[0] && c[1] === cur[1]) && ok(cur) ? cur : cands.find(ok) || null;
-        if (want) taken.push([x + want[0], y + want[1], x + want[0] + lw, y + want[1] + NAME_H]);
+        // the slot it has, while that still fits (a resize moves it along with the window; it doesn't hop about)
+        const cur = w.lab && w.lab.text === t ? w.lab.slot : -1;
+        const slot = cur >= 0 && ok(cands[cur]) ? cur : cands.findIndex(ok);
+        if (slot >= 0) { want = { slot, off: cands[slot] }; taken.push([x + want.off[0], y + want.off[1], x + want.off[0] + lw, y + want.off[1] + NAME_H]); }
       }
     }
     setName(w, t, want);
   }
 }
-function setName(w, t, off) {
-  const lab = w.lab, same = lab && lab.text === t && off && lab.off && lab.off[0] === off[0] && lab.off[1] === off[1];
+function setName(w, t, want) {
+  const lab = w.lab, same = lab && want && lab.text === t && lab.slot === want.slot;
   if (!same) {
     if (lab) { const el = lab.el; el.classList.add('fast'); el.style.opacity = 0; w.dying.push({ el, off: lab.off }); setTimeout(() => { el.remove(); w.dying = w.dying.filter(d => d.el !== el); }, 400); w.lab = null; }
-    if (t && off) { const el = nameCanvas(t); $('names').appendChild(el); w.lab = { el, text: t, off }; placeName(w, w.lab); fadeIn(el, 'fast'); }
+    if (t && want) { const el = nameCanvas(t); $('names').appendChild(el); w.lab = { el, text: t, slot: want.slot, off: want.off }; placeName(w, w.lab); fadeIn(el, 'fast'); }
   }
+  if (w.lab && want) w.lab.off = want.off;
   if (w.lab) placeName(w, w.lab);
   for (const d of w.dying) placeName(w, d);
 }
@@ -589,7 +593,11 @@ function strike(mt) {
       const g = x.createLinearGradient(tx, ty, sx, sy); g.addColorStop(0, `rgba(${col},0)`); g.addColorStop(1, `rgba(${col},.95)`);
       x.strokeStyle = g; x.lineWidth = dark ? 1.6 : 1.2; x.lineCap = 'round'; x.beginPath(); x.moveTo(tx, ty); x.lineTo(sx, sy); x.stroke(); }
     else { const age = t - .45; if (crater && crater.style.opacity !== '1') crater.style.opacity = 1;
-      if (age < 1.4) { x.fillStyle = `rgba(${col},${.65 * (1 - age / 1.4)})`; for (let q = 0; q < 18; q++) { const a = q / 18 * TAU + hash(q, 1, mt.seed) * .3, rr = mt.r * (1.3 + age * 3.2) * (.85 + .3 * hash(q, 2, mt.seed)); x.beginPath(); x.arc(lx + Math.cos(a) * rr, ly + Math.sin(a) * rr, .6, 0, TAU); x.fill(); } } }
+      if (dark && age < .7) {   // in the night the strike lights the ground for a moment
+        const k = age / .7, rr = mt.r * (1.5 + 5 * k), g = x.createRadialGradient(lx, ly, 0, lx, ly, rr);
+        g.addColorStop(0, `rgba(${col},${.95 * (1 - k)})`); g.addColorStop(.35, `rgba(${col},${.55 * (1 - k)})`); g.addColorStop(1, `rgba(${col},0)`);
+        x.fillStyle = g; x.beginPath(); x.arc(lx, ly, rr, 0, TAU); x.fill(); }
+      if (age < 1.4) { x.fillStyle = `rgba(${col},${.7 * (1 - age / 1.4)})`; for (let q = 0; q < 18; q++) { const a = q / 18 * TAU + hash(q, 1, mt.seed) * .3, rr = mt.r * (1.3 + age * 3.2) * (.85 + .3 * hash(q, 2, mt.seed)); x.beginPath(); x.arc(lx + Math.cos(a) * rr, ly + Math.sin(a) * rr, .9, 0, TAU); x.fill(); } } }
     if (t < 1.9 && !paused) requestAnimationFrame(frame); else { c.remove(); if (crater) crater.style.opacity = 1; }
   };
   requestAnimationFrame(frame);
