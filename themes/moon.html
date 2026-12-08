@@ -641,7 +641,7 @@ function layoutNames(live) {
         for (const b of taken) if (overlap(bx, b)) return false;
         for (const k of KEYS) if (k.shown && k.box && overlap(bx, k.box)) return false;
         const rmin = [3, 12, 28, 1e9][tier];
-        for (const [cx, cy, r] of CRATERS) { if (r < rmin) continue; const qx = Math.max(bx[0], Math.min(cx, bx[2])), qy = Math.max(bx[1], Math.min(cy, bx[3])); if ((qx - cx) * (qx - cx) + (qy - cy) * (qy - cy) < (r + 2) * (r + 2)) return false; }
+        for (const [cx, cy, r] of CRATERS) { if (r < rmin) continue; const qx = Math.max(bx[0], Math.min(cx, bx[2])), qy = Math.max(bx[1], Math.min(cy, bx[3])); if ((qx - cx) * (qx - cx) + (qy - cy) * (qy - cy) < (r + 8) * (r + 8)) return false; }
         return true; };
       // the slot it has, while that still fits (a resize moves it along with the window; it doesn't hop about);
       // mid-drag a window that isn't moving keeps its name where it is, or lets it fade if covered, and finds a new

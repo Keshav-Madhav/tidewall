@@ -60,8 +60,8 @@ function cellsFor(m) {
       const vx = x + 90 * (fbm(x / 170 + 21, y / 170 + 6, 2, sV) - .47) + 55 * (fbm(x / 55 + 9, y / 55 + 3, 2, sW) - .47), vy = y + 90 * (fbm(x / 170 + 2, y / 170 + 17, 2, sW) - .47) + 55 * (fbm(x / 55 + 1, y / 55 + 13, 2, sV) - .47);   // (the maria's own warp: bays and capes)
       const ux = vx + 240 * (fbm(x / 520 + 11, y / 520 + 2, 2, sW) - .47), uy = vy + 240 * (fbm(x / 520 + 4, y / 520 + 9, 2, sV) - .47);
       let g = 0;
-      for (const [mx, my, ix, iy] of maria) { const dx = (ux - mx) * ix, dy = (uy - my) * iy, d2 = dx * dx + dy * dy; if (d2 < 3) { const e = Math.exp(-d2 * d2); if (e > g) g = e; } }
-      let v = .29 + .47 * g + .55 * (fbm(wx / 640, wy / 640, 4, sM) - .5) + .45 * (fbm(x / 95, y / 95, 3, (sM + 7) | 0) - .5);
+      for (const [mx, my, ix, iy] of maria) { const dx = (ux - mx) * ix, dy = (uy - my) * iy, d2 = dx * dx + dy * dy; if (d2 < 4) { const e = Math.exp(-d2 * 1.2); if (e > g) g = e; } }
+      let v = .29 + .47 * g + .55 * (fbm(wx / 640, wy / 640, 4, sM) - .5) + .45 * (fbm(x / 95, y / 95, 3, (sM + 7) | 0) - .5) + .3 * (fbm(x / 33, y / 33, 2, (sM + 11) | 0) - .5);
       for (const c of cops) { const d = Math.hypot(x - c[0], y - c[1]) / (c[2] * 2.6); if (d < 2.5) v -= .14 * Math.exp(-d * d); }   // (Copernicus stands on highland)
       return v; };
     CELLS = { key, S, raw, named, mareAt: (x, y) => raw(x, y) > MARE_T, body: new Map(), hero: new Map(), heroOk: new Map(), bodyOk: new Map(), rille: new Map(), plain: new Map(), mons: new Map() };
@@ -508,6 +508,17 @@ function sweepLine(L, y0) {
   let run = 0;   // (back along the line: the distance to each shadow's tip)
   for (let k = n - 1; k >= 0; k--) { if (lineSh[k] > 128) run++; else run = 0; const idx = lineIdx[k]; if (idx >= 0 && lineSh[k]) tip[idx] = run * stepPt * 8 > 255 ? 255 : run * stepPt * 8; }
 }
+// a 3-row median down each column (in place, a row of the old values kept): each sweep line works out its own shadows,
+// and neighbouring lines that disagree by a pixel or two make streaks along the light; this takes them out, edges kept
+function medianRows(a, DW, DH) {
+  let prev = a.slice(0, DW), cur = new Uint8Array(DW);
+  for (let y = 1; y < DH - 1; y++) {
+    const o = y * DW; cur.set(a.subarray(o, o + DW));
+    for (let x = 0; x < DW; x++) { const p = prev[x], c = cur[x], n = a[o + DW + x];
+      a[o + x] = p > c ? (c > n ? c : p > n ? n : p) : (p > n ? p : c > n ? n : c); }
+    const t = prev; prev = cur; cur = t;
+  }
+}
 // one row of the picture
 function shadeRow(P, d, py, ry, rowOut) {
   const { DW, OXd, OYd, K, OX, OY, shift, shiftY, T, G, STP, SA, sh, tip, bas, night, RM, A, E, FD, NT, U0, wNight, wMax, PD, ruleA, stip, crisp, S } = P;
@@ -522,11 +533,13 @@ function shadeRow(P, d, py, ry, rowOut) {
     let ink = 0;
     if (night[idx]) {
       // the night: its lines' weight, swollen a little where the earthshine shows the land's slopes
-      const es = E * sa;
+      const es = (E > .55 ? E : .55) * sa;
       if (es < .002) ink = NT[((u - U0) * 16 + .5) | 0];
-      else { const w0 = wNight * (1 + .9 * es); ink = covF(FD, u, w0 < wMax ? w0 : wMax) * .96; }
+      else { const w0 = wNight * (1 + 1.5 * es); ink = covF(FD, u, w0 < wMax ? w0 : wMax) * .96; }
+      const lxN = OX + (px + .5) / K + shift - T.gx0, ci = gyy * T.GW + (lxN < 0 ? 0 : lxN > T.GW - 1 ? T.GW - 1 : lxN | 0);
+      if (T.cover[ci]) { const xv = covXF(P, X, Y, PD * .17) * .4; ink = ink + xv - ink * xv; }   // (a crater's bowl, faintly crossed)
       const lit = 1 - sh[idx] / 255;   // (a rim catching first light past the terminator: engraved light, fine lines and its relief)
-      if (lit > 0) { const e = covF(FD, u, wNight * .5) * .92, k = e + sa * .85 - e * sa * .85; ink = ink * (1 - lit) + lit * k; }
+      if (lit > 0) { const e = covF(FD, u, wNight * .72) * .94, k = e + sa * .85 - e * sa * .85; ink = ink * (1 - lit) + lit * k; }
     } else {
       const s = sh[idx] / 255 * (1 - A);
       if (s < 1) {
@@ -542,7 +555,7 @@ function shadeRow(P, d, py, ry, rowOut) {
       if (s > 0) {   // a shadow: the night's lines, from a fine tip through a lighter body, swelling toward the crest
         // that casts it, crossed only where it's deepest (never a flat fill); a long tail well away from the
         // terminator dies away before it can read as a comet
-        const tp = tip[idx] / 8, fb = bas[idx] / 32, dTv = dTpxF(P, px, py, OX + (px + .5) / K), far = dTv > 60 ? smooth(34, 62, fb) * smooth(60, 120, dTv) : 0;
+        const tp = tip[idx] / 8, fb = bas[idx] / 32, dTv = dTpxF(P, px, py, OX + (px + .5) / K), far = (dTv > 60 ? smooth(34, 62, fb) * smooth(60, 120, dTv) : 0) + (1 - (dTv > 60 ? smooth(60, 120, dTv) : 0)) * .55 * smooth(30, 80, fb) * smooth(10, 40, dTv);   // (and near the terminator a long tail pales as it runs: no streaks)
         let w = wNight * (.14 + .44 * smooth(0, 26, tp)) * (1 + .25 * sa); w += (wMax * .8 - w) * (1 - smooth(.8, 4.5, fb)) * smooth(0, 2, tp);
         let cv = covF(FD, u, w) * .96;
         if (fb < 3.5 && tp > 8) { const xv = covXF(P, X, Y, PD * .26 * (1 - smooth(1, 3.5, fb))) * .65; cv = cv + xv - cv * xv; }
@@ -570,7 +583,7 @@ function plate(m) {
   const q = Math.tan(SUN_A), MK = Math.ceil(64 * K), span = DW + MK;
   const L = { side, DW, DH, MK, q, span, kap, boost: A * 2, stepPt: Math.hypot(1, q) / K, T, OX: m.OX, OY: m.OY, K, shift, shiftY, TR, TNg, gw,
     sh: new Uint8Array(DW * DH), bas: new Uint8Array(DW * DH), tip: new Uint8Array(DW * DH), night: new Uint8Array(DW * DH), lineIdx: new Int32Array(span), lineSh: new Uint8Array(span) };
-  if (A < 1) for (let y0 = -Math.ceil(q * span) - 1; y0 < DH; y0++) sweepLine(L, y0);   // (a full Moon casts no shadow: nothing to sweep)
+  if (A < 1) { for (let y0 = -Math.ceil(q * span) - 1; y0 < DH; y0++) sweepLine(L, y0); medianRows(L.sh, DW, DH); medianRows(L.sh, DW, DH); }   // (a full Moon casts no shadow: nothing to sweep)
   const tD = performance.now();
 
   const margins = m.margins || [];
