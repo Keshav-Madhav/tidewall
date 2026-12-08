@@ -341,7 +341,7 @@ function renderStrips(win, fadeSwap) {
   win.rk = rkOf(win, side);
 }
 const rkOf = (w, side) => [w.wd, w.hd, side, K, stripRects(w, side).join(':')].join(',');
-function placeStrips(win) { for (const set of [win.strips, win.shades]) if (set) for (const c of set) if (c) { place(c, win.xd + c.__ox, win.yd + c.__oy); if (c.style.zIndex != win.z) c.style.zIndex = win.z; } }
+function placeStrips(win, dx = 0, dy = 0) { for (const set of [win.strips, win.shades]) if (set) for (const c of set) if (c) { place(c, win.xd + c.__ox + dx, win.yd + c.__oy + dy); if (c.style.zIndex != win.z) c.style.zIndex = win.z; } }
 // which old window each new rect is (by app, place and size): so a drag moves the same plateau, not a new one
 function match(rects) {
   const used = new Set(), out = [];
@@ -350,7 +350,7 @@ function match(rects) {
     for (const w of wins) { if (used.has(w) || w.kind !== r.kind) continue;
       const c = Math.abs(w.xd + w.wd / 2 - r.xd - r.wd / 2) + Math.abs(w.yd + w.hd / 2 - r.yd - r.hd / 2) + 2 * (Math.abs(w.wd - r.wd) + Math.abs(w.hd - r.hd)) + (w.app === r.app ? 0 : 1e5);
       if (c < bc) { bc = c; best = w; } }
-    if (best && bc < 1e5 + 600 * K && (best.app === r.app || bc < 1e5 + 200 * K)) { used.add(best); best.moved = best.xd !== r.xd || best.yd !== r.yd || best.wd !== r.wd || best.hd !== r.hd; out.push(Object.assign(best, r)); }
+    if (best && bc < 1e5 + 600 * K && (best.app === r.app || bc < 1e5 + 200 * K)) { used.add(best); best.moved = best.xd !== r.xd || best.yd !== r.yd || best.wd !== r.wd || best.hd !== r.hd; best.pxd = best.xd; best.pyd = best.yd; out.push(Object.assign(best, r)); }
     else out.push(Object.assign({ strips: null, shades: null, rk: '', lab: null, dying: [] }, r));
   }
   for (const w of wins) if (!used.has(w)) dropWin(w);
@@ -372,8 +372,30 @@ function onWindows(m) {
   });
   for (const c of deskIc) rects.push({ kind: 'icons', app: '', xd: c[0], yd: c[1], wd: c[2] - c[0], hd: c[3] - c[1], z: 10 });
   wins = match(rects);
+  // the speed each dragged window moves at (between the host's messages, its plateau carries on at it: glide)
+  const now = performance.now();
+  for (const w of wins) { const dt = now - (w.mt || -1e9);
+    if (live && w.moved && w.pxd != null && dt > 4 && dt < 150) { w.vx = (w.xd - w.pxd) / dt; w.vy = (w.yd - w.pyd) / dt; w.dtm = dt; } else { w.vx = w.vy = 0; }
+    w.mt = now; }
   layoutWindows(live);
-  if (live) { clearTimeout(liveTimer); liveTimer = setTimeout(() => layoutWindows(false), 350); }
+  if (live) { clearTimeout(liveTimer); liveTimer = setTimeout(() => layoutWindows(false), 350); if (!glideRAF && !paused) glideRAF = requestAnimationFrame(glide); }
+}
+// while a window is dragged, its plateau rides with it every frame: the host says where it is a few dozen times a
+// second, the screen shows it at the display's rate (the rim stepped behind the window, a little each message). Between
+// messages it carries on at the speed it had, until the next one is due; past that it eases back to where the host last
+// saw it (a window that stopped: a few points' overshoot, slid back over 90 ms, never a jump)
+let glideRAF = 0;
+function glide(now) {
+  glideRAF = 0; if (paused) return; let any = false;
+  for (const w of wins) {
+    if (!w.vx && !w.vy) continue;
+    const since = now - w.mt, d = w.dtm || 33;
+    let k; if (since <= d) k = since; else if (since < d + 90) k = d * (1 - (since - d) / 90); else { k = 0; w.vx = w.vy = 0; }
+    const dx = (w.vx || 0) * k, dy = (w.vy || 0) * k;
+    placeStrips(w, dx, dy); if (w.lab) placeName(w, w.lab, dx, dy);
+    if (w.vx || w.vy) any = true;
+  }
+  if (any) { if (window.__twSettle) window.__twSettle(150); glideRAF = requestAnimationFrame(glide); }
 }
 // on this display at all (with its plateau's reach)?
 const shows = w => w.xd + w.wd > -60 * K && w.yd + w.hd > -60 * K && w.xd < SW * K + 60 * K && w.yd < SH * K + 60 * K;
@@ -478,8 +500,8 @@ function setName(w, t, want) {
   if (w.lab) placeName(w, w.lab);
   for (const d of w.dying) placeName(w, d);
 }
-function placeName(w, lab) {
-  const xd = w.xd + Math.round(lab.off[0] * K), yd = w.yd + Math.round(lab.off[1] * K);
+function placeName(w, lab, dx = 0, dy = 0) {
+  const xd = w.xd + Math.round(lab.off[0] * K) + dx, yd = w.yd + Math.round(lab.off[1] * K) + dy;
   if (!lab.vert) { place(lab.el, xd, yd); return; }
   // upright: turned a quarter anticlockwise about its corner, so it reads from the bottom up and fills its box
   const v = `translate3d(${xd / K}px,${(yd + lab.el.width) / K}px,0) rotate(-90deg)`; if (lab.el.__tf !== v) { lab.el.__tf = v; lab.el.style.transform = v; }
