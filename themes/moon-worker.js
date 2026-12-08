@@ -533,12 +533,14 @@ function shadeRow(P, d, py, ry, rowOut) {
     let ink = 0;
     if (night[idx]) {
       // the night: its lines' weight, swollen a little where the earthshine shows the land's slopes
+      // (its craters engraved in it: their strokes laid over the lines as ink, crisp, not the lines swollen)
+      ink = NT[((u - U0) * 16 + .5) | 0];
       const es = (E > .55 ? E : .55) * sa;
-      if (es < .002) ink = NT[((u - U0) * 16 + .5) | 0];
-      else { const w0 = wNight * (1 + 1.5 * es); ink = covF(FD, u, w0 < wMax ? w0 : wMax) * .96; }
+      if (es > .002) { const k = es * .8; ink = ink + k - ink * k; }
       const lxN = OX + (px + .5) / K + shift - T.gx0, ci = gyy * T.GW + (lxN < 0 ? 0 : lxN > T.GW - 1 ? T.GW - 1 : lxN | 0);
-      if (T.cover[ci]) { const xv = covXF(P, X, Y, PD * .17) * .4; ink = ink + xv - ink * xv; }   // (a crater's bowl, faintly crossed)
-      const lit = 1 - sh[idx] / 255;   // (a rim catching first light past the terminator: engraved light, fine lines and its relief)
+      if (T.cover[ci]) { const xv = covXF(P, X, Y, PD * .14) * .3; ink = ink + xv - ink * xv; }   // (a crater's bowl, faintly crossed)
+      const up = idx >= 3 * DW ? sh[idx - 3 * DW] : sh[idx], dn = idx + 3 * DW < sh.length ? sh[idx + 3 * DW] : sh[idx], mx = sh[idx] > up ? (sh[idx] > dn ? sh[idx] : dn) : (up > dn ? up : dn);
+      const lit = 1 - mx / 255;   // (a rim catching first light past the terminator, where the rows above and below agree: engraved light, fine lines and its relief)
       if (lit > 0) { const e = covF(FD, u, wNight * .72) * .94, k = e + sa * .85 - e * sa * .85; ink = ink * (1 - lit) + lit * k; }
     } else {
       const s = sh[idx] / 255 * (1 - A);
@@ -642,7 +644,7 @@ function plate(m) {
   const bitmap = out.transferToImageBitmap();
   // where the plate shows the night (2-device-px cells): a plateau's rim takes the night's lines exactly there
   const MW2 = Math.ceil(DW / 2), MH2 = Math.ceil(DH / 2), nightMask = new Uint8Array(MW2 * MH2), night = L.night, sh = L.sh;
-  for (let y = 0; y < MH2; y++) for (let x2 = 0; x2 < MW2; x2++) { const i = Math.min(DH - 1, 2 * y) * DW + Math.min(DW - 1, 2 * x2); nightMask[y * MW2 + x2] = night[i] && sh[i] > 128 ? 1 : 0; }
+  for (let y = 0; y < MH2; y++) for (let x2 = 0; x2 < MW2; x2++) { const i = Math.min(DH - 1, 2 * y) * DW + Math.min(DW - 1, 2 * x2); nightMask[y * MW2 + x2] = (night[i] && sh[i] > 128 ? 1 : 0) | (night[i] || sh[i] > 128 ? 2 : 0); }   // (1: the night; 2: dark at all, night or shadow: a rim there takes the dark too)
   // the craters a name must keep clear of (display points)
   const craters = [];
   for (const c of W.cr) { if (c[7] === 4 || c[7] === 6 || c[2] < 5) continue; const cx = c[0] - shift - m.OX, cy = c[1] - shiftY - m.OY; if (cx + c[2] < 0 || cy + c[2] < 0 || cx - c[2] > m.SW || cy - c[2] > m.SH) continue; craters.push([Math.round(cx), Math.round(cy), Math.round(c[2])]); }

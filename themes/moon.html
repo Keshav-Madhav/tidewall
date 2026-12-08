@@ -80,28 +80,20 @@ measure();
 // everything laid over the plate (plateaus, their shadows, names, fresh craters, meteors) stops at the inner neatline:
 // the compositor clips each layer, so a drag stays a matter of transforms
 function applyClip() {
-  const me = Span.world ? Span.frames().find(f => Math.abs(f[0] - OX) < 2 && Math.abs(f[1] - OY) < 2) : null;
-  const sides = me ? new Set(Span.edges(me).map(e => e.side)) : new Set(['top', 'right', 'bottom', 'left']);
-  const v = side => sides.has(side) ? 24 : 0, ci = `inset(${v('top')}px ${v('right')}px ${v('bottom')}px ${v('left')}px)`;
+  const ci = 'inset(24px 24px 24px 24px)';   // (every display is a whole plate: ruled round on all four sides)
   for (const id of ['fresh', 'shades', 'plats', 'names', 'sky']) { const el = $(id); if (el && el.style.clipPath !== ci) el.style.clipPath = ci; }
 }
 const isMain = () => { if (!Span.world) return true; const [mx, my] = Span.main; return mx >= OX && my >= OY && mx < OX + SW && my < OY + SH; };
 // the plate's double rule round the world's outer edges, every display's (each page draws the parts on its own screen);
 // and the margins between each outer edge and the inner rule, where nothing is engraved
 function frameRules() {
-  const fr = Span.frames(), inside = (x, y) => fr.some(([fx, fy, fw, fh]) => x > fx && y > fy && x < fx + fw && y < fy + fh), e = 2, rules = [], margins = [];
-  for (const f of fr) for (const ed of (Span.world ? Span.edges(f) : [{ side: 'top', a: 0, b: SW }, { side: 'bottom', a: 0, b: SW }, { side: 'left', a: 0, b: SH }, { side: 'right', a: 0, b: SH }])) {
-    const [fx, fy, fw, fh] = f, hor = ed.side === 'top' || ed.side === 'bottom';
-    const at = ed.side === 'top' ? fy : ed.side === 'bottom' ? fy + fh : ed.side === 'left' ? fx : fx + fw, nIn = ed.side === 'top' || ed.side === 'left' ? 1 : -1;
-    // each end: a convex corner pulls the rule in, a concave one carries it on, a continuation stops at the edge
-    const adj = (p, dir, d) => { const px = hor ? p + dir * e : at + nIn * e, py = hor ? at + nIn * e : p + dir * e, qx = hor ? p + dir * e : at - nIn * e, qy = hor ? at - nIn * e : p + dir * e;
-      return !inside(px, py) ? d : inside(qx, qy) ? -d : 0; };
-    for (const [d, w] of [[18, 1.6], [24, .5]]) {
-      const a = ed.a + adj(ed.a, -1, d), b = ed.b - adj(ed.b, 1, d), o = at + nIn * d;
-      if (b - a > 1) rules.push(hor ? { x0: a, y0: o, x1: b, y1: o, w } : { x0: o, y0: a, x1: o, y1: b, w });
-    }
-    const d = 24, ja = adj(ed.a, -1, d), jb = adj(ed.b, 1, d), s0 = ja > 0 ? ed.a : ed.a + ja, s1 = jb > 0 ? ed.b : ed.b - jb, o = at + nIn * d;
-    margins.push(hor ? [s0, Math.min(at, o), s1, Math.max(at, o)] : [Math.min(at, o), s0, Math.max(at, o), s1]);
+  // each display is a whole plate, its double rule round all four sides (the land still runs on from one to the next)
+  const f = [OX, OY, SW, SH], rules = [], margins = [];
+  for (const side of ['top', 'bottom', 'left', 'right']) {
+    const hor = side === 'top' || side === 'bottom', at = side === 'top' ? f[1] : side === 'bottom' ? f[1] + f[3] : side === 'left' ? f[0] : f[0] + f[2], nIn = side === 'top' || side === 'left' ? 1 : -1;
+    const a0 = hor ? f[0] : f[1], a1 = hor ? f[0] + f[2] : f[1] + f[3];
+    for (const [d, w] of [[18, 1.6], [24, .5]]) { const o = at + nIn * d, a = a0 + d, b = a1 - d; rules.push(hor ? { x0: a, y0: o, x1: b, y1: o, w } : { x0: o, y0: a, x1: o, y1: b, w }); }
+    const o = at + nIn * 24; margins.push(hor ? [a0, Math.min(at, o), a1, Math.max(at, o)] : [Math.min(at, o), a0, Math.max(at, o), a1]);
   }
   return { rules, margins };
 }
@@ -254,7 +246,8 @@ function tnAt(l, wx, wy) {
   return (node(i, j) * (1 - tx) + node(i + 1, j) * tx) * (1 - ty) + (node(i, j + 1) * (1 - tx) + node(i + 1, j + 1) * tx) * ty;
 }
 // is this display's device pixel (xd, yd) in the plate's night? (null: no plate yet)
-const nightPx = (xd, yd) => { if (!NIGHT) return null; const i = Math.floor(xd / 2), j = Math.floor(yd / 2); if (i < 0 || j < 0 || i >= NIGHT.w || j >= NIGHT.h) return null; return NIGHT.m[j * NIGHT.w + i] === 1; };
+const nightPx = (xd, yd) => { if (!NIGHT) return null; const i = Math.floor(xd / 2), j = Math.floor(yd / 2); if (i < 0 || j < 0 || i >= NIGHT.w || j >= NIGHT.h) return null; return (NIGHT.m[j * NIGHT.w + i] & 1) === 1; };
+const darkPx = (xd, yd) => { if (!NIGHT) return null; const i = Math.floor(xd / 2), j = Math.floor(yd / 2); if (i < 0 || j < 0 || i >= NIGHT.w || j >= NIGHT.h) return null; return (NIGHT.m[j * NIGHT.w + i] & 2) === 2; };
 // the share of a box (display points) that lies in the plate's night
 function nightShare(b) { if (!NIGHT) return 0; let n = 0, t = 0; for (let y = b[1]; y <= b[3]; y += 3) for (let x = b[0]; x <= b[2]; x += 3) { const v = nightPx(x * K, y * K); if (v === null) continue; t++; if (v) n++; } return t ? n / t : 0; }
 const dTland = (l, x, y) => dTof(l, x, y) + tnAt(l, x, y);
@@ -391,7 +384,7 @@ function winLight(w) {
   const pad = SCARP + PAD + 4, xs = [OX + w.xd / K - pad, cx, OX + (w.xd + w.wd) / K + pad], ys = [OY + w.yd / K - pad, cy, OY + (w.yd + w.hd) / K + pad];
   let dusk = l.A < .95 && xs.some(x => ys.some(y => dTland(l, x, y) < 0));
   if (NIGHT) { dusk = false; const x0 = w.xd - pad * K, y0 = w.yd - pad * K, x1 = w.xd + w.wd + pad * K, y1 = w.yd + w.hd + pad * K;   // (the plate's own night, where it has drawn one)
-    for (let y = y0; y <= y1 && !dusk; y += 8) for (let x = x0; x <= x1; x += (y === y0 || y + 8 > y1) ? 8 : Math.max(8, x1 - x0)) if (nightPx(x, y)) { dusk = true; break; } }
+    for (let y = y0; y <= y1 && !dusk; y += 8) for (let x = x0; x <= x1; x += (y === y0 || y + 8 > y1) ? 8 : Math.max(8, x1 - x0)) if (darkPx(x, y)) { dusk = true; break; } }
   return { night, dusk, L: 0, l, tk: dusk ? 'g' + (NIGHT ? NIGHT.gen : 0) : '' };
 }
 const lightKey = g => g ? (g.night ? 'n' : 'd') + g.L + g.tk : '-';
@@ -436,7 +429,7 @@ function drawPlateau(x, w, h, side, g, b, part, light) {
     const night = new Path2D(); let any = false; const c0 = Math.floor((wxd + xa * K) / 2), c1 = Math.ceil((wxd + xb * K) / 2);
     for (let j = Math.floor((wyd + ya * K) / 2); j * 2 < wyd + yb * K; j++) {
       if (j < 0 || j >= NIGHT.h) continue; let start = -1; const row = j * NIGHT.w, y = (j * 2 - wyd) / K;
-      for (let i = c0; i <= c1; i++) { const v = i >= 0 && i < NIGHT.w && i < c1 && NIGHT.m[row + i] === 1;
+      for (let i = c0; i <= c1; i++) { const v = i >= 0 && i < NIGHT.w && i < c1 && (NIGHT.m[row + i] & 2) === 2;
         if (v && start < 0) start = i; else if (!v && start >= 0) { night.rect((start * 2 - wxd) / K, y, (i - start) * 2 / K, 2 / K); any = true; start = -1; } }
     }
     if (any) { x.save(); x.beginPath(); x.roundRect(-SC, -SC, w + 2 * SC, h + 2 * SC, 3); x.clip(); x.clip(night); nightBox(x, [xa, ya, xb, yb]); x.restore(); }
@@ -640,6 +633,7 @@ function layoutNames(live) {
         for (const b of blocks) if (b[4] !== w && overlap([bx[0] - pad, bx[1] - pad, bx[2] + pad, bx[3] + pad], b)) return false;
         for (const b of taken) if (overlap(bx, b)) return false;
         for (const k of KEYS) if (k.shown && k.box && overlap(bx, k.box)) return false;
+        if (tier < 3) { const ns = nightShare(bx); if (ns > .03 && ns < .97) return false; }   // (wholly on the paper or wholly in the night: never across the terminator)
         const rmin = [3, 12, 28, 1e9][tier];
         for (const [cx, cy, r] of CRATERS) { if (r < rmin) continue; const qx = Math.max(bx[0], Math.min(cx, bx[2])), qy = Math.max(bx[1], Math.min(cy, bx[3])); if ((qx - cx) * (qx - cx) + (qy - cy) * (qy - cy) < (r + 8) * (r + 8)) return false; }
         return true; };
@@ -671,7 +665,7 @@ function nameCands(w, lw) {
 // a name's whole box (local points), level or upright
 const labBox = (w, lab, lw) => { const x = w.xd / K + lab.off[0], y = w.yd / K + lab.off[1]; return lab.vert ? [x, y, x + NAME_H, y + lw] : [x, y, x + lw, y + NAME_H]; };
 function setName(w, t, want) {
-  const onNight = want ? nightShare(labBox(w, want, nameWidth(t))) > .06 : false;
+  const onNight = want ? nightShare(labBox(w, want, nameWidth(t))) > .03 : false;
   const lab = w.lab, same = lab && want && lab.text === t && lab.slot === want.slot && lab.el.__night === onNight;
   if (!same) {
     if (lab) { const el = lab.el; el.classList.add('fast'); el.style.opacity = 0; w.dying.push({ el, off: lab.off, vert: lab.vert }); setTimeout(() => { el.remove(); w.dying = w.dying.filter(d => d.el !== el); }, 400); w.lab = null; }
@@ -690,13 +684,13 @@ function placeName(w, lab, dx = 0, dy = 0) {
 
 /* ---------- the cartouche (SELENOGRAPHIA, the key Moon) and the scale of miles: in the largest free space on the main display ---------- */
 // each comes laid out wide or tall; it goes where there's most room (a big window over its corner moves it, it doesn't hide)
-const KEYS = [];
+const KEYS = [], KEY_CLEAR = 7;
 function makeKeys() {
   keyText = cartLines(true).join('|');
   for (const k of KEYS) for (const el of k.els || []) if (el) { el.classList.add('fade'); fadeOut(el); } KEYS.length = 0;
   if (!isMain()) return;
   // its variants, roomiest first: wide, tall, the tall one drawn smaller, then a single line
-  const sz = (wh, li, f) => ({ li, f, w: Math.ceil(wh[0] * f), h: Math.ceil(wh[1] * f) });
+  const sz = (wh, li, f) => ({ li, f, w: Math.ceil(wh[0] * f) + 2 * KEY_CLEAR, h: Math.ceil(wh[1] * f) + 2 * KEY_CLEAR });   // (with its clearing round it)
   // (the last two: the title on one line, for a crowded desk; the title is never dropped)
   KEYS.push({ id: 'cart', layouts: [sz(cartSize(0), 0, 1), sz(cartSize(1), 1, 1), sz(cartSize(1), 1, .86), sz(cartSize(3), 3, 1), sz(cartSize(3), 3, .86)], corner: [1, 0], els: [], li: 0, at: null, shown: false, box: null, must: true });
   KEYS.push({ id: 'scale', layouts: [sz([196, 48], 0, 1), sz([196, 48], 0, .86)], corner: [0, 1], els: [], li: 0, at: null, shown: false, box: null });
@@ -727,8 +721,15 @@ function cartSize(li) {
 function drawKeys() {
   for (const k of KEYS) {
     const old = k.els, fresh = k.layouts.map(({ w, h, li, f }) => {
-      const c = devCanvas(null, Math.ceil(w * K), Math.ceil(h * K), 'moving'), x = c.getContext('2d'); x.setTransform(K * f, 0, 0, K * f, 0, 0);
-      if (k.id === 'cart') drawCartouche(x, li); else drawScale(x);
+      const c = devCanvas(null, Math.ceil(w * K), Math.ceil(h * K), 'moving'), x = c.getContext('2d');
+      // the key drawn apart, then set on a clearing of paper that follows its outline a few points out (the land's lines
+      // stop short of it all round: none runs behind the ribbon's tails and shows between them)
+      const t = document.createElement('canvas'); t.width = c.width; t.height = c.height; const tx = t.getContext('2d');
+      tx.setTransform(K * f, 0, 0, K * f, KEY_CLEAR * K, KEY_CLEAR * K);
+      if (k.id === 'cart') drawCartouche(tx, li); else drawScale(tx);
+      for (let i = 0; i < 20; i++) { const a = i / 20 * TAU, rr = (i & 1 ? .55 : 1) * (KEY_CLEAR - .5) * K; x.drawImage(t, Math.round(Math.cos(a) * rr), Math.round(Math.sin(a) * rr)); }
+      x.globalCompositeOperation = 'source-in'; x.fillStyle = `rgb(${PAPER})`; x.fillRect(0, 0, c.width, c.height);
+      x.globalCompositeOperation = 'source-over'; x.drawImage(t, 0, 0);
       c.style.opacity = 0; c.classList.add('fade'); $('keys').appendChild(c); return c; });
     k.els = fresh;
     if (k.at) { place(fresh[k.li], Math.round(k.at[0] * K), Math.round(k.at[1] * K)); if (k.shown) { void fresh[k.li].offsetWidth; fresh[k.li].style.opacity = 1; } }
