@@ -117,7 +117,7 @@ const phaseNow = () => phaseOverride != null && isFinite(phaseOverride) ? phaseO
 // display all month (about 55% to 75% of it lit, from the young Moon to the old), the land drifting slowly under it; a
 // day and a half either side of full the whole plate is lit (a high sun: albedo), either side of new it's all night.
 const SOUTH = Q.has('lat') && +Q.get('lat') < 0, SGN = SOUTH ? -1 : 1;
-const KAPPA = 5.5e-5;   // how fast the sun climbs away from the terminator: the slope of its ray, per point of distance
+const KAPPA = 3.5e-5;   // how fast the sun climbs away from the terminator: the slope of its ray, per point of distance
 const GLOW = 140;     // how far past the terminator the highest rims can still be lit (points)
 const DEG = 30, PHI0 = 4, Y0 = 490;   // the land: 30 points to a degree of longitude, latitude 4 deg N at y = 490
 // the named craters: longitude, latitude (deg), diameter (km); 2 marks a young, rayed one; and the regions named after them
@@ -249,7 +249,7 @@ function tnAt(l, wx, wy) {
   const S = seed >>> 0, gx0 = Math.floor(OX + l.shift - 80), gy0 = Math.floor(OY + l.shiftY - 80), lx = wx + l.shift, ly = wy + l.shiftY;
   if (!TNG || TNG.gx0 !== gx0 || TNG.gy0 !== gy0 || TNG.S !== S) { const nx = Math.ceil((SW + 160) / 6) + 3, ny = Math.ceil((SH + 160) / 6) + 3; TNG = { gx0, gy0, S, nx, ny, v: new Float32Array(nx * ny).fill(NaN) }; }
   const G = TNG, fx = clamp((lx - gx0) / 6, 0, G.nx - 1.001), fy = clamp((ly - gy0) / 6, 0, G.ny - 1.001), i = fx | 0, j = fy | 0, tx = fx - i, ty = fy - j;
-  const node = (a, b) => { const k = b * G.nx + a; let v = G.v[k]; if (v !== v) { const X = gx0 + a * 6, Y = gy0 + b * 6; v = G.v[k] = 112 * (wfbm(X / 44, Y / 44, 3, (S + 515) | 0) - .5) + 160 * (wfbm(X / 260, Y / 260, 2, (S + 525) | 0) - .5); } return v; };
+  const node = (a, b) => { const k = b * G.nx + a; let v = G.v[k]; if (v !== v) { const X = gx0 + a * 6, Y = gy0 + b * 6; v = G.v[k] = 80 * (wfbm(X / 44, Y / 44, 3, (S + 515) | 0) - .5) + 110 * (wfbm(X / 260, Y / 260, 2, (S + 525) | 0) - .5); } return v; };
   return (node(i, j) * (1 - tx) + node(i + 1, j) * tx) * (1 - ty) + (node(i, j + 1) * (1 - tx) + node(i + 1, j + 1) * tx) * ty;
 }
 const dTland = (l, x, y) => dTof(l, x, y) + tnAt(l, x, y);
@@ -400,16 +400,21 @@ function lens(p, ax, ay, bx, by, w) {
   const m1x = ax + dx * .3, m1y = ay + dy * .3, m2x = ax + dx * .62, m2y = ay + dy * .62;
   p.moveTo(ax, ay); p.lineTo(m1x + nx, m1y + ny); p.lineTo(m2x + nx * .7, m2y + ny * .7); p.lineTo(bx, by); p.lineTo(m2x - nx * .7, m2y - ny * .7); p.lineTo(m1x - nx, m1y - ny); p.closePath();
 }
-// the plate's night in a box (window points): its very lines, level, whole device pixels apart, each its own weight.
-// DORG is where the window's point (0, 0) lies in the plate's device pixels, so they run on into the plate's night
+// the plate's dark in a box (window points): its very lines (the worker's family: running down to the right at DARK_A,
+// 4.6 device px apart, 5.2 on a 1x screen, each with its own offset), at the night's weight. DORG is where the window's
+// point (0, 0) lies in the plate's device pixels, so they run on into the plate's night without a seam
 let DORG = null, WORG = null;
+const DARK_A = .49;
 function nightBox(x, b) {
-  const PN = K >= 1.5 ? 5 : 4, Oy = DORG ? DORG[1] : 0, sd = (seed >>> 0) + 31;
-  x.fillStyle = `rgba(${INK},.95)`;
-  for (let k = Math.floor((Oy + b[1] * K) / PN) - 1; k * PN <= Oy + b[3] * K + PN; k++) {
-    const w = PN * .6 * (1 + .18 * (whash(k, 9, sd) - .5));
-    x.fillRect(b[0], (k * PN + PN / 2 - w / 2 - Oy) / K, b[2] - b[0], w / K);
-  }
+  const PD = K >= 1.5 ? 4.6 : 5.2, dx = Math.cos(DARK_A), dy = Math.sin(DARK_A), nx = dy, ny = -dx, sd = (seed >>> 0) + 727;
+  const [Ox, Oy] = DORG || [0, 0], c0 = Ox * nx + Oy * ny - .5 * (nx + ny);   // (a plate pixel's line test is at its corner)
+  const us = [b[0] * nx + b[1] * ny, b[2] * nx + b[1] * ny, b[0] * nx + b[3] * ny, b[2] * nx + b[3] * ny], u0 = Math.min(...us), u1 = Math.max(...us), L = Math.hypot(b[2] - b[0], b[3] - b[1]) + 4;
+  const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, ct = cx * dx + cy * dy;
+  x.beginPath();
+  for (let k = Math.floor((u0 * K + c0) / PD) - 1; k <= Math.ceil((u1 * K + c0) / PD) + 1; k++) {
+    const u = (k * PD + (whash(k, 1, sd) - .5) * .2 * PD - c0) / K, px = nx * u + dx * ct, py = ny * u + dy * ct;
+    x.moveTo(px - dx * L, py - dy * L); x.lineTo(px + dx * L, py + dy * L); }
+  x.strokeStyle = `rgba(${INK},.96)`; x.lineWidth = PD * .59 / K; x.lineCap = 'butt'; x.stroke();
 }
 function drawPlateau(x, w, h, side, g, b, part, light) {
   const { s } = g, kx = 1 / K, SUN = [-side * Math.cos(SUN_A), -Math.sin(SUN_A)];
@@ -488,7 +493,7 @@ function renderStrips(win, fadeSwap) {
   }
   win.rk = rkOf(win, side);
 }
-const hatchPh = w => { const PN = K >= 1.5 ? 5 : 4; return ((w.yd % PN) + PN) % PN; };   // (the night's lines under it: a whole-pixel phase)
+const hatchPh = w => { const PD = K >= 1.5 ? 4.6 : 5.2, v = w.xd * Math.sin(DARK_A) - w.yd * Math.cos(DARK_A); return Math.round(((v % PD) + PD) % PD * 4); };   // (the night's lines under it)
 const rkOf = (w, side) => [w.wd, w.hd, side, K, lightKey(w.light), stripRects(w, side).join(':'), w.live && w.ph != null ? w.ph : (w.ph = hatchPh(w))].join(',');
 function placeStrips(win, dx = 0, dy = 0) { for (const set of [win.strips, win.shades]) if (set) for (const c of set) if (c) { place(c, win.xd + c.__ox + dx, win.yd + c.__oy + dy); if (c.style.zIndex != win.z) c.style.zIndex = win.z; } }
 // which old window each new rect is (by app, place and size): so a drag moves the same plateau, not a new one
@@ -634,8 +639,9 @@ function layoutNames(live) {
       // place once the drag is over (names hopping about as a window sweeps past read as flicker)
       const cur = w.lab && w.lab.text === t ? w.lab.slot : -1;
       let slot = cur >= 0 && ok(cands[cur], 1) ? cur : -1;
-      // (centred below, then above, keeping off the big craters if it can; upright beside it only if neither will do)
-      if (slot < 0 && !(live && !w.moved)) for (const [i, tier] of [[0, 2], [1, 2], [0, 3], [1, 3], [2, 2], [3, 2], [2, 3], [3, 3]]) if (ok(cands[i], tier)) { slot = i; break; }
+      // (centred below or above, else slid along that edge, keeping clear of the craters; upright beside it only if none
+      // of those will do; over a crater only as a last resort)
+      if (slot < 0 && !(live && !w.moved)) for (const [i, tier] of [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [5, 0], [0, 1], [1, 1], [2, 1], [3, 1], [6, 0], [7, 0], [6, 1], [7, 1], [0, 3], [1, 3], [6, 3], [7, 3]]) if (ok(cands[i], tier)) { slot = i; break; }
       if (slot >= 0) { want = { slot, off: cands[slot].off, vert: cands[slot].vert }; taken.push(labBox(w, want, lw)); }
     }
     setName(w, t, want);
@@ -649,9 +655,9 @@ function layoutNames(live) {
 // in window points (an upright name's box is NAME_H wide, lw tall)
 function nameCands(w, lw) {
   const ww = w.wd / K, hh = w.hd / K, g = geomW(w, plateSide || 1), vt = hh >= (lw - 2 * NAME_RULE) * .7;
-  const below = hh + g.padB + 3, above = -g.padT - NAME_H - 3, left = -g.padL - NAME_H - 3, right = ww + g.padR + 3;
-  return [{ off: [ww / 2 - lw / 2, below], vert: false, fits: true }, { off: [ww / 2 - lw / 2, above], vert: false, fits: true },
-    { off: [right, hh / 2 - lw / 2], vert: true, fits: vt }, { off: [left, hh / 2 - lw / 2], vert: true, fits: vt }];
+  const below = hh + g.padB + 3, above = -g.padT - NAME_H - 3, left = -g.padL - NAME_H - 3, right = ww + g.padR + 3, slide = Math.min(ww * .3, 120);
+  return [[0, below], [0, above], [-slide, below], [slide, below], [-slide, above], [slide, above]].map(([dx, y]) => ({ off: [ww / 2 - lw / 2 + dx, y], vert: false, fits: true }))
+    .concat([{ off: [right, hh / 2 - lw / 2], vert: true, fits: vt }, { off: [left, hh / 2 - lw / 2], vert: true, fits: vt }]);
 }
 // a name's whole box (local points), level or upright
 const labBox = (w, lab, lw) => { const x = w.xd / K + lab.off[0], y = w.yd / K + lab.off[1]; return lab.vert ? [x, y, x + NAME_H, y + lw] : [x, y, x + lw, y + NAME_H]; };
