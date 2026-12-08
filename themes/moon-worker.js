@@ -32,43 +32,87 @@ const SIN_N = 4096, SINT = new Float32Array(SIN_N + 1);
 for (let i = 0; i <= SIN_N; i++) SINT[i] = Math.sin(i / SIN_N * TAU);
 const fsin = a => { let t = a * (SIN_N / TAU); t -= Math.floor(t / SIN_N) * SIN_N; const i = t | 0; return SINT[i] + (SINT[i + 1] - SINT[i]) * (t - i); };
 
-/* ---------- the world: craters (a few heroes, then a power law, kept apart), maria, rilles ---------- */
+/* ---------- the world: craters (a few heroes, then a power law, kept apart), maria, rilles ----------
+   Placed by fixed world cells, each hashed with (cell, seed): the same places keep the same craters whatever the
+   world's size (a resize or another display only adds or takes away land at the edges). A candidate gives way to a
+   bigger one (ties by hash) in its own or a neighbouring cell, so a cell's craters depend on its neighbours'
+   candidates only, never on the order cells are made in. The world's size only filters which are kept. */
+const CELL = 512, HCELL = 900, CELL_TRIES = Math.round(CELL * CELL / 1000), CELL_CAP = Math.round(CELL * CELL * 6.2e-4);
+let CELLS = null;   // per seed: candidate lists by cell
+function cellsFor(S) {
+  if (!CELLS || CELLS.S !== S) {
+    const sM = (S + 101) | 0;
+    CELLS = { S, body: new Map(), hero: new Map(), heroOk: new Map(), bodyOk: new Map(), rille: new Map(), mareAt: (x, y) => smooth(.47, .58, fbm(x / 430 + 5, y / 430 + 3, 3, sM)) };
+  }
+  return CELLS;
+}
+// one cell's candidates, before giving way: [x, y, r, depth factor, priority]
+function heroCands(C, i, j) {
+  const k = i + ',' + j; let out = C.hero.get(k); if (out) return out;
+  const R = rng(hash(i, j, C.S ^ 0x4e3a1)), n = 2 + (R() < .35 ? 1 : 0); out = [];
+  for (let q = 0; q < n; q++) { const big = q === 0 && R() < .45, r = big ? 54 + R() * 12 : 30 + R() * 22;
+    out.push([(i + .08 + .84 * R()) * HCELL, (j + .08 + .84 * R()) * HCELL, r, .9 + R() * .1, r + R() * 1e-3]); }
+  C.hero.set(k, out); return out;
+}
+function heroesIn(C, i, j) {   // a hero cell's heroes, kept apart from bigger ones nearby
+  const k = i + ',' + j; let out = C.heroOk.get(k); if (out) return out;
+  const near = []; for (let b = j - 1; b <= j + 1; b++) for (let a = i - 1; a <= i + 1; a++) near.push(...heroCands(C, a, b));
+  out = heroCands(C, i, j).filter(h => !near.some(o => o !== h && o[4] > h[4] && Math.hypot(o[0] - h[0], o[1] - h[1]) < (o[2] + h[2]) * 2.1));
+  C.heroOk.set(k, out); return out;
+}
+function bodyCands(C, i, j) {
+  const k = i + ',' + j; let out = C.body.get(k); if (out) return out;
+  const R = rng(hash(i, j, C.S ^ 0x2545F491)); out = [];
+  for (let q = 0; q < CELL_TRIES; q++) {
+    const r = 2 + 46 * Math.pow(R(), 5.5), cx = (i + R()) * CELL, cy = (j + R()) * CELL, a = R(), b = R(), t = R();
+    if (r > 5 && a < .7 && C.mareAt(cx, cy) > .5) continue;
+    out.push([cx, cy, r, .7 + b * .3, r + t * 1e-3]);
+  }
+  C.body.set(k, out); return out;
+}
+function bodyIn(C, i, j) {
+  const k = i + ',' + j; let out = C.bodyOk.get(k); if (out) return out;
+  const big = [], heroes = [];
+  for (let b = j - 1; b <= j + 1; b++) for (let a = i - 1; a <= i + 1; a++) for (const c of bodyCands(C, a, b)) if (c[2] > 9) big.push(c);
+  const h0 = Math.floor((i * CELL - 140) / HCELL), h1 = Math.floor(((i + 1) * CELL + 140) / HCELL), v0 = Math.floor((j * CELL - 140) / HCELL), v1 = Math.floor(((j + 1) * CELL + 140) / HCELL);
+  for (let b = v0; b <= v1; b++) for (let a = h0; a <= h1; a++) heroes.push(...heroesIn(C, a, b));
+  out = [];
+  for (const c of bodyCands(C, i, j)) {
+    if (out.length >= CELL_CAP) break;
+    if (c[2] > 9 && (heroes.some(h => Math.hypot(h[0] - c[0], h[1] - c[1]) < (h[2] + c[2]) * .95) || big.some(o => o !== c && o[4] > c[4] && Math.hypot(o[0] - c[0], o[1] - c[1]) < (o[2] + c[2]) * .95))) continue;
+    out.push(c);
+  }
+  C.bodyOk.set(k, out); return out;
+}
+function rilleIn(C, i, j) {   // a winding valley across the maria, most hero cells have one
+  const k = i + ',' + j; if (C.rille.has(k)) return C.rille.get(k);
+  const R = rng(hash(i, j, C.S ^ 0x7111e)); let pts = null;
+  if (R() < .9) {
+    let best = null;
+    for (let t = 0; t < 48; t++) { const x = (i + .1 + .8 * R()) * HCELL, y = (j + .1 + .8 * R()) * HCELL, v = C.mareAt(x, y); if (!best || v > best[2]) best = [x, y, v]; }
+    const ang = R() * TAU, len = 300 + R() * 200, f1 = 15 + R() * 8, f2 = 9 + R() * 4, a1 = 30 + R() * 16, a2 = 18 + R() * 12, p1 = R() * TAU, p2 = R() * TAU;
+    const ca = Math.cos(ang), sa = Math.sin(ang), n = Math.ceil(len); pts = new Float32Array(2 * (n + 1)); pts.cx = best[0]; pts.cy = best[1];
+    for (let q = 0; q <= n; q++) { const s = q / n, al = len * (s - .5) + a2 * .6 * Math.sin(s * f2 + p2), of = a1 * Math.sin(s * f1 + p1);
+      pts[2 * q] = best[0] + ca * al - sa * of; pts[2 * q + 1] = best[1] + sa * al + ca * of; }
+  }
+  C.rille.set(k, pts); return pts;
+}
+// the craters and rilles reaching this display (with a margin), inside the world
 let WORLD = null;
 function world(m) {
-  const key = [m.seed, Math.round(m.uw), Math.round(m.uh)].join('|');
+  const S = m.seed >>> 0, x0 = m.OX - 200, y0 = m.OY - 200, x1 = m.OX + m.SW + 200, y1 = m.OY + m.SH + 200;
+  const key = [S, Math.round(x0), Math.round(y0), Math.round(x1), Math.round(y1), Math.round(m.uw), Math.round(m.uh)].join('|');
   if (WORLD && WORLD.key === key) return WORLD;
-  const S = m.seed >>> 0, uw = m.uw, uh = m.uh, area = uw * uh, R = rng(S ^ 0x2545F491);
-  const sM = (S + 101) | 0;
-  const mareAt = (x, y) => smooth(.47, .58, fbm(x / 430 + 5, y / 430 + 3, 3, sM));
+  const C = cellsFor(S), inWorld = c => c[0] >= 0 && c[1] >= 0 && c[0] <= m.uw && c[1] <= m.uh, reach = c => c[0] + c[2] * 2.6 > x0 && c[0] - c[2] * 2.6 < x1 && c[1] + c[2] * 2.6 > y0 && c[1] - c[2] * 2.6 < y1;
   const cr = [];
-  const nH = clamp(Math.round(area / 350000), 3, 9);
-  for (let i = 0, tries = 0; i < nH && tries < 600; tries++) {
-    const r = i === 0 ? 54 + R() * 12 : 30 + R() * 22;
-    if (uw < r * 3.2 || uh < r * 3.2) break;
-    const x = r * 1.4 + R() * (uw - r * 2.8), y = r * 1.4 + R() * (uh - r * 2.8);
-    if (cr.some(c => Math.hypot(c[0] - x, c[1] - y) < (c[2] + r) * 2.1)) continue;
-    cr.push([x, y, r, .9 + R() * .1]); i++;
-  }
-  const tries = Math.round(area / 1000), cap = Math.round(area * 6.2e-4);
-  for (let i = 0; i < tries && cr.length < cap; i++) {
-    const r = 2 + 46 * Math.pow(R(), 5.5), cx = R() * uw, cy = R() * uh, a = R(), b = R();
-    if (r > 5 && a < .7 && mareAt(cx, cy) > .5) continue;
-    if (r > 9 && cr.some(c => c[2] > 9 && Math.hypot(c[0] - cx, c[1] - cy) < (c[2] + r) * .95)) continue;
-    cr.push([cx, cy, r, .7 + b * .3]);
-  }
-  cr.sort((a, b) => b[2] - a[2]);
-  // rilles: narrow winding valleys across the maria
-  const rilles = [], nR = Math.max(1, Math.round(area / 900000));
-  for (let i = 0; i < nR; i++) {
-    let best = null;
-    for (let t = 0; t < 48; t++) { const x = 120 + R() * Math.max(1, uw - 240), y = 120 + R() * Math.max(1, uh - 240), v = mareAt(x, y); if (!best || v > best[2]) best = [x, y, v]; }
-    const ang = R() * TAU, len = 300 + R() * 200, f1 = 15 + R() * 8, f2 = 9 + R() * 4, a1 = 30 + R() * 16, a2 = 18 + R() * 12, p1 = R() * TAU, p2 = R() * TAU;
-    const ca = Math.cos(ang), sa = Math.sin(ang), n = Math.ceil(len), pts = new Float32Array(2 * (n + 1));
-    for (let k = 0; k <= n; k++) { const s = k / n, al = len * (s - .5) + a2 * .6 * Math.sin(s * f2 + p2), of = a1 * Math.sin(s * f1 + p1);
-      pts[2 * k] = best[0] + ca * al - sa * of; pts[2 * k + 1] = best[1] + sa * al + ca * of; }
-    rilles.push(pts);
-  }
-  return WORLD = { key, cr, rilles, mareAt, S };
+  for (let b = Math.floor((y0 - 180) / HCELL); b <= Math.floor((y1 + 180) / HCELL); b++) for (let a = Math.floor((x0 - 180) / HCELL); a <= Math.floor((x1 + 180) / HCELL); a++)
+    for (const h of heroesIn(C, a, b)) if (inWorld(h) && reach(h)) cr.push(h);
+  for (let b = Math.floor((y0 - 130) / CELL); b <= Math.floor((y1 + 130) / CELL); b++) for (let a = Math.floor((x0 - 130) / CELL); a <= Math.floor((x1 + 130) / CELL); a++)
+    for (const c of bodyIn(C, a, b)) if (inWorld(c) && reach(c)) cr.push(c);
+  const rilles = [];
+  for (let b = Math.floor((y0 - 600) / HCELL); b <= Math.floor((y1 + 600) / HCELL); b++) for (let a = Math.floor((x0 - 600) / HCELL); a <= Math.floor((x1 + 600) / HCELL); a++) {
+    const r = rilleIn(C, a, b); if (r && r.cx >= 0 && r.cy >= 0 && r.cx <= m.uw && r.cy <= m.uh) rilles.push(r); }
+  return WORLD = { key, cr, rilles, mareAt: C.mareAt, S };
 }
 
 /* ---------- this display's stretch of land, 1 pt a cell (with a margin: shadows and slopes reach across the edge) ---------- */
@@ -284,7 +328,7 @@ function plate(m) {
   }
   const tF = performance.now();
   const bitmap = cv.transferToImageBitmap();
-  return { plate: true, gen: m.gen, bitmap, ms: Math.round(performance.now() - t0),
+  return { plate: true, gen: m.gen, side: m.side, K: m.K, bitmap, ms: Math.round(performance.now() - t0),
     split: `world ${(tA - t0).toFixed(0)} land ${(tB - tA).toFixed(0)} shadows ${(tC - tB).toFixed(0)} paper ${(tD - tC).toFixed(0)} hachures ${(tE - tD).toFixed(0)} rims ${(tF - tE).toFixed(0)}` };
 }
 
@@ -347,7 +391,7 @@ function night(m) {
   for (const [px, py, rr, a] of dots) { x.globalAlpha = a; x.beginPath(); x.arc(px, py, rr, 0, TAU); x.fill(); }
   x.globalAlpha = 1;
   const bitmap = cv.transferToImageBitmap();
-  return { night: true, gen: m.gen, bitmap, nx0, ms: Math.round(performance.now() - t0), split: `hatch ${(tA - t0).toFixed(0)}` };
+  return { night: true, gen: m.gen, K: m.K, small: m.small, bitmap, nx0, ms: Math.round(performance.now() - t0), split: `hatch ${(tA - t0).toFixed(0)}` };
 }
 
 self.onmessage = e => {
