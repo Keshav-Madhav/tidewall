@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.7.0]
+
+### Moon Surface (new wall)
+- Your desktop as a 19th-century engraved plate of the Moon: craters and plains drawn in hachures, each crater's
+  shadow hatched across its floor, the maria finely ruled, a SELENOGRAPHIA cartouche and a scale of English miles.
+- Lit by the real Moon tonight: night, engraved in cross-hatching, creeps across the plate with the Moon's phase, and
+  just past its edge the highest rims and peaks catch the dawn as points of light. A small key Moon in the cartouche
+  shows the phase.
+- Your windows are raised plateaus, each named in Latin after its app (Safari's is MENSA SAFARII); when there's no
+  room beside a plateau, its name runs up its side, as on the old maps. A dragged window's plateau follows it every
+  frame.
+- Now and then a meteor streaks in and leaves a small fresh crater, which stays.
+- The plate is drawn once, off the main thread, at your screen's own resolution; at rest nothing animates at all.
+
 ## [1.6.2]
 
 ### Windows
