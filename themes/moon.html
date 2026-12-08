@@ -1,0 +1,654 @@
+<!doctype html>
+<!--
+  Moon Surface — a Tidewall theme. A selenographer's engraved plate: craters, maria and rilles in hachure and ruled
+  line, lit by the real Moon. The night (cross-hatched) crosses the plate with the actual lunar phase, the highest rims
+  and peaks just past the terminator catching the light; your windows are raised plateaus named in Latin from their
+  app; a SELENOGRAPHIA cartouche carries a key Moon with tonight's phase and a scale of English miles; now and then a
+  meteor strikes, and its small fresh crater stays for the session.
+
+  Perf model: the plate is drawn once (moon-worker.js, off the main thread, at the display's own device resolution)
+  and only again when the size, the displays or the sun's side (twice a month) change; the new one cross-fades in.
+  The night is its own picture, drawn again only when the terminator has moved a device pixel (minutes apart). Each
+  window's plateau is four small strips (canvases) that the compositor moves with the window: a drag is a few
+  transforms, nothing redrawn. At rest nothing runs: no animation loop, except while a meteor falls.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Moon Surface</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f0e8d4; }
+  .stack { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  .stack > canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .moving { will-change: transform; }
+  .fade { transition: opacity .9s cubic-bezier(.4, 0, .2, 1); }
+  .fast { transition: opacity .35s ease; }
+</style>
+<script src="span.js"></script>
+</head>
+<body>
+<div class="stack" id="plates"></div>
+<div class="stack" id="fresh"></div>
+<div class="stack" id="shades"></div>
+<div class="stack" id="nights"></div>
+<div class="stack" id="plats"></div>
+<div class="stack" id="names"></div>
+<div class="stack" id="keys"></div>
+<div class="stack" id="sky"></div>
+<script>
+'use strict';
+const P = { quality: 2 };                                   // (read by the host's probe)
+let FB = null, fieldMs = 0, fpsEMA = 0, paused = false, cv = null;
+function commit() { layoutWindows(false); }
+function refresh() { requestPlate(true); }
+window.__twCalm = 12;                                       // nothing moves at rest; a meteor asks for full rate while it falls
+
+const Q = new URLSearchParams(location.search);
+const INK = '27,22,16', PAPER = '241,233,214', SERIF = '"Iowan Old Style", Palatino, "Palatino Linotype", "Book Antiqua", Georgia, serif';
+const SUN_A = .28, TAU = Math.PI * 2;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const $ = id => document.getElementById(id);
+const report = m => { if (window.__twReport) window.__twReport(m); else { try { webkit.messageHandlers.host.postMessage(m); } catch (_) { try { window.chrome.webview.postMessage(m); } catch (__) { } } } };
+function hash(ix, iy, s) {
+  let h = Math.imul(ix | 0, 0x27d4eb2d) ^ Math.imul(iy | 0, 0x165667b1) ^ Math.imul(s | 0, 0x9e3779b1);
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35); h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+// a canvas at device resolution, shown 1:1 (its CSS size is its pixel size over the pixel ratio)
+function devCanvas(parent, wd, hd, cls) {
+  const c = document.createElement('canvas'); c.width = Math.max(1, wd); c.height = Math.max(1, hd);
+  c.style.width = c.width / K + 'px'; c.style.height = c.height / K + 'px'; if (cls) c.className = cls; if (parent) parent.appendChild(c); return c;
+}
+const place = (el, xd, yd) => { const v = `translate3d(${xd / K}px,${yd / K}px,0)`; if (el.__tf !== v) { el.__tf = v; el.style.transform = v; } };
+// fade an element in: start at 0 with no transition, then ease to 1
+function fadeIn(el, cls = 'fade') { el.style.opacity = 0; el.classList.add(cls); void el.offsetWidth; el.style.opacity = 1; }
+function fadeOut(el, after) { el.style.opacity = 0; setTimeout(() => { el.remove(); if (after) after(); }, el.classList.contains('fast') ? 400 : 950); }
+
+/* ---------- where this display is in the world ---------- */
+let K = devicePixelRatio || 1, SW = innerWidth, SH = innerHeight, OX = 0, OY = 0, UW = SW, UH = SH, seed = null;
+function measure() { K = devicePixelRatio || 1; SW = innerWidth; SH = innerHeight; OX = Span.x; OY = Span.y; UW = Span.uw; UH = Span.uh; }
+const isMain = () => { if (!Span.world) return true; const [mx, my] = Span.main; return mx >= OX && my >= OY && mx < OX + SW && my < OY + SH; };
+// the plate's double rule round the world's outer edges, every display's (each page draws the parts on its own screen)
+function frameRules() {
+  const fr = Span.frames(), inside = (x, y) => fr.some(([fx, fy, fw, fh]) => x > fx && y > fy && x < fx + fw && y < fy + fh), e = 2, out = [];
+  for (const f of fr) for (const ed of (Span.world ? Span.edges(f) : [{ side: 'top', a: 0, b: SW }, { side: 'bottom', a: 0, b: SW }, { side: 'left', a: 0, b: SH }, { side: 'right', a: 0, b: SH }])) {
+    const [fx, fy, fw, fh] = f, hor = ed.side === 'top' || ed.side === 'bottom';
+    const at = ed.side === 'top' ? fy : ed.side === 'bottom' ? fy + fh : ed.side === 'left' ? fx : fx + fw, nIn = ed.side === 'top' || ed.side === 'left' ? 1 : -1;
+    for (const [d, w] of [[18, 1.6], [24, .5]]) {
+      // each end: a convex corner pulls the rule in, a concave one carries it on, a continuation stops at the edge
+      const adj = (p, dir) => { const px = hor ? p + dir * e : at + nIn * e, py = hor ? at + nIn * e : p + dir * e, qx = hor ? p + dir * e : at - nIn * e, qy = hor ? at - nIn * e : p + dir * e;
+        return !inside(px, py) ? d : inside(qx, qy) ? -d : 0; };
+      const a = ed.a + adj(ed.a, -1), b = ed.b - adj(ed.b, 1), o = at + nIn * d;
+      if (b - a > 1) out.push(hor ? { x0: a, y0: o, x1: b, y1: o, w } : { x0: o, y0: a, x1: o, y1: b, w });
+    }
+  }
+  return out;
+}
+
+/* ---------- the Moon: phase, and where its terminator crosses the plate ---------- */
+const SYN = 29.530588853, NEW0 = Date.UTC(2000, 0, 6, 18, 14), DAY = 1 / SYN, PEN = 26, REACH = 1500;
+let phaseOverride = Q.has('phase') && isFinite(+Q.get('phase')) ? clamp(+Q.get('phase'), 0, .99999) : null;
+const phaseNow = () => phaseOverride != null ? phaseOverride : (((Date.now() - NEW0) / 864e5 / SYN) % 1 + 1) % 1;
+// Waxing, the sun is on the left and the morning terminator sweeps left to right, night on its right; waning, the sun
+// is on the right and night follows the evening terminator in from the left. Full for a day either side of full Moon,
+// dark a day either side of new. The edge curves as the lit part of the disc does (a crescent's in, a gibbous one's out).
+const GLOW = 330;   // how far past the terminator the highest peaks can still be lit (points)
+function lightAt(p) {
+  const waxing = p < .5, side = waxing ? 1 : -1, lit = (1 - Math.cos(TAU * p)) / 2;
+  const L = clamp(((waxing ? p : p - .5) - DAY) / (.5 - 2 * DAY), 0, 1);
+  const c = side * Math.min(UH * .06, 90) * (2 * lit - 1);
+  const a = -PEN - (waxing ? GLOW : 0) - Math.max(0, c), b = UW + PEN + (waxing ? 0 : GLOW) - Math.min(0, c);
+  const faint = 1 - clamp(Math.min(p, 1 - p) / (1.6 * DAY), 0, 1);
+  return { p, side, lit, L, c, X0: a + (b - a) * L, faint, waxing };
+}
+const termX = (l, y) => { const v = (y - UH / 2) / (UH / 2); return l.X0 + l.c * (1 - v * v); };
+const nightAt = (l, x, y) => l.side > 0 ? x - termX(l, y) : termX(l, y) - x;     // > 0: in the night (points, world)
+
+/* ---------- the worker: the plate and the night ---------- */
+const worker = new Worker('moon-worker.js');
+worker.onerror = e => report('JSERR moon worker ' + e.message + ' :' + e.lineno);
+let plateGen = 0, plateKey = '', plateBusy = false, plateNext = null, plateSide = 0, plateShownAt = 0, nightGen = 0, nightKey = '', nightBusy = false, nightNext = null;
+let ST = { plateMs: 0, split: '', nightMs: 0, nights: 0, plates: 0 };
+function requestPlate(force) {
+  if (seed == null || !SW) return;
+  const l = lightAt(phaseNow()), rules = frameRules();
+  const key = [seed, UW, UH, OX, OY, SW, SH, K, l.side, JSON.stringify(rules)].join('|');
+  if (!force && key === plateKey) return; plateKey = key;
+  plateNext = { plate: true, gen: ++plateGen, seed, uw: UW, uh: UH, OX, OY, SW, SH, K, side: l.side, rules };
+  pump();
+}
+function requestNight(force) {
+  if (seed == null || !SW || !plateSide) return;
+  const l = lightAt(phaseNow()), DW = Math.round(SW * K);
+  // the night's extent on this display (with its tapering edge), in device pixels
+  let lo = Infinity, hi = -Infinity;
+  for (let k = 0; k <= 8; k++) { const y = OY + SH * k / 8, t = termX(l, y); lo = Math.min(lo, t); hi = Math.max(hi, t); }
+  if (OY < UH / 2 && OY + SH > UH / 2) { const t = termX(l, UH / 2); lo = Math.min(lo, t); hi = Math.max(hi, t); }
+  let nx0 = 0, nx1 = DW;
+  if (l.side > 0) nx0 = Math.floor(((lo - PEN) - OX) * K / 4) * 4; else nx1 = Math.ceil(((hi + PEN) - OX) * K / 4) * 4;
+  nx0 = clamp(nx0, 0, DW); nx1 = clamp(nx1, 0, DW);
+  const empty = nx1 - nx0 < 2;
+  const key = empty ? 'none' : [seed, UW, UH, OX, OY, SW, SH, K, l.side, nx0, nx1, Math.round(l.X0 * K), Math.round(l.c * K), Math.round(l.faint * 20)].join('|');
+  if (!force && key === nightKey) return; nightKey = key;
+  if (empty) { nightGen++; nightNext = null; showNight(null); return; }
+  nightNext = { night: true, gen: ++nightGen, seed, uw: UW, uh: UH, OX, OY, SW, SH, K, side: l.side, X0: l.X0, c: l.c, pen: PEN, reach: REACH, glow: GLOW - 10, faint: l.faint, nx0, nx1 };
+  pump();
+}
+function pump() {
+  if (plateNext && !plateBusy) { plateBusy = true; worker.postMessage(plateNext); plateNext = null; }
+  if (nightNext && !nightBusy && !plateBusy) { nightBusy = true; worker.postMessage(nightNext); nightNext = null; }
+}
+worker.onmessage = e => {
+  const d = e.data;
+  if (d.plate) {
+    plateBusy = false;
+    if (d.failed) { report('JSERR moon plate ' + String(d.failed).slice(0, 300)); pump(); return; }
+    if (d.gen !== plateGen) { d.bitmap.close(); pump(); return; }    // superseded: a newer one is on its way
+    fieldMs = d.ms; ST.plateMs = d.ms; ST.split = d.split; ST.plates++;
+    showPlate(d.bitmap);
+    const l = lightAt(phaseNow()); if (l.side !== plateSide) { plateSide = l.side; sunTurned(); }
+    requestNight(true); pump(); return;
+  }
+  if (d.night) {
+    nightBusy = false;
+    if (d.failed) { report('JSERR moon night ' + String(d.failed).slice(0, 300)); pump(); return; }
+    if (d.gen !== nightGen) { d.bitmap.close(); pump(); return; }
+    ST.nightMs = d.ms; ST.nights++;
+    showNight(d.bitmap, d.nx0); pump();
+  }
+};
+// a picture from the worker into a canvas of its own (handed over, not copied, where the browser can)
+function bitmapCanvas(parent, bmp) {
+  const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+  c.style.width = bmp.width / K + 'px'; c.style.height = bmp.height / K + 'px';
+  const r = c.getContext('bitmaprenderer');
+  if (r) r.transferFromImageBitmap(bmp); else { c.getContext('2d').drawImage(bmp, 0, 0); bmp.close(); }
+  parent.appendChild(c); return c;
+}
+function showPlate(bmp) {
+  const old = [...$('plates').children], c = bitmapCanvas($('plates'), bmp);
+  fadeIn(c); cv = c; FB = true; plateShownAt = performance.now();
+  setTimeout(() => { for (const o of old) if (o !== cv) o.remove(); }, 1000);
+}
+function showNight(bmp, nx0) {
+  const old = [...$('nights').children];
+  if (bmp) { const c = bitmapCanvas($('nights'), bmp); place(c, nx0, 0); fadeIn(c); setTimeout(() => { for (const o of old) o.remove(); }, 1000); }
+  else for (const o of old) fadeOut(o);
+}
+
+/* ---------- the sun's side flipped (full and new Moon): everything that casts a shadow is drawn again ---------- */
+function sunTurned() {
+  layoutWindows(false);                                     // (a plateau drawn for the other side is drawn again, cross-faded)
+  for (const f of FRESH) if (f.side !== plateSide) drawFresh(f, true);
+  drawKeys();
+}
+
+/* ---------- the terminator moves slowly: look again every minute, draw again once it has moved a device pixel ---------- */
+let tick = 0;
+function lightCheck() {
+  if (paused) return;
+  const l = lightAt(phaseNow());
+  if (plateSide && l.side !== plateSide) { requestPlate(); return; }   // (the night follows the new plate)
+  requestNight(); keyMoonCheck();
+}
+function startTimers() { clearInterval(tick); tick = setInterval(() => { lightCheck(); }, 60000); }
+
+/* ---------- Latin names for the windows' plateaus ---------- */
+const LEX = { notes: 'NOTARUM', mail: 'EPISTULARUM', messages: 'NUNTIORUM', calendar: 'KALENDARUM', music: 'MUSICAE', photos: 'IMAGINUM',
+  terminal: 'TERMINI', iterm2: 'TERMINI', iterm: 'TERMINI', finder: 'EXPLORATORIS', maps: 'TABULARUM', reminders: 'MONITORUM', preview: 'SPECULI',
+  calculator: 'CALCULI', clock: 'HOROLOGII', weather: 'TEMPESTATIS', books: 'LIBRORUM', news: 'NOVORUM', podcasts: 'SERMONUM',
+  'system settings': 'OPTIONUM', 'system preferences': 'OPTIONUM', 'app store': 'TABERNAE', code: 'CODICIS', word: 'VERBI', excel: 'RATIONUM',
+  powerpoint: 'ORATIONIS', keynote: 'ORATIONIS', pages: 'PAGINARUM', numbers: 'NUMERORUM', outlook: 'PROSPECTUS', teams: 'TURMARUM',
+  firefox: 'VULPIS', chrome: 'CHROMII', 'google chrome': 'CHROMII', xcode: 'XCODICIS', facetime: 'VULTUUM', contacts: 'AMICORUM',
+  'activity monitor': 'CUSTODIS', textedit: 'SCRIPTI', discord: 'DISCORDIAE', claude: 'CLAUDII', tidewall: 'AESTUS', 'notification centre': 'NUNTIORUM',
+  'notification center': 'NUNTIORUM', 'photo booth': 'IMAGINUM', 'quicktime player': 'SPECTACULI', 'font book': 'LITTERARUM', music2: 'MUSICAE' };
+function genitive(app) {
+  const plain = String(app || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!plain) return '';
+  if (LEX[plain]) return LEX[plain];
+  const words = plain.split(' ').filter(s => /[a-z]/.test(s)).map(s => s.replace(/[0-9]+/g, '')).filter(Boolean);
+  if (!words.length) return '';
+  const last = words[words.length - 1];
+  if (LEX[last]) return LEX[last];
+  let w = last.toUpperCase(), g;
+  if (/IA$|A$/.test(w)) g = w + 'E';
+  else if (/(US|UM)$/.test(w)) g = w.slice(0, -2) + 'I';
+  else if (/[^S]S$/.test(w) && w.length > 3) g = w.slice(0, -1).replace(/E$/, '') + 'ORUM';
+  else if (/I$/.test(w)) g = w + 'I';
+  else if (/E$/.test(w)) g = w.slice(0, -1) + 'IS';
+  else if (/(ER|OR|ON)$/.test(w)) g = w + 'IS';
+  else if (/X$/.test(w)) g = w.slice(0, -1) + 'CIS';
+  else if (/Y$/.test(w)) g = w.slice(0, -1) + 'IAE';
+  else if (/O$/.test(w)) g = w + 'NIS';
+  else g = w + 'I';
+  return g.length > 15 ? g.slice(0, 12) + '.' : g;
+}
+// the feature, from the plateau's size and shape
+function feature(w, h) {
+  if (h > w * 1.35) return 'MONS';
+  if (w > h * 3.2) return 'DORSUM';
+  if (w * h > SW * SH * .12 || w > SW * .45) return 'PLANUM';
+  return 'MENSA';
+}
+const GREEK = ['', ' β', ' γ', ' δ', ' ε', ' ζ', ' η', ' θ'];
+
+/* ---------- windows: raised plateaus, each four strips the compositor moves with its window ---------- */
+let wins = [], deskIc = [], liveAt = -1e9, liveTimer = 0;
+const PAD = 7;
+function geom(w, h, side) {
+  const s = clamp(Math.min(w, h) / 140, .4, 1), L = 34 * s, ox = side * Math.cos(SUN_A) * L, oy = Math.sin(SUN_A) * L;
+  const tick = 4 + 17 * s + 2, shx = Math.max(PAD + 2, Math.abs(ox) + 2), shy = Math.max(PAD + 2, oy + 2);
+  return { s, L, ox, oy, padL: side > 0 ? tick : shx, padR: side > 0 ? shx : tick, padT: tick, padB: shy };
+}
+function drawPlateau(x, w, h, side, g, b, part) {
+  const { s, ox, oy } = g, kx = 1 / K;
+  if (part === 'shade') {
+  // the cast shadow: the plateau's box swept away from the sun, hatched (beneath the night: a shadow is never lighter than the dark round it)
+  x.save(); x.beginPath();
+  if (side > 0) { x.moveTo(w, 0); x.lineTo(w + ox, oy); x.lineTo(w + ox, h + oy); x.lineTo(ox, h + oy); x.lineTo(0, h); x.lineTo(w, h); }
+  else { x.moveTo(0, 0); x.lineTo(ox, oy); x.lineTo(ox, h + oy); x.lineTo(w + ox, h + oy); x.lineTo(w, h); x.lineTo(0, h); }
+  x.closePath(); x.fillStyle = 'rgba(240,232,212,.55)'; x.fill(); x.clip();
+  const pp = Math.max(1.7, 3.4 * kx), sl = side * .36, yA = Math.max(b[1], -2), yB = Math.min(b[3], h + oy + 2);
+  if (yB > yA) {
+    const xs = Math.min(0, ox) - 4, xe = w + Math.max(0, ox) + 4, lo = Math.max(xs, b[0]) - Math.max(0, sl * (yB - yA)) - 2, hi = Math.min(xe, b[2]) - Math.min(0, sl * (yB - yA)) + 2;
+    x.beginPath();
+    for (let i = Math.floor(lo / pp); i * pp <= hi; i++) { const x0 = i * pp + (hash(i, 7, 31) - .5) * .22 * pp; x.moveTo(x0, yA); x.lineTo(x0 + sl * (yB - yA), yB); }
+    x.strokeStyle = `rgba(${INK},.85)`; x.lineWidth = 1.1 * kx; x.stroke();
+  }
+  x.restore();
+  return;
+  }
+  // hachures down the scarp on the sunward edges
+  const tw = Math.max(.4, .55 * kx), ta = .55 * Math.min(1, .4 / tw * 1.4);
+  x.lineCap = 'round'; x.lineWidth = tw; x.strokeStyle = `rgba(${INK},${Math.min(.55, ta)})`; x.beginPath();
+  const edge = (x0, y0, x1, y1, nx, ny) => { const n = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / 2.6));
+    for (let j = 0; j <= n; j++) { const v = j / n, px = x0 + (x1 - x0) * v, py = y0 + (y1 - y0) * v, len = (7 + 3 * ((j * 7919) % 5) / 5) * s, o = 4 + 3 * s;
+      const ax = px + nx * o, ay = py + ny * o, bx = px + nx * (o + len), by = py + ny * (o + len);
+      if (Math.max(ax, bx) < b[0] - 1 || Math.min(ax, bx) > b[2] + 1 || Math.max(ay, by) < b[1] - 1 || Math.min(ay, by) > b[3] + 1) continue;
+      x.moveTo(ax, ay); x.lineTo(bx, by); } };
+  edge(-4, -4, w + 4, -4, 0, -1);
+  if (side > 0) edge(-4, h + 4, -4, -4, -1, 0); else edge(w + 4, -4, w + 4, h + 4, 1, 0);
+  x.stroke();
+  // the plateau's rim: paper, and a ruled edge (on whole device pixels)
+  const lw = Math.max(1, Math.round(1.1 * K)), off = (lw & 1) ? .5 * kx : 0;
+  x.fillStyle = `rgb(${PAPER})`; x.fillRect(-PAD, -PAD, w + 2 * PAD, h + 2 * PAD);
+  x.strokeStyle = `rgba(${INK},.9)`; x.lineWidth = lw * kx; x.strokeRect(-PAD + off, -PAD + off, w + 2 * PAD - 2 * off, h + 2 * PAD - 2 * off);
+}
+// draw a window's strips again (its size, the sun's side or the pixel ratio changed): four for its rim, above the
+// night, and up to three for its cast shadow, beneath it
+function renderStrips(win, fadeSwap) {
+  const side = plateSide || lightAt(phaseNow()).side, w = win.wd / K, h = win.hd / K, g = geom(w, h, side);
+  const PL = Math.ceil(g.padL * K), PR = Math.ceil(g.padR * K), PT = Math.ceil(g.padT * K), PB = Math.ceil(g.padB * K);
+  const INx = Math.min(Math.round(14 * K), win.wd >> 1), INy = Math.min(Math.round(14 * K), win.hd >> 1);
+  const R = [[-PL, -PT, win.wd + PR, INy], [-PL, win.hd - INy, win.wd + PR, win.hd + PB], [-PL, INy, INx, win.hd - INy], [win.wd - INx, INy, win.wd + PR, win.hd - INy]];
+  for (const part of ['rim', 'shade']) {
+    const key = part === 'rim' ? 'strips' : 'shades', parent = $(part === 'rim' ? 'plats' : 'shades'), old = win[key] || [], fresh = [];
+    for (let i = 0; i < 4; i++) {
+      const [x0, y0, x1, y1] = R[i];
+      if (x1 - x0 < 1 || y1 - y0 < 1 || (part === 'shade' && (i === 2 ? g.ox >= 0 : i === 3 ? g.ox <= 0 : false))) { fresh.push(null); continue; }
+      let c = !fadeSwap && old[i];
+      if (c && (c.width < x1 - x0 || c.height < y1 - y0 || c.width > (x1 - x0) + 256 || c.height > (y1 - y0) + 256)) c = null;
+      if (!c) { const wd = (x1 - x0) + (win.live ? 64 : 0), hd = (y1 - y0) + (win.live ? 64 : 0); c = devCanvas(parent, wd, hd, 'moving'); c.style.opacity = 0; c.__new = true; }
+      const x = c.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height);
+      x.setTransform(K, 0, 0, K, -x0, -y0);
+      drawPlateau(x, w, h, side, g, [x0 / K, y0 / K, x1 / K, y1 / K], part);
+      c.__ox = x0; c.__oy = y0; fresh.push(c);
+    }
+    for (let i = 0; i < 4; i++) if (old[i] && old[i] !== fresh[i]) { const o = old[i]; o.classList.add('fast'); fadeOut(o); }
+    for (const c of fresh) if (c && c.__new) { c.__new = false; c.style.zIndex = win.z; fadeIn(c, 'fast'); }
+    win[key] = fresh;
+  }
+  win.rk = [win.wd, win.hd, side, K].join(',');
+}
+function placeStrips(win) { for (const set of [win.strips, win.shades]) if (set) for (const c of set) if (c) { place(c, win.xd + c.__ox, win.yd + c.__oy); if (c.style.zIndex != win.z) c.style.zIndex = win.z; } }
+// which old window each new rect is (by app, place and size): so a drag moves the same plateau, not a new one
+function match(rects) {
+  const used = new Set(), out = [];
+  for (const r of rects) {
+    let best = null, bc = Infinity;
+    for (const w of wins) { if (used.has(w) || w.kind !== r.kind) continue;
+      const c = Math.abs(w.xd + w.wd / 2 - r.xd - r.wd / 2) + Math.abs(w.yd + w.hd / 2 - r.yd - r.hd / 2) + 2 * (Math.abs(w.wd - r.wd) + Math.abs(w.hd - r.hd)) + (w.app === r.app ? 0 : 1e5);
+      if (c < bc) { bc = c; best = w; } }
+    if (best && bc < 1e5 + 600 * K && (best.app === r.app || bc < 1e5 + 200 * K)) { used.add(best); out.push(Object.assign(best, r)); }
+    else out.push(Object.assign({ strips: null, shades: null, rk: '', lab: null, dying: [] }, r));
+  }
+  for (const w of wins) if (!used.has(w)) dropWin(w);
+  return out;
+}
+function dropStrips(w) { for (const c of (w.strips || []).concat(w.shades || [])) if (c) { c.classList.add('fast'); fadeOut(c); } w.strips = w.shades = null; w.rk = ''; }
+function dropWin(w) {
+  dropStrips(w);
+  if (w.lab) { w.lab.el.classList.add('fast'); fadeOut(w.lab.el); }
+  for (const d of w.dying) d.el.remove();
+}
+let lastWinMsg = null, winSig = '';
+function onWindows(m) {
+  lastWinMsg = m;
+  const live = !!m.live; if (live) liveAt = performance.now();
+  const rects = [], dpx = K;
+  (m.r || []).forEach(([l, t, r, b], i) => {
+    const sm = m.sm && m.sm[i] === 1;
+    rects.push({ kind: sm ? 'card' : 'win', app: (m.n && m.n[i]) || '', xd: Math.round(l), yd: Math.round(t), wd: Math.round(r - l), hd: Math.round(b - t), z: 500 - i });
+  });
+  for (const c of deskIc) rects.push({ kind: 'icons', app: '', xd: c[0], yd: c[1], wd: c[2] - c[0], hd: c[3] - c[1], z: 10 });
+  wins = match(rects);
+  void dpx;
+  layoutWindows(live);
+  if (live) { clearTimeout(liveTimer); liveTimer = setTimeout(() => layoutWindows(false), 350); }
+}
+// on this display at all (with its plateau's reach)?
+const shows = w => w.xd + w.wd > -60 * K && w.yd + w.hd > -60 * K && w.xd < SW * K + 60 * K && w.yd < SH * K + 60 * K;
+function layoutWindows(live, swap) {
+  for (const w of wins) {
+    if (w.kind === 'card' || !shows(w) || w.wd < 4 || w.hd < 4) { if (w.strips || w.shades) dropStrips(w); continue; }
+    w.live = live;
+    const rk = [w.wd, w.hd, plateSide || lightAt(phaseNow()).side, K].join(',');
+    if (rk !== w.rk) renderStrips(w, swap || (w.rk && w.rk.split(',').slice(2).join(',') !== rk.split(',').slice(2).join(',')));
+    placeStrips(w);
+  }
+  layoutNames(live);
+  layoutKeys(live);
+}
+
+/* ---------- names: under (or over) each plateau, never across another window ---------- */
+const NAME_FONT = `600 12.5px ${SERIF}`, NAME_SP = 4, NAME_H = 30, NAME_BASE = 19;
+let measureCtx = null;
+function spacedWidth(x, text, sp) { let w = 0; for (const ch of text) w += ch === ' ' ? sp * 2.2 : x.measureText(ch).width + sp; return w - sp; }
+function drawSpaced(x, text, cx, y, sp, mode) {
+  const w = spacedWidth(x, text, sp); let px = cx - w / 2; x.textAlign = 'left';
+  for (const ch of text) { if (ch === ' ') { px += sp * 2.2; continue; } if (mode === 'stroke') x.strokeText(ch, px, y); else x.fillText(ch, px, y); px += x.measureText(ch).width + sp; }
+  return w;
+}
+// clear the engraving behind lettering, as an engraver does: a band of paper with soft edges (a canvas shadow, cast
+// from a box drawn off the canvas, so only the blurred paper lands)
+function knockout(x, x0, y0, x1, y1, soft = 4, a = .94) {
+  x.save(); const D = 20000, t = x.getTransform();
+  x.shadowColor = `rgba(${PAPER},${a})`; x.shadowBlur = soft * K; x.shadowOffsetX = D; x.shadowOffsetY = 0; x.fillStyle = '#000';
+  x.fillRect(x0 - D / t.a, y0, x1 - x0, y1 - y0); x.restore();
+}
+function nameCanvas(text) {
+  if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+  const mx = measureCtx; mx.font = NAME_FONT; const tw = spacedWidth(mx, text, NAME_SP), RL = 24, GAP = 8, lw = tw + 2 * (RL + GAP) + 8;
+  const c = devCanvas(null, Math.ceil(lw * K), Math.ceil(NAME_H * K), 'moving'), x = c.getContext('2d');
+  x.setTransform(K, 0, 0, K, 0, 0); x.font = NAME_FONT; x.textBaseline = 'alphabetic';
+  const cx = lw / 2;
+  knockout(x, cx - tw / 2 - 3, NAME_BASE - 11, cx + tw / 2 + 3, NAME_BASE + 2.5, 5);
+  x.lineJoin = 'round'; x.lineWidth = 2.5; x.strokeStyle = `rgba(${PAPER},.9)`; drawSpaced(x, text, cx, NAME_BASE, NAME_SP, 'stroke');
+  x.fillStyle = `rgb(${INK})`; drawSpaced(x, text, cx, NAME_BASE, NAME_SP, 'fill');
+  const ry = NAME_BASE - 4 + (K === 1 ? .5 : 0); x.strokeStyle = `rgba(${INK},.7)`; x.lineWidth = Math.max(.6, 1 / K);
+  x.beginPath(); x.moveTo(cx - tw / 2 - GAP - RL, ry); x.lineTo(cx - tw / 2 - GAP, ry); x.moveTo(cx + tw / 2 + GAP, ry); x.lineTo(cx + tw / 2 + GAP + RL, ry); x.stroke();
+  c.__w = lw; c.__tw = tw; return c;
+}
+const overlap = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+function layoutNames(live) {
+  // the labels each window would have: feature + genitive, and a letter for a second plateau of the same name
+  const named = wins.filter(w => w.kind === 'win' && shows(w));
+  const texts = new Map(), groups = new Map();
+  for (const w of named) { const g = genitive(w.app); if (!g) { texts.set(w, ''); continue; } const t = feature(w.wd / K, w.hd / K) + ' ' + g; texts.set(w, t); if (!groups.has(t)) groups.set(t, []); groups.get(t).push(w); }
+  for (const [t, ws] of groups) if (ws.length > 1) { ws.sort((a, b) => b.wd * b.hd - a.wd * a.hd || a.xd - b.xd); ws.forEach((w, i) => texts.set(w, t + (GREEK[i] || ''))); }
+  const blocks = wins.filter(w => shows(w)).map(w => [w.xd / K - 6, w.yd / K - 6, (w.xd + w.wd) / K + 6, (w.yd + w.hd) / K + 6, w]);
+  const taken = [];
+  for (const w of wins) {
+    const t = texts.get(w) || '';
+    let want = null;
+    if (t && w.wd / K >= 90 && w.hd / K >= 40) {
+      if (!w.lab || w.lab.text !== t) { if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d'); measureCtx.font = NAME_FONT; }
+      const lw = w.lab && w.lab.text === t ? w.lab.el.__w : spacedWidth(measureCtx, t, NAME_SP) + 2 * 32 + 8, tw = lw - 72;
+      const x = w.xd / K, y = w.yd / K, ww = w.wd / K, hh = w.hd / K, g = geom(ww, hh, plateSide || 1);
+      if (ww >= tw * .6) {
+        const below = hh + Math.max(g.padB, PAD + 2) + 6, above = -g.padT - NAME_H - 2;
+        const cands = [[ww / 2 - lw / 2, below], [ww / 2 - lw / 2, above], [0, below], [ww - lw, below], [0, above], [ww - lw, above]];
+        const ok = ([ox, oy]) => { const bx = [x + ox + 30, y + oy + 4, x + ox + lw - 30, y + oy + NAME_H - 3];
+          if (bx[0] < 8 || bx[1] < 30 || bx[2] > SW - 8 || bx[3] > SH - 6) return false;
+          for (const b of blocks) if (b[4] !== w && overlap(bx, b)) return false;
+          for (const b of taken) if (overlap(bx, b)) return false;
+          for (const k of KEYS) if (k.shown && k.box && overlap(bx, k.box)) return false;
+          return true; };
+        const cur = w.lab && w.lab.text === t && w.lab.off ? w.lab.off : null;
+        want = cur && cands.some(c => c[0] === cur[0] && c[1] === cur[1]) && ok(cur) ? cur : cands.find(ok) || null;
+        if (want) taken.push([x + want[0], y + want[1], x + want[0] + lw, y + want[1] + NAME_H]);
+      }
+    }
+    setName(w, t, want);
+  }
+}
+function setName(w, t, off) {
+  const lab = w.lab, same = lab && lab.text === t && off && lab.off && lab.off[0] === off[0] && lab.off[1] === off[1];
+  if (!same) {
+    if (lab) { const el = lab.el; el.classList.add('fast'); el.style.opacity = 0; w.dying.push({ el, off: lab.off }); setTimeout(() => { el.remove(); w.dying = w.dying.filter(d => d.el !== el); }, 400); w.lab = null; }
+    if (t && off) { const el = nameCanvas(t); $('names').appendChild(el); w.lab = { el, text: t, off }; placeName(w, w.lab); fadeIn(el, 'fast'); }
+  }
+  if (w.lab) placeName(w, w.lab);
+  for (const d of w.dying) placeName(w, d);
+}
+function placeName(w, lab) { place(lab.el, w.xd + Math.round(lab.off[0] * K), w.yd + Math.round(lab.off[1] * K)); }
+
+/* ---------- the cartouche (SELENOGRAPHIA, the key Moon) and the scale of miles: in free space on the main display ---------- */
+const KEYS = [];
+function makeKeys() {
+  for (const k of KEYS) k.el.remove(); KEYS.length = 0;
+  if (!isMain()) return;
+  KEYS.push({ id: 'cart', w: 346, h: 82, el: null, at: null, shown: false, box: null,
+    cands: () => [[SW - 346 - 48, 46], [48, 46], [(SW - 346) / 2, 46], [SW - 346 - 48, SH - 72 - 96], [48, SH - 72 - 96], [SW * .28 - 173, 46], [SW * .72 - 173, 46], [SW - 346 - 48, SH * .42]] });
+  KEYS.push({ id: 'scale', w: 216, h: 48, el: null, at: null, shown: false, box: null,
+    cands: () => [[44, SH - 44 - 52], [SW - 216 - 44, SH - 44 - 52], [44, 52], [SW - 216 - 44, 130], [SW / 2 - 108, SH - 44 - 52], [44, SH * .5]] });
+  drawKeys();
+}
+let keyLit = -1;
+function drawKeys() {
+  for (const k of KEYS) {
+    const c = devCanvas(null, Math.ceil(k.w * K), Math.ceil(k.h * K), 'moving'), x = c.getContext('2d'); x.setTransform(K, 0, 0, K, 0, 0);
+    if (k.id === 'cart') drawCartouche(x); else drawScale(x);
+    c.style.opacity = 0; c.classList.add('fade'); $('keys').appendChild(c);
+    if (k.el) { const o = k.el; if (k.at) place(c, Math.round(k.at[0] * K), Math.round(k.at[1] * K)); if (k.shown) { void c.offsetWidth; c.style.opacity = 1; } setTimeout(() => o.remove(), 950); o.style.opacity = 0; }
+    k.el = c;
+  }
+}
+function keyMoonCheck() { const l = lightAt(phaseNow()); if (Math.abs(l.lit - keyLit) * 48 * K >= .5 || (keyLit < 0)) drawKeys(); }
+function hatchIn(x, path, b, ang, pitch, lw, a) {   // engraved hatching inside a path (pitch at least 3 device pixels)
+  x.save(); x.clip(path); x.strokeStyle = `rgba(${INK},${a})`; x.lineWidth = lw; x.beginPath();
+  const p = Math.max(pitch, 3.2 / K), h = b[3] - b[1] + 20;
+  for (let i = Math.floor((b[0] - h - 10) / p); i * p < b[2] + h + 10; i++) { const s = i * p + (hash(i, 3, 91) - .5) * .2 * p; x.moveTo(s, b[1] - 10); x.lineTo(s + h * ang, b[3] + 10); }
+  x.stroke(); x.restore();
+}
+function drawCartouche(x) {
+  const l = lightAt(phaseNow()); keyLit = l.lit;
+  const kx = 2, ky = 4;
+  x.fillStyle = `rgba(${PAPER},.96)`; x.strokeStyle = `rgb(${INK})`; x.lineWidth = 1;
+  x.beginPath(); x.moveTo(kx, ky); x.lineTo(kx + 250, ky); x.lineTo(kx + 236, ky + 17); x.lineTo(kx + 250, ky + 34); x.lineTo(kx, ky + 34); x.lineTo(kx + 14, ky + 17); x.closePath(); x.fill(); x.stroke();
+  x.beginPath(); x.moveTo(kx + 9, ky + 4); x.lineTo(kx + 241, ky + 4); x.moveTo(kx + 9, ky + 30); x.lineTo(kx + 241, ky + 30); x.lineWidth = Math.max(.4, .7 / K); x.stroke();
+  x.fillStyle = `rgb(${INK})`; x.font = `600 15px ${SERIF}`; x.textBaseline = 'alphabetic'; drawSpaced(x, 'SELENOGRAPHIA', kx + 125, ky + 23, 5, 'fill');
+  x.font = `italic 12px ${SERIF}`; x.textAlign = 'center';
+  const sub = 'Tab. XII. — Regio Copernici et circumjacentes.';
+  const sw = x.measureText(sub).width; knockout(x, kx + 125 - sw / 2 - 2, ky + 54 - 10, kx + 125 + sw / 2 + 2, ky + 54 + 3, 4);
+  x.lineJoin = 'round'; x.lineWidth = 2; x.strokeStyle = `rgba(${PAPER},.9)`; x.strokeText(sub, kx + 125, ky + 54); x.fillText(sub, kx + 125, ky + 54);
+  // the key Moon: tonight's phase, lit on the same side as the plate (a telescope's view), the plate's place marked
+  const mcx = kx + 304, mcy = ky + 27, mr = 24, moon = new Path2D(); moon.arc(mcx, mcy, mr, 0, TAU);
+  x.fillStyle = `rgb(${PAPER})`; x.fill(moon);
+  const bb = [mcx - mr, mcy - mr, mcx + mr, mcy + mr]; hatchIn(x, moon, bb, .36, 1.7, Math.max(.5, 1.05 / K), .9); hatchIn(x, moon, bb, -.9, 2.1, Math.max(.5, 1.05 / K), .6);
+  x.save(); x.clip(moon); x.fillStyle = `rgb(${PAPER})`; x.beginPath();
+  const f = clamp(l.lit, 0, 1), rx = Math.abs(1 - 2 * f) * mr, s = l.side;   // the lit limb on the sun's side
+  if (f > .002) {
+    x.arc(mcx, mcy, mr, -Math.PI / 2, Math.PI / 2, s > 0);                         // the sun's half, limb to limb
+    x.ellipse(mcx, mcy, Math.max(.01, rx), mr, 0, Math.PI / 2, -Math.PI / 2, (f >= .5) === (s > 0));
+    x.closePath(); x.fill();
+  }
+  x.restore();
+  x.strokeStyle = `rgb(${INK})`; x.lineWidth = .9; x.stroke(moon);
+  x.lineWidth = Math.max(.6, 1 / K); x.strokeRect(mcx - 9.5, mcy - 6.5, 8, 6);
+  // the Moon's age, below it
+  const age = Math.round(l.p * SYN), ROM = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX', 'XXI', 'XXII', 'XXIII', 'XXIV', 'XXV', 'XXVI', 'XXVII', 'XXVIII', 'XXIX', 'XXX'];
+  const cap = age === 0 || age >= 30 ? 'Luna nova' : Math.abs(l.p - .5) < DAY * .75 ? 'Luna plena' : `Luna ${l.waxing ? 'cresc.' : 'decresc.'} d. ${ROM[age]}`;
+  x.font = `italic 10px ${SERIF}`; x.textAlign = 'center'; const cw = x.measureText(cap).width; knockout(x, mcx - cw / 2 - 2, mcy + mr + 5, mcx + cw / 2 + 2, mcy + mr + 15.5, 4);
+  x.lineWidth = 2; x.strokeStyle = `rgba(${PAPER},.9)`; x.strokeText(cap, mcx, mcy + mr + 13); x.fillStyle = `rgb(${INK})`; x.fillText(cap, mcx, mcy + mr + 13);
+  x.textAlign = 'left';
+}
+function drawScale(x) {
+  const sx0 = 8, sy0 = 24, lw = Math.max(1, Math.round(.8 * K)) / K, o = (Math.round(.8 * K) & 1) ? .5 / K : 0;
+  knockout(x, 6, 12, 210, 40, 6, .9);
+  x.strokeStyle = `rgb(${INK})`; x.lineWidth = lw; x.strokeRect(sx0 + o, sy0 + o, 200, 5);
+  x.fillStyle = `rgb(${INK})`; for (let k = 0; k < 4; k += 2) x.fillRect(sx0 + k * 50, sy0, 50, 5);
+  x.font = `10px ${SERIF}`; x.textAlign = 'center'; ['0', '7', '14', '21', '28'].forEach((s, k) => x.fillText(s, sx0 + k * 50, sy0 + 17));
+  x.font = `italic 10.5px ${SERIF}`; x.fillText('English Miles', sx0 + 100, sy0 - 6); x.textAlign = 'left';
+}
+// the windows' plateaus and names: what the keys keep clear of
+function obstacles() {
+  const out = [];
+  for (const w of wins) if (shows(w)) out.push([w.xd / K - 40, w.yd / K - 30, (w.xd + w.wd) / K + 40, (w.yd + w.hd) / K + 22]);
+  for (const w of wins) if (w.lab) { const x = (w.xd / K) + w.lab.off[0], y = (w.yd / K) + w.lab.off[1]; out.push([x, y, x + w.lab.el.__w, y + NAME_H]); }
+  return out;
+}
+function layoutKeys(live) {
+  if (!KEYS.length) return;
+  const obs = obstacles(), placed = [];
+  for (const k of KEYS) {
+    const free = ([ax, ay]) => { const b = [ax, ay, ax + k.w, ay + k.h]; if (ax < 20 || ay < 26 || b[2] > SW - 20 || b[3] > SH - 20) return false; return !obs.some(o => overlap(b, o)) && !placed.some(o => overlap(b, o)); };
+    if (live) {   // a window dragged over it: it gives way at once, and finds a new place once the drag is over
+      if (k.shown && !free(k.at)) { k.shown = false; k.el.style.opacity = 0; }
+      if (k.shown) placed.push(k.box);
+      continue;
+    }
+    const want = k.at && free(k.at) ? k.at : k.cands().map(c => [Math.round(c[0]), Math.round(c[1])]).find(free) || null;
+    if (!want) { if (k.shown) { k.shown = false; k.el.style.opacity = 0; } k.box = null; continue; }
+    k.box = [want[0], want[1], want[0] + k.w, want[1] + k.h]; placed.push(k.box);
+    const moved = !k.at || want[0] !== k.at[0] || want[1] !== k.at[1];
+    if (!moved) { if (!k.shown) { k.shown = true; k.el.style.opacity = 1; } continue; }
+    // somewhere else: out where it was (if it showed), then in at its new place
+    const go = () => { k.at = want; place(k.el, Math.round(want[0] * K), Math.round(want[1] * K)); k.shown = true; void k.el.offsetWidth; k.el.style.opacity = 1; };
+    if (k.shown && k.at) { k.shown = false; k.el.style.opacity = 0; clearTimeout(k.t); k.t = setTimeout(() => { if (k.box && k.box[0] === want[0] && k.box[1] === want[1]) go(); }, 900); }
+    else { k.at = want; place(k.el, Math.round(want[0] * K), Math.round(want[1] * K)); k.shown = true; k.el.style.opacity = 1; }
+  }
+}
+
+/* ---------- meteors: rare; a streak and a puff, then a small fresh crater that stays ---------- */
+const FRESH = [];
+const freshKey = () => 'moonFresh:' + seed;
+function drawFresh(f, swap) {
+  const side = plateSide || lightAt(phaseNow()).side, R = f.r * 3.8 + 4, size = Math.ceil(2 * R * K);
+  const c = devCanvas(null, size, size, 'moving'), x = c.getContext('2d'); x.setTransform(K, 0, 0, K, R * K, R * K); f.side = side;
+  const SUN = [-side * Math.cos(SUN_A), -Math.sin(SUN_A)], far = Math.atan2(-SUN[1], -SUN[0]);
+  // the shadow: inside the crater, outside the same circle moved away from the sun (a crescent under the sunward wall)
+  x.save(); x.beginPath(); x.arc(0, 0, f.r, 0, TAU); x.clip(); x.beginPath(); x.rect(-3 * f.r, -3 * f.r, 6 * f.r, 6 * f.r); x.arc(-SUN[0] * f.r * .55, -SUN[1] * f.r * .55, f.r, 0, TAU); x.clip('evenodd');
+  x.strokeStyle = `rgba(${INK},.85)`; x.lineWidth = Math.max(.5, 1.05 / K); x.beginPath(); const pp = Math.max(1.3, 3.2 / K);
+  for (let q = -2 * f.r - 4; q < 2 * f.r + 4; q += pp) { x.moveTo(q, -f.r - 2); x.lineTo(q + side * (2 * f.r + 4) * .36, f.r + 2); } x.stroke(); x.restore();
+  x.strokeStyle = `rgba(${INK},.75)`; x.lineWidth = Math.max(.6, 1 / K); x.beginPath(); x.arc(0, 0, f.r, far - 1.3, far + 1.3); x.stroke();
+  let s = f.seed >>> 0; const RR = () => (s = Math.imul(s ^ (s >>> 15), 2246822519) + 0x6D2B79F5 >>> 0) / 4294967296;
+  x.strokeStyle = `rgba(${INK},.55)`; x.lineWidth = Math.max(.45, .9 / K); x.beginPath();
+  for (let q = 0; q < 11; q++) { const a = RR() * TAU, r0 = f.r * 1.25, r1 = f.r * (1.9 + RR() * 1.6); x.moveTo(Math.cos(a) * r0, Math.sin(a) * r0); x.lineTo(Math.cos(a) * r1, Math.sin(a) * r1); }
+  x.stroke();
+  $('fresh').appendChild(c); place(c, Math.round((f.x - OX - R) * K), Math.round((f.y - OY - R) * K));
+  if (f.el) { const o = f.el; if (swap) { fadeIn(c); setTimeout(() => o.remove(), 950); } else o.remove(); }
+  f.el = c; return c;
+}
+function addFresh(f, animate) {
+  if (FRESH.some(g => Math.hypot(g.x - f.x, g.y - f.y) < 1)) return;
+  FRESH.push(f); const c = drawFresh(f); if (animate) { c.style.opacity = 0; c.classList.add('fade'); }
+  try { sessionStorage.setItem(freshKey(), JSON.stringify(FRESH.map(g => [g.x, g.y, g.r, g.seed]))); } catch (_) { }
+  return c;
+}
+function loadFresh() {
+  for (const f of FRESH) if (f.el) f.el.remove(); FRESH.length = 0;
+  try { for (const [x, y, r, s] of JSON.parse(sessionStorage.getItem(freshKey()) || '[]')) { const f = { x, y, r, seed: s }; FRESH.push(f); drawFresh(f); } } catch (_) { }
+}
+// the schedule is the same on every display (the wall clock, the seed): one meteor, wherever it falls
+const SLOT = +(Q.get('meteorEvery') || 900);
+function meteorIn(slot) {
+  const h = hash(slot, 11, seed | 0); if (h > .42 && !Q.has('meteorEvery')) return null;
+  const fr = Span.frames(), x = 70 + hash(slot, 12, seed | 0) * Math.max(1, UW - 140), y = 70 + hash(slot, 13, seed | 0) * Math.max(1, UH - 140);
+  if (!fr.some(([fx, fy, fw, fh]) => x > fx + 60 && y > fy + 60 && x < fx + fw - 60 && y < fy + fh - 60)) return null;
+  return { at: (slot + hash(slot, 14, seed | 0)) * SLOT * 1000, x, y, r: 3 + hash(slot, 15, seed | 0) * 3.5, seed: (hash(slot, 16, seed | 0) * 4294967296) >>> 0, dir: hash(slot, 17, seed | 0) };
+}
+let meteorTimer = 0, bootAt = Date.now();
+function scheduleMeteor() {
+  clearTimeout(meteorTimer); if (paused || seed == null) return;
+  const now = Date.now(); let slot = Math.floor(now / (SLOT * 1000));
+  for (let i = 0; i < 400; i++, slot++) { const mt = meteorIn(slot); if (mt && mt.at > now) { meteorTimer = setTimeout(() => { strike(mt); scheduleMeteor(); }, Math.min(mt.at - now, 2 ** 31 - 1)); return; } }
+}
+function freeAt(x, y, r) {   // (local points) clear of every window, name and key
+  if (x < 30 || y < 30 || x > SW - 30 || y > SH - 30) return false;
+  const b = [x - r, y - r, x + r, y + r];
+  for (const w of wins) if (overlap(b, [w.xd / K - 40, w.yd / K - 40, (w.xd + w.wd) / K + 40, (w.yd + w.hd) / K + 40])) return false;
+  for (const k of KEYS) if (k.box && overlap(b, k.box)) return false;
+  return true;
+}
+function strike(mt) {
+  const lx = mt.x - OX, ly = mt.y - OY;
+  if (paused || lx < 0 || ly < 0 || lx > SW || ly > SH || !freeAt(lx, ly, mt.r * 4)) return;
+  const l = lightAt(phaseNow()), dark = nightAt(l, mt.x, mt.y) > 0;
+  const f = { x: mt.x, y: mt.y, r: mt.r, seed: mt.seed }, crater = addFresh(f, true);
+  // the streak comes in from above, left or right
+  const ang = (mt.dir < .5 ? .45 + mt.dir * .7 : Math.PI - .45 - (mt.dir - .5) * .7), dx = Math.cos(ang), dy = Math.sin(ang), RUN = 150, TAIL = 80;
+  const bx0 = Math.min(lx, lx - dx * (RUN + TAIL)) - 30, by0 = ly - dy * (RUN + TAIL) - 30, bx1 = Math.max(lx, lx - dx * (RUN + TAIL)) + 30, by1 = ly + 30;
+  const c = devCanvas($('sky'), Math.ceil((bx1 - bx0) * K), Math.ceil((by1 - by0) * K)); place(c, Math.round(bx0 * K), Math.round(by0 * K));
+  const x = c.getContext('2d'), col = dark ? '244,237,219' : INK, t0 = performance.now();
+  const frame = now => {
+    const t = (now - t0) / 1000; if (window.__twSettle) window.__twSettle(200);
+    x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height); x.setTransform(K, 0, 0, K, -bx0 * K, -by0 * K);
+    if (t < .45) { const k = t / .45, sx = lx - dx * RUN * (1 - k), sy = ly - dy * RUN * (1 - k), tx = sx - dx * TAIL, ty = sy - dy * TAIL;
+      const g = x.createLinearGradient(tx, ty, sx, sy); g.addColorStop(0, `rgba(${col},0)`); g.addColorStop(1, `rgba(${col},.95)`);
+      x.strokeStyle = g; x.lineWidth = dark ? 1.6 : 1.2; x.lineCap = 'round'; x.beginPath(); x.moveTo(tx, ty); x.lineTo(sx, sy); x.stroke(); }
+    else { const age = t - .45; if (crater && crater.style.opacity !== '1') crater.style.opacity = 1;
+      if (age < 1.4) { x.fillStyle = `rgba(${col},${.65 * (1 - age / 1.4)})`; for (let q = 0; q < 18; q++) { const a = q / 18 * TAU + hash(q, 1, mt.seed) * .3, rr = mt.r * (1.3 + age * 3.2) * (.85 + .3 * hash(q, 2, mt.seed)); x.beginPath(); x.arc(lx + Math.cos(a) * rr, ly + Math.sin(a) * rr, .6, 0, TAU); x.fill(); } } }
+    if (t < 1.9 && !paused) requestAnimationFrame(frame); else { c.remove(); if (crater) crater.style.opacity = 1; }
+  };
+  requestAnimationFrame(frame);
+  ST.meteors = (ST.meteors || 0) + 1;
+}
+// back from a pause: the meteors that fell meanwhile left their craters
+function catchUp(since) {
+  const now = Date.now(); let slot = Math.floor(since / (SLOT * 1000));
+  for (let i = 0; i < 200 && slot * SLOT * 1000 < now; i++, slot++) { const mt = meteorIn(slot); if (!mt || mt.at <= since || mt.at > now) continue;
+    const lx = mt.x - OX, ly = mt.y - OY; if (lx >= 0 && ly >= 0 && lx <= SW && ly <= SH && freeAt(lx, ly, mt.r * 4)) addFresh({ x: mt.x, y: mt.y, r: mt.r, seed: mt.seed }, false); }
+}
+
+/* ---------- size, displays, messages ---------- */
+let started = false, pausedAt = 0;
+function rebuild() {
+  measure();
+  for (const w of wins) w.rk = '';
+  if (lastWinMsg) onWindows(lastWinMsg); else layoutWindows(false);
+  makeKeys(); layoutKeys(false);
+  for (const f of FRESH) drawFresh(f);
+  requestPlate(); if (plateSide) requestNight();
+}
+function start() {
+  if (started || seed == null) return; started = true;
+  measure(); loadFresh(); makeKeys(); requestPlate(true); startTimers(); scheduleMeteor();
+  if (lastWinMsg) onWindows(lastWinMsg); else layoutWindows(false);
+  if (Q.has('meteor')) setTimeout(() => forceMeteor(), +(Q.get('meteor')) > 10 ? +Q.get('meteor') : 2500);
+}
+function forceMeteor(px, py) {   // (tests) a meteor now, at a free spot on this display
+  let x = px, y = py;
+  if (x == null) { for (let i = 0; i < 60; i++) { const tx = 80 + hash(i, 21, Date.now() / 1000 | 0) * (SW - 160), ty = 80 + hash(i, 22, Date.now() / 1000 | 0) * (SH - 160); if (freeAt(tx, ty, 20)) { x = tx; y = ty; break; } } }
+  if (x == null) return;
+  strike({ x: x + OX, y: y + OY, r: 4.5, seed: (Math.random() * 4294967296) >>> 0, dir: Math.random() });
+}
+let rz = 0;
+addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (started) rebuild(); }, 250); });
+let deskKey = '';
+const handle = m => {
+  if (m.t === 'pause') { const v = !!m.v; if (v === paused) return; paused = v; Span.paused(paused);
+    if (paused) { pausedAt = Date.now(); clearInterval(tick); clearTimeout(meteorTimer); }
+    else if (started) { catchUp(pausedAt); startTimers(); scheduleMeteor(); lightCheck(); }
+    return; }
+  if (m.t === 'desk') { const k = [m.x, m.y, m.w, m.h, m.uw, m.uh, JSON.stringify(m.fr || [])].join('|'); if (k === deskKey) return; deskKey = k;
+    Span.desk(m); if (started) rebuild(); else measure(); return; }
+  if (m.t === 'me') { const s = m.seed >>> 0; if (s === seed) return; const had = seed != null; seed = s; if (!had) start(); else { loadFresh(); requestPlate(); } return; }
+  if (m.t === 'windows') { onWindows(m); return; }
+  if (m.t === 'dicons') { const P2 = 12; deskIc = (m.c || m.r || []).filter(([l, t, r, b]) => r - l > 2 && b - t > 2).map(([l, t, r, b]) => [Math.round(l - P2 * K), Math.round(t - P2 * K), Math.round(r + P2 * K), Math.round(b + P2 * K)]); if (lastWinMsg) onWindows(lastWinMsg); else onWindows({ r: [] }); return; }
+  if (m.t === 'phase') { phaseOverride = m.v == null ? null : clamp(+m.v, 0, .99999); if (started) { const l = lightAt(phaseNow()); if (l.side !== plateSide) requestPlate(); else requestNight(); drawKeys(); } return; }
+  if (m.t === 'meteor') { if (started) forceMeteor(m.x, m.y); return; }
+};
+const host = window.chrome && window.chrome.webview;
+if (host) { host.addEventListener('message', ev => handle(JSON.parse(ev.data))); host.postMessage('ready'); host.postMessage('nocursor'); }
+else {   // opened in a plain browser: a demo desk
+  handle({ t: 'me', seed: 42 });
+  const k = devicePixelRatio || 1, R = (x, y, w, h) => [Math.round(x * k), Math.round(y * k), Math.round((x + w) * k), Math.round((y + h) * k)];
+  handle({ t: 'windows', r: [R(innerWidth * .12, innerHeight * .16, 520, 330), R(innerWidth * .58, innerHeight * .5, 380, 260)], n: ['Safari', 'Notes'], sm: [0, 0] });
+}
+window.__moon = { handle, lightAt, phaseNow, ST };
+window.__dbg = () => { const l = lightAt(phaseNow()); return `phase=${l.p.toFixed(3)} side=${l.side} X0=${l.X0 | 0} lit=${l.lit.toFixed(2)} plate=${ST.plateMs}ms [${ST.split}] night=${ST.nightMs}ms plates=${ST.plates} nights=${ST.nights} wins=${wins.length} names=${wins.filter(w => w.lab).map(w => w.lab.text).join('/')} fresh=${FRESH.length} keys=${KEYS.map(k => k.id + ':' + (k.at ? k.at.join(',') : '-') + (k.shown ? '' : '(hidden)')).join(' ')}`; };
+</script>
+</body>
+</html>
