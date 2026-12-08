@@ -34,8 +34,8 @@ function rng(seed) { let a = seed >>> 0; return () => { a = a + 0x6D2B79F5 | 0; 
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 // the terminator's own raggedness, in land points (the page works out the same: a plateau's night rim follows it)
-const TN_AMP = 40, TN_SCALE = 44;
-const tnoise = (lx, ly, S) => TN_AMP * 2 * (fbm(lx / TN_SCALE, ly / TN_SCALE, 3, (S + 515) | 0) - .5) + 110 * (fbm(lx / 260, ly / 260, 2, (S + 525) | 0) - .5) + 30 * (fbm(lx / 15, ly / 15, 2, (S + 535) | 0) - .5);
+const TN_AMP = 60, TN_SCALE = 44;
+const tnoise = (lx, ly, S) => TN_AMP * 2 * (fbm(lx / TN_SCALE, ly / TN_SCALE, 3, (S + 515) | 0) - .5) + 110 * (fbm(lx / 260, ly / 260, 2, (S + 525) | 0) - .5) + 70 * (fbm(lx / 15, ly / 15, 2, (S + 535) | 0) - .5) + 90 * (fbm(lx / 34, ly / 34, 2, (S + 545) | 0) - .5);
 
 /* ---------- the world, in land coordinates ----------
    Procedural craters by fixed land cells, each seeded with a 2D hash of (cell, seed); a candidate gives way to a bigger
@@ -57,7 +57,7 @@ function cellsFor(m) {
     // the real maria (flat-topped swells round their centres), with noise for ragged shores; above MARE_T is mare
     const maria = (m.maria || []).map(([lam, phi, rad, st]) => [lam * deg, m.y0 + (m.phi0 - phi) * deg, 1 / (rad * deg * st), 1 / (rad * deg)]);
     const raw = (x, y) => { const wx = x + 110 * (fbm(x / 330 + 3, y / 330 + 1, 2, sW) - .47), wy = y + 110 * (fbm(x / 330 + 7, y / 330 + 5, 2, sV) - .47);
-      const vx = x + 90 * (fbm(x / 170 + 21, y / 170 + 6, 2, sV) - .47), vy = y + 90 * (fbm(x / 170 + 2, y / 170 + 17, 2, sW) - .47);   // (the maria's own warp: bays and capes)
+      const vx = x + 90 * (fbm(x / 170 + 21, y / 170 + 6, 2, sV) - .47) + 55 * (fbm(x / 55 + 9, y / 55 + 3, 2, sW) - .47), vy = y + 90 * (fbm(x / 170 + 2, y / 170 + 17, 2, sW) - .47) + 55 * (fbm(x / 55 + 1, y / 55 + 13, 2, sV) - .47);   // (the maria's own warp: bays and capes)
       const ux = vx + 240 * (fbm(x / 520 + 11, y / 520 + 2, 2, sW) - .47), uy = vy + 240 * (fbm(x / 520 + 4, y / 520 + 9, 2, sV) - .47);
       let g = 0;
       for (const [mx, my, ix, iy] of maria) { const dx = (ux - mx) * ix, dy = (uy - my) * iy, d2 = dx * dx + dy * dy; if (d2 < 3) { const e = Math.exp(-d2 * d2); if (e > g) g = e; } }
@@ -526,14 +526,14 @@ function shadeRow(P, d, py, ry, rowOut) {
       if (es < .002) ink = NT[((u - U0) * 16 + .5) | 0];
       else { const w0 = wNight * (1 + .9 * es); ink = covF(FD, u, w0 < wMax ? w0 : wMax) * .96; }
       const lit = 1 - sh[idx] / 255;   // (a rim catching first light past the terminator: engraved light, fine lines and its relief)
-      if (lit > 0) { const e = covF(FD, u, wNight * .28) * .9, k = e + sa * .85 - e * sa * .85; ink = ink * (1 - lit) + lit * k; }
+      if (lit > 0) { const e = covF(FD, u, wNight * .5) * .92, k = e + sa * .85 - e * sa * .85; ink = ink * (1 - lit) + lit * k; }
     } else {
       const s = sh[idx] / 255 * (1 - A);
       if (s < 1) {
         // lit: the maria's ruling (ragged at the shore, broken by rays), the ground's stipple, the relief's hachures
         const lx = OX + (px + .5) / K + shift, ray = RM ? RM[idx] / 255 : 0, st = STP[((Y & 511) << 9) | (X & 511)] < stip;
         if (rule) { const mare = rawAt(T, lx, ly) - MARE_T + rag;
-          if (mare > 0) { if (!T.cover[gyy * T.GW + Math.min(T.GW - 1, Math.max(0, Math.round(lx - T.gx0)))]) ink = ruleA * (1 - ray); }
+          if (mare > 0) { const sf = smooth(0, .045, mare + (STP[((Y & 511) << 9) | ((X * 7) & 511)] - .5) * .03); if (sf > 0 && !T.cover[gyy * T.GW + Math.min(T.GW - 1, Math.max(0, Math.round(lx - T.gx0)))]) ink = ruleA * sf * (1 - ray); }
           else if (ray < .5 && st) ink = .4; }
         else if (ray < .5 && st && rawAt(T, lx, ly) - MARE_T + rag <= 0) ink = .4;   // (the highland's stipple)
         if (sa) { const k = sa * (1 - .3 * A) * (1 - .85 * ray); ink = ink + k - ink * k; }
@@ -543,9 +543,9 @@ function shadeRow(P, d, py, ry, rowOut) {
         // that casts it, crossed only where it's deepest (never a flat fill); a long tail well away from the
         // terminator dies away before it can read as a comet
         const tp = tip[idx] / 8, fb = bas[idx] / 32, dTv = dTpxF(P, px, py, OX + (px + .5) / K), far = dTv > 60 ? smooth(34, 62, fb) * smooth(60, 120, dTv) : 0;
-        let w = wNight * (.18 + .5 * smooth(0, 20, tp)) * (1 + .3 * sa); w += (wMax - w) * (1 - smooth(1, 6, fb)) * smooth(0, 2, tp);
+        let w = wNight * (.14 + .44 * smooth(0, 26, tp)) * (1 + .25 * sa); w += (wMax * .8 - w) * (1 - smooth(.8, 4.5, fb)) * smooth(0, 2, tp);
         let cv = covF(FD, u, w) * .96;
-        if (fb < 5 && tp > 6) { const xv = covXF(P, X, Y, PD * .34 * (1 - smooth(1.5, 5, fb))) * .8; cv = cv + xv - cv * xv; }
+        if (fb < 3.5 && tp > 8) { const xv = covXF(P, X, Y, PD * .26 * (1 - smooth(1, 3.5, fb))) * .65; cv = cv + xv - cv * xv; }
         cv *= s * (1 - far); ink = ink + cv - ink * cv; }
     }
     d[o] = r0 + (INK[0] - r0) * ink; d[o + 1] = g1 + (INK[1] - g1) * ink; d[o + 2] = b0 + (INK[2] - b0) * ink; d[o + 3] = 255;
@@ -578,7 +578,7 @@ function plate(m) {
   // earthshine lights it); a shadow's lines from a fine tip, swelling toward the crest that casts it
   const box = [OXd - 4, OYd - 4, OXd + DW + 4, OYd + DH + 4], PD = K >= 1.5 ? 4.6 : 5.2, dnx = Math.sin(DARK_A), dny = -Math.cos(DARK_A);
   const us = [box[0] * dnx + box[1] * dny, box[2] * dnx + box[1] * dny, box[0] * dnx + box[3] * dny, box[2] * dnx + box[3] * dny];
-  const FD = family(PD, S + 727, Math.min(...us), Math.max(...us)), wNight = PD * .59, wMax = PD * .9; FD.ip = 1 / FD.p;
+  const FD = family(PD, S + 727, Math.min(...us), Math.max(...us)), wNight = PD * .53, wMax = PD * .9; FD.ip = 1 / FD.p;
   // (the night at its plain weight tabled by u, 1/16 px apart: most of the night is just that)
   const U0 = Math.min(...us) - 4, NU = Math.ceil((Math.max(...us) - U0 + 8) * 16) + 2, NT = new Float32Array(NU);
   for (let i = 0; i < NU; i++) NT[i] = covF(FD, U0 + i / 16, wNight) * .96;

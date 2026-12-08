@@ -223,7 +223,7 @@ function lightAt(p) {
   const waxing = p < .5, lit = (1 - Math.cos(TAU * p)) / 2, side = waxing !== SOUTH ? -1 : 1;   // side 1: the sun on the left
   const days = p * SYN, A = highSun(p), newness = 1 - smooth(DAY, 4 * DAY, Math.min(p, 1 - p));
   // the earthshine: the night's land shows by it on a young or old Moon, not near full
-  const earth = Math.max(1 - smooth(5, 10, days), smooth(SYN - 10, SYN - 5, days));
+  const earth = Math.max(.3, 1 - smooth(5, 10, days), smooth(SYN - 10, SYN - 5, days));   // (never quite gone: the plate shows the night's land faintly)
   if (!PL || PL.full !== (A > 0)) PL = choosePlace(p);
   const n = NAMED.find(q => q[0] === PL.region) || NAMED[0], c = side * Math.min(UH * .06, 90) * (2 * lit - 1), [ma0, mb0, ma1, mb1] = mainRect(), my = (mb0 + mb1) / 2;
   const lamT = waxing ? 90 - 360 * p : 270 - 360 * p, M = GLOW + 120, newish = days < 1 || days > SYN - 1;
@@ -250,7 +250,7 @@ function tnAt(l, wx, wy) {
   const S = seed >>> 0, gx0 = Math.floor(OX + l.shift - 80), gy0 = Math.floor(OY + l.shiftY - 80), lx = wx + l.shift, ly = wy + l.shiftY;
   if (!TNG || TNG.gx0 !== gx0 || TNG.gy0 !== gy0 || TNG.S !== S) { const nx = Math.ceil((SW + 160) / 6) + 3, ny = Math.ceil((SH + 160) / 6) + 3; TNG = { gx0, gy0, S, nx, ny, v: new Float32Array(nx * ny).fill(NaN) }; }
   const G = TNG, fx = clamp((lx - gx0) / 6, 0, G.nx - 1.001), fy = clamp((ly - gy0) / 6, 0, G.ny - 1.001), i = fx | 0, j = fy | 0, tx = fx - i, ty = fy - j;
-  const node = (a, b) => { const k = b * G.nx + a; let v = G.v[k]; if (v !== v) { const X = gx0 + a * 6, Y = gy0 + b * 6; v = G.v[k] = 80 * (wfbm(X / 44, Y / 44, 3, (S + 515) | 0) - .5) + 110 * (wfbm(X / 260, Y / 260, 2, (S + 525) | 0) - .5) + 30 * (wfbm(X / 15, Y / 15, 2, (S + 535) | 0) - .5); } return v; };
+  const node = (a, b) => { const k = b * G.nx + a; let v = G.v[k]; if (v !== v) { const X = gx0 + a * 6, Y = gy0 + b * 6; v = G.v[k] = 120 * (wfbm(X / 44, Y / 44, 3, (S + 515) | 0) - .5) + 110 * (wfbm(X / 260, Y / 260, 2, (S + 525) | 0) - .5) + 70 * (wfbm(X / 15, Y / 15, 2, (S + 535) | 0) - .5) + 90 * (wfbm(X / 34, Y / 34, 2, (S + 545) | 0) - .5); } return v; };
   return (node(i, j) * (1 - tx) + node(i + 1, j) * tx) * (1 - ty) + (node(i, j + 1) * (1 - tx) + node(i + 1, j + 1) * tx) * ty;
 }
 // is this display's device pixel (xd, yd) in the plate's night? (null: no plate yet)
@@ -421,7 +421,7 @@ function nightBox(x, b) {
   for (let k = Math.floor((u0 * K + c0) / PD) - 1; k <= Math.ceil((u1 * K + c0) / PD) + 1; k++) {
     const u = (k * PD + (whash(k, 1, sd) - .5) * .2 * PD - c0) / K, px = nx * u + dx * ct, py = ny * u + dy * ct;
     x.moveTo(px - dx * L, py - dy * L); x.lineTo(px + dx * L, py + dy * L); }
-  x.strokeStyle = `rgba(${INK},.96)`; x.lineWidth = PD * .59 / K; x.lineCap = 'butt'; x.stroke();
+  x.strokeStyle = `rgba(${INK},.96)`; x.lineWidth = PD * .53 / K; x.lineCap = 'butt'; x.stroke();
 }
 function drawPlateau(x, w, h, side, g, b, part, light) {
   const { s } = g, kx = 1 / K, SUN = [-side * Math.cos(SUN_A), -Math.sin(SUN_A)];
@@ -429,7 +429,7 @@ function drawPlateau(x, w, h, side, g, b, part, light) {
   // the rim and the scarp beyond it: paper (the land's lines stop at the plateau's foot); where the plate's night reaches
   // it (past its ragged terminator), the night's own lines, running on from the plate's
   const SC = g.foot;
-  x.fillStyle = `rgb(${PAPER})`; x.beginPath(); x.roundRect(-SC, -SC, w + 2 * SC, h + 2 * SC, 3); x.fill();
+  x.fillStyle = `rgb(${PAPER})`; x.beginPath(); x.roundRect(-SC, -SC, w + 2 * SC, h + 2 * SC, 3); if (w > 40 && h > 40) x.rect(14, 14, w - 28, h - 28); x.fill('evenodd');
   if (light && light.dusk && NIGHT && DORG) {
     // (row by row, two device pixels a row: the runs of the plate's own night under the rim)
     const xa = Math.max(b[0], -SC), xb = Math.min(b[2], w + SC), ya = Math.max(b[1], -SC), yb = Math.min(b[3], h + SC), wxd = DORG[0] - Math.round(OX * K), wyd = DORG[1] - Math.round(OY * K);
@@ -566,7 +566,7 @@ function glide(now) {
 const shows = w => w.xd + w.wd > -60 * K && w.yd + w.hd > -60 * K && w.xd < SW * K + 60 * K && w.yd < SH * K + 60 * K;
 function layoutWindows(live, swap) {
   for (const w of wins) {
-    if (w.kind === 'card' || w.unnamed || !shows(w) || w.wd < 4 || w.hd < 4) { if (w.strips || w.shades) dropStrips(w); continue; }
+    if (w.kind === 'card' || w.kind === 'icons' || w.unnamed || !shows(w) || w.wd < 4 || w.hd < 4) { if (w.strips || w.shades) dropStrips(w); continue; }
     w.live = live; w.clip = clipFor(w); if (!live || !w.light) w.light = winLight(w);
     const side = plateSide || lightAt(phaseNow()).side, rk = rkOf(w, side);
     if (rk !== w.rk) { const a = w.rk ? w.rk.split(',') : null, b = rk.split(',');
@@ -608,7 +608,7 @@ function nameCanvas(text, onNight) {
   const lw = nameWidth(text), c = devCanvas(null, Math.ceil(lw * K), Math.ceil(NAME_H * K), 'moving'), x = c.getContext('2d');
   x.setTransform(K, 0, 0, K, 0, 0); x.font = NAME_FONT; x.textBaseline = 'alphabetic';
   if (onNight) tablet(x, 1, 1, lw - 2, NAME_H - 2);
-  else { x.lineJoin = 'round'; x.lineWidth = 5; x.strokeStyle = `rgb(${PAPER})`; drawSpaced(x, text, lw / 2, NAME_BASE, NAME_SP, 'stroke'); }
+  else { x.lineJoin = 'round'; x.lineCap = 'round'; x.strokeStyle = `rgb(${PAPER})`; for (const lwd of [9.5, 6]) { x.lineWidth = lwd; drawSpaced(x, text, lw / 2, NAME_BASE, NAME_SP, 'stroke'); } }
   x.fillStyle = `rgb(${INK})`; drawSpaced(x, text, lw / 2, NAME_BASE, NAME_SP, 'fill');
   c.__w = lw; c.__night = !!onNight; return c;
 }
@@ -616,9 +616,9 @@ const overlap = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[
 function layoutNames(live) {
   let again = false;
   // the labels each window would have: feature + genitive, and a letter for a second plateau of the same name
-  const named = wins.filter(w => (w.kind === 'win' || w.kind === 'icons') && shows(w));
+  const named = wins.filter(w => w.kind === 'win' && shows(w));
   const texts = new Map(), groups = new Map();
-  for (const w of named) { const g = w.kind === 'icons' ? '' : genitive(w.app), t = w.kind === 'icons' ? 'INSULAE' : g ? feature(w.wd / K, w.hd / K) + ' ' + g : 'TERRA INCOGNITA'; texts.set(w, t); if (!groups.has(t)) groups.set(t, []); groups.get(t).push(w); }
+  for (const w of named) { const g = genitive(w.app), t = g ? feature(w.wd / K, w.hd / K) + ' ' + g : 'TERRA INCOGNITA'; texts.set(w, t); if (!groups.has(t)) groups.set(t, []); groups.get(t).push(w); }
   for (const [t, ws] of groups) if (ws.length > 1) { ws.sort((a, b) => b.wd * b.hd - a.wd * a.hd || a.xd - b.xd); ws.forEach((w, i) => texts.set(w, t + (GREEK[i] || ''))); }
   // (another window and its plateau's rim: a name never runs over either)
   const side = plateSide || 1, blocks = wins.filter(w => shows(w)).map(w => { const g = w.kind === 'card' ? { padL: 6, padR: 6, padT: 6, padB: 6 } : geomW(w, side), m = v => Math.min(v, 14);
@@ -655,7 +655,7 @@ function layoutNames(live) {
     }
     setName(w, t, want);
     // a plateau with no name (no room for one round it, or its window mostly on another display) isn't drawn at all
-    if (!live && w.kind !== 'card') { const un = !want && !(w.lab && w.lab.text === t); if (un !== !!w.unnamed) { w.unnamed = un; again = true; } }
+    if (!live && w.kind === 'win') { const un = !want && !(w.lab && w.lab.text === t); if (un !== !!w.unnamed) { w.unnamed = un; again = true; } }
   }
   if (again) layoutWindows(false);
 }
@@ -671,7 +671,7 @@ function nameCands(w, lw) {
 // a name's whole box (local points), level or upright
 const labBox = (w, lab, lw) => { const x = w.xd / K + lab.off[0], y = w.yd / K + lab.off[1]; return lab.vert ? [x, y, x + NAME_H, y + lw] : [x, y, x + lw, y + NAME_H]; };
 function setName(w, t, want) {
-  const onNight = want ? nightShare(labBox(w, want, nameWidth(t))) > .3 : false;
+  const onNight = want ? nightShare(labBox(w, want, nameWidth(t))) > .06 : false;
   const lab = w.lab, same = lab && want && lab.text === t && lab.slot === want.slot && lab.el.__night === onNight;
   if (!same) {
     if (lab) { const el = lab.el; el.classList.add('fast'); el.style.opacity = 0; w.dying.push({ el, off: lab.off, vert: lab.vert }); setTimeout(() => { el.remove(); w.dying = w.dying.filter(d => d.el !== el); }, 400); w.lab = null; }
