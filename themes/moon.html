@@ -312,7 +312,7 @@ function match(rects) {
     for (const w of wins) { if (used.has(w) || w.kind !== r.kind) continue;
       const c = Math.abs(w.xd + w.wd / 2 - r.xd - r.wd / 2) + Math.abs(w.yd + w.hd / 2 - r.yd - r.hd / 2) + 2 * (Math.abs(w.wd - r.wd) + Math.abs(w.hd - r.hd)) + (w.app === r.app ? 0 : 1e5);
       if (c < bc) { bc = c; best = w; } }
-    if (best && bc < 1e5 + 600 * K && (best.app === r.app || bc < 1e5 + 200 * K)) { used.add(best); out.push(Object.assign(best, r)); }
+    if (best && bc < 1e5 + 600 * K && (best.app === r.app || bc < 1e5 + 200 * K)) { used.add(best); best.moved = best.xd !== r.xd || best.yd !== r.yd || best.wd !== r.wd || best.hd !== r.hd; out.push(Object.assign(best, r)); }
     else out.push(Object.assign({ strips: null, shades: null, rk: '', lab: null, dying: [] }, r));
   }
   for (const w of wins) if (!used.has(w)) dropWin(w);
@@ -388,7 +388,9 @@ function layoutNames(live) {
   const texts = new Map(), groups = new Map();
   for (const w of named) { const g = genitive(w.app); if (!g) { texts.set(w, ''); continue; } const t = feature(w.wd / K, w.hd / K) + ' ' + g; texts.set(w, t); if (!groups.has(t)) groups.set(t, []); groups.get(t).push(w); }
   for (const [t, ws] of groups) if (ws.length > 1) { ws.sort((a, b) => b.wd * b.hd - a.wd * a.hd || a.xd - b.xd); ws.forEach((w, i) => texts.set(w, t + (GREEK[i] || ''))); }
-  const blocks = wins.filter(w => shows(w)).map(w => [w.xd / K - 6, w.yd / K - 6, (w.xd + w.wd) / K + 6, (w.yd + w.hd) / K + 6, w]);
+  // (another window and its plateau's rim: a name never runs over either)
+  const side = plateSide || 1, blocks = wins.filter(w => shows(w)).map(w => { const g = w.kind === 'card' ? { padL: 6, padR: 6, padT: 6, padB: 6 } : geom(w.wd / K, w.hd / K, side), m = v => Math.min(v, 14);
+    return [w.xd / K - m(g.padL), w.yd / K - m(g.padT), (w.xd + w.wd) / K + m(g.padR), (w.yd + w.hd) / K + m(g.padB), w]; });
   const taken = [];
   for (const w of wins) {
     const t = texts.get(w) || '';
@@ -409,7 +411,9 @@ function layoutNames(live) {
           return true; };
         // the slot it has, while that still fits (a resize moves it along with the window; it doesn't hop about)
         const cur = w.lab && w.lab.text === t ? w.lab.slot : -1;
-        const slot = cur >= 0 && ok(cands[cur]) ? cur : cands.findIndex(ok);
+        // mid-drag a window that isn't moving keeps its name where it is, or lets it fade if covered; it finds a new
+        // place once the drag is over (names hopping about as a window sweeps past read as flicker)
+        const slot = cur >= 0 && ok(cands[cur]) ? cur : live && !w.moved ? -1 : cands.findIndex(ok);
         if (slot >= 0) { want = { slot, off: cands[slot] }; taken.push([x + want.off[0], y + want.off[1], x + want.off[0] + lw, y + want.off[1] + NAME_H]); }
       }
     }
