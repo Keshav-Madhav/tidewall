@@ -193,7 +193,8 @@ function choosePlace(p) {
   const dir = side < 0 ? 1 : -1, col = new Float64Array(G.nx); let tot = 0;
   for (let i = 0; i < G.nx; i++) { let c = 0; for (let j = 0; j < G.ny; j++) if (!G.occ[j * G.nx + i]) c++; col[i] = c; tot += c; }
   const xAt = f => { let acc = 0; for (let q = 0; q < G.nx; q++) { const i = dir > 0 ? q : G.nx - 1 - q; acc += col[i]; if (acc >= f * tot) return G.X0 + (dir > 0 ? i + 1 : i) * G.C; } return G.X0 + (dir > 0 ? G.nx : 0) * G.C; };
-  const xLo = xAt(.3), xMid = xAt(.38), xHi = xAt(.45);   // (xLo: the least night)
+  const [ma0, , ma1] = mainRect(), half = ma0 + (ma1 - ma0) * .5, capN = x => dir > 0 ? Math.min(x, half) : Math.max(x, half);   // (and never more than half the whole display in the night)
+  const xLo = capN(xAt(.3)), xMid = capN(xAt(.38)), xHi = capN(xAt(.45));   // (xLo: the least night)
   const iT = Math.round((xLo - G.X0) / G.C), F = (dir > 0 ? freeRect(G, Math.min(G.nx - 1, iT + 3), G.nx) : freeRect(G, 0, Math.max(1, iT - 3))) || [G.X0, G.Y0, G.X0 + G.nx * G.C, G.Y0 + G.ny * G.C];
   // the region: a named crater near the terminator that then lies in that open stretch, whole (or nearest it); a young
   // or old Moon's crater may sit right on the terminator, its rim just catching the light
@@ -249,9 +250,13 @@ function tnAt(l, wx, wy) {
   const S = seed >>> 0, gx0 = Math.floor(OX + l.shift - 80), gy0 = Math.floor(OY + l.shiftY - 80), lx = wx + l.shift, ly = wy + l.shiftY;
   if (!TNG || TNG.gx0 !== gx0 || TNG.gy0 !== gy0 || TNG.S !== S) { const nx = Math.ceil((SW + 160) / 6) + 3, ny = Math.ceil((SH + 160) / 6) + 3; TNG = { gx0, gy0, S, nx, ny, v: new Float32Array(nx * ny).fill(NaN) }; }
   const G = TNG, fx = clamp((lx - gx0) / 6, 0, G.nx - 1.001), fy = clamp((ly - gy0) / 6, 0, G.ny - 1.001), i = fx | 0, j = fy | 0, tx = fx - i, ty = fy - j;
-  const node = (a, b) => { const k = b * G.nx + a; let v = G.v[k]; if (v !== v) { const X = gx0 + a * 6, Y = gy0 + b * 6; v = G.v[k] = 80 * (wfbm(X / 44, Y / 44, 3, (S + 515) | 0) - .5) + 110 * (wfbm(X / 260, Y / 260, 2, (S + 525) | 0) - .5); } return v; };
+  const node = (a, b) => { const k = b * G.nx + a; let v = G.v[k]; if (v !== v) { const X = gx0 + a * 6, Y = gy0 + b * 6; v = G.v[k] = 80 * (wfbm(X / 44, Y / 44, 3, (S + 515) | 0) - .5) + 110 * (wfbm(X / 260, Y / 260, 2, (S + 525) | 0) - .5) + 30 * (wfbm(X / 15, Y / 15, 2, (S + 535) | 0) - .5); } return v; };
   return (node(i, j) * (1 - tx) + node(i + 1, j) * tx) * (1 - ty) + (node(i, j + 1) * (1 - tx) + node(i + 1, j + 1) * tx) * ty;
 }
+// is this display's device pixel (xd, yd) in the plate's night? (null: no plate yet)
+const nightPx = (xd, yd) => { if (!NIGHT) return null; const i = Math.floor(xd / 2), j = Math.floor(yd / 2); if (i < 0 || j < 0 || i >= NIGHT.w || j >= NIGHT.h) return null; return NIGHT.m[j * NIGHT.w + i] === 1; };
+// the share of a box (display points) that lies in the plate's night
+function nightShare(b) { if (!NIGHT) return 0; let n = 0, t = 0; for (let y = b[1]; y <= b[3]; y += 3) for (let x = b[0]; x <= b[2]; x += 3) { const v = nightPx(x * K, y * K); if (v === null) continue; t++; if (v) n++; } return t ? n / t : 0; }
 const dTland = (l, x, y) => dTof(l, x, y) + tnAt(l, x, y);
 
 /* ---------- the worker: the plate under tonight's light ---------- */
@@ -270,7 +275,7 @@ function retryLater() {
 }
 function restartWorker() { clearTimeout(watchT); plateBusy = false; plateNext = null; makeWorker(); retryLater(); }
 const send = m => { worker.postMessage(m); clearTimeout(watchT); watchT = setTimeout(() => { report('JSERR moon worker silent; starting it again'); restartWorker(); }, 30000); };
-let plateL = null, plateLReq = null;   // the light the plate on show was drawn for (and the one asked for last)
+let plateL = null, plateLReq = null, NIGHT = null;   // (NIGHT: where the plate on show has its night's lines, 2-device-px cells)   // the light the plate on show was drawn for (and the one asked for last)
 let plateGen = 0, plateKey = '', plateBusy = false, plateNext = null, plateSide = 0, plateShownAt = 0, plateAt = 0, CRATERS = [];
 let ST = { plateMs: 0, split: '', plates: 0 };
 // the plate is drawn again when the light has changed by a couple of device pixels at the terminator (minutes apart: the
@@ -293,7 +298,7 @@ function onWorker(e) {
   if (d.plate) {
     if (d.gen !== plateGen) { d.bitmap.close(); pump(); return; }    // superseded: a newer one is on its way
     workerFails = 0; fieldMs = d.ms; ST.plateMs = d.ms; ST.split = d.split; ST.plates++;
-    plateL = plateLReq; showPlate(d.bitmap, d.K); CRATERS = d.craters || []; if (wins.length) layoutWindows(false);   // (names keep off the craters now under them)
+    plateL = plateLReq; NIGHT = d.nightMask ? { m: d.nightMask, w: d.MW2, h: d.MH2, gen: d.gen } : null; showPlate(d.bitmap, d.K); CRATERS = d.craters || []; if (wins.length) layoutWindows(false);   // (names keep off the craters now under them)
     if (d.side !== plateSide) { plateSide = d.side; sunTurned(); }   // (the side it was drawn for, not the clock's)
     pump();
   }
@@ -384,8 +389,10 @@ function winLight(w) {
   const night = dT < -30;
   // any of it in the night (as the plate has the terminator, ragged): its rim takes the night's lines there
   const pad = SCARP + PAD + 4, xs = [OX + w.xd / K - pad, cx, OX + (w.xd + w.wd) / K + pad], ys = [OY + w.yd / K - pad, cy, OY + (w.yd + w.hd) / K + pad];
-  const dusk = l.A < .95 && xs.some(x => ys.some(y => dTland(l, x, y) < 0));
-  return { night, dusk, L: 0, l, tk: dusk ? [l.X0, l.c, l.shift, l.shiftY].map(v => Math.round(v)).join(':') : '' };
+  let dusk = l.A < .95 && xs.some(x => ys.some(y => dTland(l, x, y) < 0));
+  if (NIGHT) { dusk = false; const x0 = w.xd - pad * K, y0 = w.yd - pad * K, x1 = w.xd + w.wd + pad * K, y1 = w.yd + w.hd + pad * K;   // (the plate's own night, where it has drawn one)
+    for (let y = y0; y <= y1 && !dusk; y += 8) for (let x = x0; x <= x1; x += (y === y0 || y + 8 > y1) ? 8 : Math.max(8, x1 - x0)) if (nightPx(x, y)) { dusk = true; break; } }
+  return { night, dusk, L: 0, l, tk: dusk ? 'g' + (NIGHT ? NIGHT.gen : 0) : '' };
 }
 const lightKey = g => g ? (g.night ? 'n' : 'd') + g.L + g.tk : '-';
 function geom(w, h, side, L = 0) {
@@ -423,15 +430,14 @@ function drawPlateau(x, w, h, side, g, b, part, light) {
   // it (past its ragged terminator), the night's own lines, running on from the plate's
   const SC = g.foot;
   x.fillStyle = `rgb(${PAPER})`; x.beginPath(); x.roundRect(-SC, -SC, w + 2 * SC, h + 2 * SC, 3); x.fill();
-  if (light && light.dusk) {
-    const l = light.l, [wx, wy] = WORG || [0, 0], xa = Math.max(b[0], -SC), xb = Math.min(b[2], w + SC), ya = Math.max(b[1], -SC), yb = Math.min(b[3], h + SC), STEP = 4;
-    const night = new Path2D(); let any = false;
-    for (let y = ya; y < yb; y += 1) {   // (row by row: where the land under it is past the terminator)
-      let px = xa, pv = dTland(l, wx + px, wy + y + .5), start = pv < 0 ? xa : null;
-      for (let xx = xa + STEP; ; xx += STEP) { const x1 = Math.min(xx, xb), v = dTland(l, wx + x1, wy + y + .5);
-        if ((pv < 0) !== (v < 0)) { const xc = px + (x1 - px) * pv / (pv - v); if (v < 0) start = xc; else { night.rect(start, y, xc - start, 1); any = true; start = null; } }
-        px = x1; pv = v; if (x1 >= xb) break; }
-      if (start != null) { night.rect(start, y, xb - start, 1); any = true; }
+  if (light && light.dusk && NIGHT && DORG) {
+    // (row by row, two device pixels a row: the runs of the plate's own night under the rim)
+    const xa = Math.max(b[0], -SC), xb = Math.min(b[2], w + SC), ya = Math.max(b[1], -SC), yb = Math.min(b[3], h + SC), wxd = DORG[0] - Math.round(OX * K), wyd = DORG[1] - Math.round(OY * K);
+    const night = new Path2D(); let any = false; const c0 = Math.floor((wxd + xa * K) / 2), c1 = Math.ceil((wxd + xb * K) / 2);
+    for (let j = Math.floor((wyd + ya * K) / 2); j * 2 < wyd + yb * K; j++) {
+      if (j < 0 || j >= NIGHT.h) continue; let start = -1; const row = j * NIGHT.w, y = (j * 2 - wyd) / K;
+      for (let i = c0; i <= c1; i++) { const v = i >= 0 && i < NIGHT.w && i < c1 && NIGHT.m[row + i] === 1;
+        if (v && start < 0) start = i; else if (!v && start >= 0) { night.rect((start * 2 - wxd) / K, y, (i - start) * 2 / K, 2 / K); any = true; start = -1; } }
     }
     if (any) { x.save(); x.beginPath(); x.roundRect(-SC, -SC, w + 2 * SC, h + 2 * SC, 3); x.clip(); x.clip(night); nightBox(x, [xa, ya, xb, yb]); x.restore(); }
   }
@@ -442,8 +448,12 @@ function drawPlateau(x, w, h, side, g, b, part, light) {
   const heavy = new Path2D(), light2 = new Path2D(), o = PAD + 1.5;
   const edge = (x0, y0, x1, y1, nx, ny) => {
     const wgt = .25 + .75 * Math.max(0, -(nx * SUN[0] + ny * SUN[1])), n = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / 2.1)), sd = nx * 3 + ny * 7 + 60;
-    for (let j = 0; j <= n; j++) { if (wgt < .5 && hash(j, sd, 59) < .3) continue;   // (the lit scarps: lighter and a little sparser)
-      const v = (j + (hash(j, sd, 61) - .5) * .9) / n, px = x0 + (x1 - x0) * v, py = y0 + (y1 - y0) * v, len = (2.5 + 7.5 * Math.pow(hash(j, sd, 53), 1.4)) * s * (.6 + .4 * wgt);
+    const L = Math.hypot(x1 - x0, y1 - y0);
+    for (let j = 0; j <= n; j++) {
+      // (laid in loose groups, not a ruler's ticks: and the scarps facing the sun only a stroke here and there)
+      const v = (j + (hash(j, sd, 61) - .5) * .9) / n, gap = .5 + .5 * Math.sin(v * L / 23 + sd) * Math.sin(v * L / 9.7 + 2 * sd);
+      if (hash(j, sd, 59) > (wgt < .5 ? .3 : .8) * (.35 + gap)) continue;
+      const px = x0 + (x1 - x0) * v, py = y0 + (y1 - y0) * v, len = (1.5 + 8.5 * Math.pow(hash(j, sd, 53), 1.7)) * s * (.55 + .45 * wgt) * (.6 + .5 * gap);
       const tw = (hash(j, sd, 67) - .5) * .5, ex = nx - ny * tw, ey = ny + nx * tw, el = Math.hypot(ex, ey);   // (each a little askew, as a hand lays them)
       const ax = px + nx * o, ay = py + ny * o, bx = ax + ex / el * len, by = ay + ey / el * len;
       if (Math.max(ax, bx) < b[0] - 1 || Math.min(ax, bx) > b[2] + 1 || Math.max(ay, by) < b[1] - 1 || Math.min(ay, by) > b[3] + 1) continue;
@@ -459,7 +469,7 @@ function drawPlateau(x, w, h, side, g, b, part, light) {
 function stripRects(win, side) {
   const g = geomW(win, side), c = win.clip;
   const PL = Math.ceil(g.padL * K), PR = Math.ceil(g.padR * K), PT = Math.ceil(g.padT * K), PB = Math.ceil(g.padB * K);
-  const INx = Math.min(Math.round(14 * K), win.wd >> 1), INy = Math.min(Math.round(14 * K), win.hd >> 1);
+  const ic = win.kind === 'icons', INx = ic ? (win.wd + 1) >> 1 : Math.min(Math.round(14 * K), win.wd >> 1), INy = ic ? (win.hd + 1) >> 1 : Math.min(Math.round(14 * K), win.hd >> 1);   // (the icons' plateau: paper all over, its strips meeting in the middle)
   return [[-PL, -PT, win.wd + PR, INy], [-PL, win.hd - INy, win.wd + PR, win.hd + PB], [-PL, INy, INx, win.hd - INy], [win.wd - INx, INy, win.wd + PR, win.hd - INy]]
     .map(([x0, y0, x1, y1]) => [Math.max(x0, c[0]), Math.max(y0, c[1]), Math.min(x1, c[2]), Math.min(y1, c[3])]);
 }
@@ -586,22 +596,21 @@ function tablet(x, x0, y0, w, h) {
   x.strokeStyle = `rgba(${INK},.85)`; x.lineWidth = k1; x.strokeRect(x0 + o1, y0 + o1, w - 2 * o1, h - 2 * o1);
   x.strokeStyle = `rgba(${INK},.45)`; x.lineWidth = k2; x.strokeRect(x0 + 2 + o2, y0 + 2 + o2, w - 4 - 2 * o2, h - 4 - 2 * o2);
 }
-// a name's width: its letters (from the first's ink to the last's), the panel's margin, and the rule either side
-const NAME_RULE = 14;
+// a name's width: its letters (from the first's ink to the last's) and the cartouche's margin
+const NAME_RULE = 4;
 function nameWidth(text) {
   if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
   measureCtx.font = NAME_FONT; return Math.ceil(spacedWidth(measureCtx, text, NAME_SP) + 2 * NAME_PX + 2) + 2 * NAME_RULE;
 }
-// a name engraved on the plate: letterspaced capitals on a small panel of paper, a fine rule running behind it and out
-// either side (as an old map letters a feature)
-function nameCanvas(text) {
+// a name engraved on the plate: letterspaced capitals. On lit paper the letters alone, the engraving left uncut round
+// them for a hair; over the night a small drawn cartouche: paper ruled round twice, the letters on it
+function nameCanvas(text, onNight) {
   const lw = nameWidth(text), c = devCanvas(null, Math.ceil(lw * K), Math.ceil(NAME_H * K), 'moving'), x = c.getContext('2d');
   x.setTransform(K, 0, 0, K, 0, 0); x.font = NAME_FONT; x.textBaseline = 'alphabetic';
-  const ry = (Math.round(NAME_H * .5 * K) + .5) / K, pw = lw - 2 * NAME_RULE;
-  x.strokeStyle = `rgba(${INK},.75)`; x.lineWidth = 1 / K; x.beginPath(); x.moveTo(1, ry); x.lineTo(lw - 1, ry); x.stroke();
-  x.fillStyle = `rgb(${PAPER})`; x.fillRect(NAME_RULE, 1, pw, NAME_H - 2);
+  if (onNight) tablet(x, 1, 1, lw - 2, NAME_H - 2);
+  else { x.lineJoin = 'round'; x.lineWidth = 5; x.strokeStyle = `rgb(${PAPER})`; drawSpaced(x, text, lw / 2, NAME_BASE, NAME_SP, 'stroke'); }
   x.fillStyle = `rgb(${INK})`; drawSpaced(x, text, lw / 2, NAME_BASE, NAME_SP, 'fill');
-  c.__w = lw; return c;
+  c.__w = lw; c.__night = !!onNight; return c;
 }
 const overlap = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 function layoutNames(live) {
@@ -641,7 +650,7 @@ function layoutNames(live) {
       let slot = cur >= 0 && ok(cands[cur], 1) ? cur : -1;
       // (centred below or above, else slid along that edge, keeping clear of the craters; upright beside it only if none
       // of those will do; over a crater only as a last resort)
-      if (slot < 0 && !(live && !w.moved)) for (const [i, tier] of [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [5, 0], [0, 1], [1, 1], [2, 1], [3, 1], [6, 0], [7, 0], [6, 1], [7, 1], [0, 3], [1, 3], [6, 3], [7, 3]]) if (ok(cands[i], tier)) { slot = i; break; }
+      if (slot < 0 && !(live && !w.moved)) for (const [i, tier] of [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [5, 0], [0, 1], [1, 1], [2, 1], [3, 1], [4, 1], [5, 1], [0, 2], [1, 2], [6, 0], [7, 0], [6, 1], [7, 1], [0, 3], [1, 3], [6, 3], [7, 3]]) if (ok(cands[i], tier)) { slot = i; break; }
       if (slot >= 0) { want = { slot, off: cands[slot].off, vert: cands[slot].vert }; taken.push(labBox(w, want, lw)); }
     }
     setName(w, t, want);
@@ -662,10 +671,11 @@ function nameCands(w, lw) {
 // a name's whole box (local points), level or upright
 const labBox = (w, lab, lw) => { const x = w.xd / K + lab.off[0], y = w.yd / K + lab.off[1]; return lab.vert ? [x, y, x + NAME_H, y + lw] : [x, y, x + lw, y + NAME_H]; };
 function setName(w, t, want) {
-  const lab = w.lab, same = lab && want && lab.text === t && lab.slot === want.slot;
+  const onNight = want ? nightShare(labBox(w, want, nameWidth(t))) > .3 : false;
+  const lab = w.lab, same = lab && want && lab.text === t && lab.slot === want.slot && lab.el.__night === onNight;
   if (!same) {
     if (lab) { const el = lab.el; el.classList.add('fast'); el.style.opacity = 0; w.dying.push({ el, off: lab.off, vert: lab.vert }); setTimeout(() => { el.remove(); w.dying = w.dying.filter(d => d.el !== el); }, 400); w.lab = null; }
-    if (t && want) { const el = nameCanvas(t); $('names').appendChild(el); w.lab = { el, text: t, slot: want.slot, off: want.off, vert: want.vert }; placeName(w, w.lab); fadeIn(el, 'fast'); }
+    if (t && want) { const el = nameCanvas(t, onNight); $('names').appendChild(el); w.lab = { el, text: t, slot: want.slot, off: want.off, vert: want.vert }; placeName(w, w.lab); fadeIn(el, 'fast'); }
   }
   if (w.lab && want) w.lab.off = want.off;
   if (w.lab) placeName(w, w.lab);
@@ -754,34 +764,30 @@ function drawRibbon(x, x0, y0, px, sp) {
   x.fillStyle = ink; x.font = `${px}px ${TITLE}`; x.textBaseline = 'alphabetic'; drawSpaced(x, 'SELENOGRAPHIA', (bx0 + bx1) / 2, top + 14 + px * .38, sp, 'fill');
   return [(bx0 + bx1) / 2, bx1 + 24];
 }
-// the key Moon: tonight's phase as seen in the sky (east to the right, north up; seen from the south, turned over), its
-// maria ruled, its night ruled close, and a small frame round the stretch of it the plate shows
+// the key Moon: tonight's phase as seen in the sky (its night hatched as the plate's is), its maria a faint ruled tone
+// on the lit part, and where the plate's region lies on it (east to the right, north up; seen from the south, turned over)
 function keyMoon(x, mcx, mcy, mr, small) {
   const l = lightAt(phaseNow()); keyLit = l.lit;
-  const moon = new Path2D(), k = SOUTH ? -1 : 1; moon.arc(mcx, mcy, mr, 0, TAU);
-  const proj = (lam, phi) => { const a = lam * Math.PI / 180, b = phi * Math.PI / 180; return [mcx + k * Math.sin(a) * Math.cos(b) * mr, mcy - k * Math.sin(b) * mr, Math.cos(a) * Math.cos(b)]; };
+  const moon = new Path2D(), bb = [mcx - mr, mcy - mr, mcx + mr, mcy + mr], k = SOUTH ? -1 : 1; moon.arc(mcx, mcy, mr, 0, TAU);
+  const proj = (lam, phi) => { const a = lam * Math.PI / 180, b = phi * Math.PI / 180; return [mcx + k * Math.sin(a) * Math.cos(b) * mr, mcy - k * Math.sin(b) * mr]; };
   x.fillStyle = `rgb(${PAPER})`; x.fill(moon);
-  x.save(); x.clip(moon);
-  // the maria: their outlines, ruled lightly
-  const mp = new Path2D();
-  for (const [lam, phi, rad, st] of MARIA) { const N = 20; let first = true;
-    for (let i = 0; i <= N; i++) { const t = i / N * TAU, la = lam + Math.cos(t) * rad * st / Math.max(.3, Math.cos(phi * Math.PI / 180)), ph = phi + Math.sin(t) * rad, [px, py, z] = proj(clamp(la, -89, 89), clamp(ph, -89, 89));
-      if (first) { mp.moveTo(px, py); first = false; } else mp.lineTo(px, py); }
-    mp.closePath(); }
-  x.fillStyle = `rgba(${INK},.13)`; x.fill(mp); x.strokeStyle = `rgba(${INK},.55)`; x.lineWidth = 1 / K; x.stroke(mp);
-  if (!small) { x.save(); x.clip(mp); x.strokeStyle = `rgba(${INK},.35)`; x.lineWidth = 1 / K; x.beginPath(); for (let y = mcy - mr; y < mcy + mr; y += 2) { x.moveTo(mcx - mr, y + .5 / K); x.lineTo(mcx + mr, y + .5 / K); } x.stroke(); x.restore(); }
-  // the night: ruled close and level, as the plate's
+  if (!small) {   // (the maria: a faint level ruling, no outline)
+    const mp = new Path2D();
+    for (const [lam, phi, rad, st] of MARIA) { const N = 18; for (let i = 0; i <= N; i++) { const t = i / N * TAU, [px, py] = proj(clamp(lam + Math.cos(t) * rad * st, -89, 89), clamp(phi + Math.sin(t) * rad, -89, 89)); if (i) mp.lineTo(px, py); else mp.moveTo(px, py); } mp.closePath(); }
+    x.save(); x.clip(moon); x.clip(mp); x.strokeStyle = `rgba(${INK},.45)`; x.lineWidth = 1 / K; x.beginPath(); for (let y = mcy - mr; y < mcy + mr; y += 1.6) { x.moveTo(mcx - mr, y); x.lineTo(mcx + mr, y); } x.stroke(); x.restore();
+  }
+  // the night: hatched, the lit part cut out of it
   const f = clamp(l.lit, 0, 1), rx = Math.abs(1 - 2 * f) * mr, sd = l.side, nightP = new Path2D();
   nightP.rect(mcx - mr - 1, mcy - mr - 1, 2 * mr + 2, 2 * mr + 2);
   if (f > .002) { const litP = new Path2D(); litP.arc(mcx, mcy, mr, -Math.PI / 2, Math.PI / 2, sd > 0); litP.ellipse(mcx, mcy, Math.max(.01, rx), mr, 0, Math.PI / 2, -Math.PI / 2, (f >= .5) === (sd > 0)); litP.closePath(); nightP.addPath(litP); }
-  if (f < .998) { x.save(); x.clip(nightP, 'evenodd'); x.fillStyle = `rgba(${INK},.9)`; const pn = small ? 1.6 : 2;
-    for (let y = mcy - mr; y < mcy + mr; y += pn) x.fillRect(mcx - mr, y, 2 * mr, pn * .62); x.restore(); }
-  // the plate's stretch of the Moon: a little frame
-  if (!small && PL) { const [a0, b0, a1, b1] = mainRect(), toLL = (wx, wy) => [(wx + l.shift) / DEG * SGN, PHI0 - (wy + l.shiftY - Y0) / DEG];
-    const pts = []; for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) { const [la, ph] = toLL(a0 + (a1 - a0) * u, b0 + (b1 - b0) * v); pts.push(proj(clamp(la, -89, 89), clamp(ph, -89, 89))); }
-    x.strokeStyle = `rgb(${INK})`; x.lineWidth = Math.max(1, Math.round(.9 * K)) / K; x.fillStyle = `rgba(${PAPER},.55)`; x.beginPath(); pts.forEach(([px, py], i) => i ? x.lineTo(px, py) : x.moveTo(px, py)); x.closePath(); x.fill(); x.stroke(); }
-  x.restore();
+  if (f < .998) { x.save(); x.clip(moon); x.clip(nightP, 'evenodd'); x.fillStyle = `rgb(${PAPER})`; x.fill(moon); hatchIn(x, moon, bb, 1.88, small ? 2.6 : 3.2, small ? 1.1 : 1.25, .85); hatchIn(x, moon, bb, -.7, 4, 1, .3); x.restore(); }
   x.strokeStyle = `rgb(${INK})`; x.lineWidth = Math.max(1, Math.round(.8 * K)) / K; x.stroke(moon);
+  if (!small) {   // the region: a little crater
+    const n = NAMED.find(q => q[0] === l.region[0]) || NAMED[0], [px, py] = proj(n[1], n[2]), sun = [-l.side, 0];
+    x.fillStyle = `rgb(${PAPER})`; x.beginPath(); x.arc(px, py, 3, 0, TAU); x.fill();
+    x.lineWidth = Math.max(1, Math.round(.6 * K)) / K; x.strokeStyle = `rgb(${INK})`; x.beginPath(); x.arc(px, py, 2.2, 0, TAU); x.stroke();
+    x.fillStyle = `rgb(${INK})`; x.beginPath(); x.arc(px, py, 2.2, Math.PI / 2 + (sun[0] > 0 ? Math.PI : 0), Math.PI * 1.5 + (sun[0] > 0 ? Math.PI : 0)); x.closePath(); x.fill();
+  }
   return l;
 }
 function drawCartouche(x, li) {
