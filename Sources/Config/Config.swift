@@ -58,6 +58,7 @@ enum Cfg {
     ("beach", "Beach · medium"),
     ("circuit", "Circuit Board · low"),
     ("marble", "Marble Run · low"),
+    ("moon", "Moon Surface · very low"),
   ]
 
   /// Themes that can draw one world across every display showing them; the rest draw each display on its own.

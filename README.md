@@ -15,7 +15,7 @@ Most live wallpapers are a video playing behind everything. Tidewall's walls are
 windows are: they become islands on an inked map, towns on a model railway, flowerbeds in a garden plan, framed
 paintings on a museum wall. Drag a window and the world re-arranges itself around it, smoothly, in real time.
 
-<p align="center"><img src="docs/themes.jpg" width="860" alt="Sixteen walls"></p>
+<p align="center"><img src="docs/themes.jpg" width="860" alt="Seventeen walls"></p>
 
 ## Walls
 
@@ -36,6 +36,7 @@ paintings on a museum wall. Drag a window and the world re-arranges itself aroun
 | **Meadow**, **Beach** | painted landscapes that part around your windows | medium to high |
 | **Circuit Board** | a real printed circuit board: windows become chips, and an autorouter wires every part on the board to them, never crossing, re-routing as you move | low |
 | **Marble Run** | an engineer's drawing of a working marble machine: screw and wheel lifts, spirals, jumps, funnels and chimes fill the room round your windows, and rebuild as you move them | low |
+| **Moon Surface** | a 19th-century engraved plate of the Moon, lit by the real Moon tonight: night creeps across with its phase; windows are plateaus named in Latin after their apps | very low |
 
 **Several displays are one world.** Show a wall on more than one display and it becomes one continuous scene: trains
 run, koi swim and boats sail from screen to screen; one garden, one castle plan, one sea of islands, one long museum
