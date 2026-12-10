@@ -180,8 +180,25 @@ function freeRect(G, i0 = 0, i1 = G.nx) {
 }
 const highSun = p => 1 - smooth(1.1 * DAY, 1.5 * DAY, Math.abs(p - .5));
 const lamTof = p => { const l = p < .5 ? 90 - 360 * p : 270 - 360 * p; return BRIGHT ? clamp(l, -BRIGHT_LAM, BRIGHT_LAM) : l; };
+// (bright) the morning or the evening terminator's longitude, held back from the limb
+const lamBright = (p, morning) => { let l = (morning ? 90 : 270) - 360 * p; l = ((l + 180) % 360 + 360) % 360 - 180; return clamp(l, -BRIGHT_LAM, BRIGHT_LAM); };
+// (bright) the strip of night at the far side of the whole desk: about a ninth of the display at that edge, so that
+// night covers no more than ~15% of the desk and ~25% of any one display; tonight's side if both sides will do (the
+// side with the smaller display at its edge, on a lopsided desk)
+function brightEdge(p) {
+  const fr = Span.world ? Span.frames() : [[OX, OY, SW, SH]], xs0 = Math.min(...fr.map(f => f[0])), xs1 = Math.max(...fr.map(f => f[0] + f[2])), real = (p < .5) !== SOUTH ? -1 : 1;
+  const cands = [-1, 1].map(sd => {
+    const nightLeft = sd < 0, edge = fr.filter(f => nightLeft ? f[0] <= xs0 + 1 : f[0] + f[2] >= xs1 - 1), t = BRIGHT_NIGHT * Math.min(...edge.map(f => f[2])), xT = nightLeft ? xs0 + t : xs1 - t;
+    let tot = 0, night = 0, most = 0;
+    for (const f of fr) { const ov = nightLeft ? clamp(xT - f[0], 0, f[2]) : clamp(f[0] + f[2] - xT, 0, f[2]); tot += f[2] * f[3]; night += ov * f[3]; most = Math.max(most, ov / f[2]); }
+    return { side: sd, dir: nightLeft ? 1 : -1, xT, ok: night / tot <= .15 && most <= .25 ? 1 : 0, area: Math.min(...edge.map(f => f[2] * f[3])), real: sd === real ? 1 : 0 };
+  });
+  cands.sort((a, b) => (b.ok - a.ok) || (Math.abs(a.area - b.area) > 1 ? a.area - b.area : 0) || (b.real - a.real));
+  return cands[0];
+}
 function choosePlace(p) {
-  const waxing = p < .5, side = waxing !== SOUTH ? -1 : 1, G = openGrid(), prev = PL && PL.region;
+  const waxing = p < .5, B = BRIGHT ? brightEdge(p) : null, side = B ? B.side : waxing !== SOUTH ? -1 : 1, G = openGrid(), prev = PL && PL.region;
+  const morning = side === (SOUTH ? 1 : -1);
   const fit = (F, r) => [clamp((F[1] + F[3]) / 2, F[1] + r + 12, Math.max(F[1] + r + 12, F[3] - r - 12))];
   if (!BRIGHT && highSun(p) > 0) {   // a high sun: a young rayed crater in the middle of the largest open stretch
     const F = freeRect(G) || [G.X0, G.Y0, G.X0 + G.nx * G.C, G.Y0 + G.ny * G.C], name = ['Copernicus', 'Tycho'].includes(prev) ? prev : waxing ? 'Copernicus' : 'Tycho', n = NAMED.find(q => q[0] === name);
@@ -193,11 +210,12 @@ function choosePlace(p) {
   const xAt = f => { let acc = 0; for (let q = 0; q < G.nx; q++) { const i = dir > 0 ? q : G.nx - 1 - q; acc += col[i]; if (acc >= f * tot) return G.X0 + (dir > 0 ? i + 1 : i) * G.C; } return G.X0 + (dir > 0 ? G.nx : 0) * G.C; };
   const [ma0, , ma1] = mainRect(), half = ma0 + (ma1 - ma0) * .5, capN = x => dir > 0 ? Math.min(x, half) : Math.max(x, half);   // (and never more than half the whole display in the night)
   let xLo = capN(xAt(.3)), xMid = capN(xAt(.38)), xHi = capN(xAt(.45));   // (xLo: the least night)
-  if (BRIGHT) xLo = xMid = xHi = dir > 0 ? ma0 + (ma1 - ma0) * BRIGHT_NIGHT : ma1 - (ma1 - ma0) * BRIGHT_NIGHT;   // (bright: a thin strip of night along the edge)
-  const iT = Math.round((xLo - G.X0) / G.C), F = (dir > 0 ? freeRect(G, Math.min(G.nx - 1, iT + 3), G.nx) : freeRect(G, 0, Math.max(1, iT - 3))) || [G.X0, G.Y0, G.X0 + G.nx * G.C, G.Y0 + G.ny * G.C];
+  // (bright: the land laid as if the terminator stood a ninth of the way across the main display, whatever the light)
+  if (BRIGHT) xLo = xMid = xHi = dir > 0 ? ma0 + (ma1 - ma0) * BRIGHT_NIGHT : ma1 - (ma1 - ma0) * BRIGHT_NIGHT;
+  const iT = clamp(Math.round((xLo - G.X0) / G.C), 0, G.nx), F = (dir > 0 ? freeRect(G, Math.min(G.nx - 1, iT + 3), G.nx) : freeRect(G, 0, Math.max(1, iT - 3))) || [G.X0, G.Y0, G.X0 + G.nx * G.C, G.Y0 + G.ny * G.C];
   // the region: a named crater near the terminator that then lies in that open stretch, whole (or nearest it); a young
   // or old Moon's crater may sit right on the terminator, its rim just catching the light
-  const lamT = lamTof(p), [ta, tb] = dir > 0 ? [xLo, xHi] : [xHi, xLo];
+  const lamT = BRIGHT ? lamBright(p, morning) : lamTof(p), [ta, tb] = dir > 0 ? [xLo, xHi] : [xHi, xLo];
   let best = null;
   for (const [name] of REGIONS) {
     const n = NAMED.find(q => q[0] === name); if (!n) continue;
@@ -210,7 +228,9 @@ function choosePlace(p) {
     if (!best || score > best.score) best = { score, name, r, xT };
   }
   if (!best) best = { name: NAMED[0][0], r: craterR(NAMED[0]), xT: xMid };
-  return { region: best.name, full: false, xT: best.xT, cy: fit(F, best.r)[0], F, p };
+  // xT: where the terminator lights the plate; xL: where the land puts the terminator's longitude (they differ only
+  // in bright mode, where the strip of night sits at the desk's far edge)
+  return { region: best.name, full: false, xT: B ? B.xT : best.xT, xL: best.xT, side, morning, cy: fit(F, best.r)[0], F, p };
 }
 function placeLand(p = phaseNow()) {
   PL = choosePlace(p);
@@ -219,19 +239,20 @@ function placeLand(p = phaseNow()) {
 Span.on('moonPlace', m => { if (isMain() || !m.pl) return; PL = m.pl; if (started) { requestPlate(); keyMoonCheck(); layoutWindows(false); } });
 Span.on('moonPlaceAsk', () => { if (isMain() && PL) Span.post('moonPlace', { pl: PL }); });
 function lightAt(p) {
-  const waxing = p < .5, lit = (1 - Math.cos(TAU * p)) / 2, side = waxing !== SOUTH ? -1 : 1;   // side 1: the sun on the left
+  const waxing = p < .5, lit = (1 - Math.cos(TAU * p)) / 2, realSide = waxing !== SOUTH ? -1 : 1;   // side 1: the sun on the left
   const days = p * SYN, A = BRIGHT ? 0 : highSun(p), newness = 1 - smooth(DAY, 4 * DAY, Math.min(p, 1 - p));
   // the earthshine: the night's land shows by it on a young or old Moon, not near full
   const earth = Math.max(.3, 1 - smooth(5, 10, days), smooth(SYN - 10, SYN - 5, days));   // (never quite gone: the plate shows the night's land faintly)
-  if (!PL || PL.full !== (A > 0)) PL = choosePlace(p);
+  if (!PL || PL.full !== (A > 0) || (BRIGHT && PL.side == null)) PL = choosePlace(p);
+  const side = BRIGHT ? PL.side : realSide;
   const n = NAMED.find(q => q[0] === PL.region) || NAMED[0], c = side * Math.min(UH * .06, 90) * (2 * (BRIGHT ? .62 : lit) - 1), [ma0, mb0, ma1, mb1] = mainRect(), my = (mb0 + mb1) / 2;
-  const lamT = lamTof(p), M = GLOW + 120, newish = !BRIGHT && (days < 1 || days > SYN - 1);
+  const lamT = BRIGHT ? lamBright(p, PL.morning) : lamTof(p), M = GLOW + 120, newish = !BRIGHT && (days < 1 || days > SYN - 1);
   let xT, shift;
   if (A > 0) { shift = n[1] * SGN * DEG - PL.cx; xT = side < 0 ? ma0 - M - 400 : ma1 + M + 400; }   // (the terminator far off: a high sun everywhere)
-  else { xT = newish ? (side < 0 ? ma1 + M : ma0 - M) : PL.xT; shift = lamT * SGN * DEG - xT; }
+  else { xT = newish ? (side < 0 ? ma1 + M : ma0 - M) : PL.xT; shift = lamT * SGN * DEG - (BRIGHT ? PL.xL : xT); }
   const vm = UH > 0 ? (my - UH / 2) / (UH / 2) : 0, X0 = xT - c * (1 - vm * vm), shiftY = landY(n[2]) - PL.cy;
   const region = REGIONS.find(r => r[0] === PL.region) || REGIONS[0];
-  return { p, side, lit, c, X0, A, newness, earth, waxing, shift, shiftY, region, days };
+  return { p, side, realSide, lit, c, X0, A, newness, earth, waxing, shift, shiftY, region, days, morning: BRIGHT ? PL.morning : waxing !== SOUTH };
 }
 const termX = (l, y) => { const v = UH > 0 ? (y - UH / 2) / (UH / 2) : 0; return l.X0 + l.c * (1 - v * v); };
 const dTof = (l, x, y) => l.side > 0 ? termX(l, y) - x : x - termX(l, y);   // > 0: on the sun's side of the terminator (points, world)
@@ -711,7 +732,7 @@ const ORD = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'sevent
   'eighteenth', 'nineteenth', 'twentieth', 'twenty-first', 'twenty-second', 'twenty-third', 'twenty-fourth', 'twenty-fifth', 'twenty-sixth', 'twenty-seventh', 'twenty-eighth', 'twenty-ninth', 'thirtieth'];
 function cartLines(wide) {
   const l = lightAt(phaseNow()), [name, gen] = l.region, n = REGIONS.findIndex(r => r[0] === name) + 1, age = Math.round(l.days);
-  const when = BRIGHT ? `near the ${l.waxing ? 'morning' : 'evening'} terminator` : Math.abs(l.p - .5) < DAY * 1.5 ? 'at the Full Moon' : age < 1 || age >= 29 ? 'by earthshine, about the New Moon' : `on the ${ORD[age]} day of the Moon`;
+  const when = BRIGHT ? `near the ${l.morning ? 'morning' : 'evening'} terminator` : Math.abs(l.p - .5) < DAY * 1.5 ? 'at the Full Moon' : age < 1 || age >= 29 ? 'by earthshine, about the New Moon' : `on the ${ORD[age]} day of the Moon`;
   const tab = `Tab. ${roman(n)}. \u2014 Regio ${gen} et circumjacentes.`, cap = `The Region of ${name}, as it is seen ${when}.`;
   return wide ? [tab, cap] : [`Tab. ${roman(n)}. \u2014 Regio ${gen}`, 'et circumjacentes.', `The Region of ${name},`, `as it is seen ${when}.`];
 }
@@ -785,13 +806,13 @@ function keyMoon(x, mcx, mcy, mr, small) {
     x.save(); x.clip(moon); x.clip(mp); x.strokeStyle = `rgba(${INK},.45)`; x.lineWidth = 1 / K; x.beginPath(); for (let y = mcy - mr; y < mcy + mr; y += 1.6) { x.moveTo(mcx - mr, y); x.lineTo(mcx + mr, y); } x.stroke(); x.restore();
   }
   // the night: hatched, the lit part cut out of it
-  const f = clamp(l.lit, 0, 1), rx = Math.abs(1 - 2 * f) * mr, sd = l.side, nightP = new Path2D();
+  const f = clamp(l.lit, 0, 1), rx = Math.abs(1 - 2 * f) * mr, sd = l.realSide, nightP = new Path2D();
   nightP.rect(mcx - mr - 1, mcy - mr - 1, 2 * mr + 2, 2 * mr + 2);
   if (f > .002) { const litP = new Path2D(); litP.arc(mcx, mcy, mr, -Math.PI / 2, Math.PI / 2, sd > 0); litP.ellipse(mcx, mcy, Math.max(.01, rx), mr, 0, Math.PI / 2, -Math.PI / 2, (f >= .5) === (sd > 0)); litP.closePath(); nightP.addPath(litP); }
   if (f < .998) { x.save(); x.clip(moon); x.clip(nightP, 'evenodd'); x.fillStyle = `rgb(${PAPER})`; x.fill(moon); hatchIn(x, moon, bb, 1.88, small ? 2.6 : 3.2, small ? 1.1 : 1.25, .85); hatchIn(x, moon, bb, -.7, 4, 1, .3); x.restore(); }
   x.strokeStyle = `rgb(${INK})`; x.lineWidth = Math.max(1, Math.round(.8 * K)) / K; x.stroke(moon);
   if (!small) {   // the region: a little crater
-    const n = NAMED.find(q => q[0] === l.region[0]) || NAMED[0], [px, py] = proj(n[1], n[2]), sun = [-l.side, 0];
+    const n = NAMED.find(q => q[0] === l.region[0]) || NAMED[0], [px, py] = proj(n[1], n[2]), sun = [-l.realSide, 0];
     x.fillStyle = `rgb(${PAPER})`; x.beginPath(); x.arc(px, py, 3, 0, TAU); x.fill();
     x.lineWidth = Math.max(1, Math.round(.6 * K)) / K; x.strokeStyle = `rgb(${INK})`; x.beginPath(); x.arc(px, py, 2.2, 0, TAU); x.stroke();
     x.fillStyle = `rgb(${INK})`; x.beginPath(); x.arc(px, py, 2.2, Math.PI / 2 + (sun[0] > 0 ? Math.PI : 0), Math.PI * 1.5 + (sun[0] > 0 ? Math.PI : 0)); x.closePath(); x.fill();
