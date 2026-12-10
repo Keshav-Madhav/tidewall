@@ -523,11 +523,32 @@ function renderStrips(win, fadeSwap) {
     for (const c of fresh) if (c && c.__new) { c.__new = false; c.style.zIndex = win.z; fadeIn(c, 'fast'); }
     win[key] = fresh;
   }
+  innerFor(win);
   win.rk = rkOf(win, side);
 }
 const hatchPh = w => { const PD = K >= 1.5 ? 4.6 : 5.2, v = w.xd * Math.sin(DARK_A) - w.yd * Math.cos(DARK_A); return Math.round(((v % PD) + PD) % PD * 4); };   // (the night's lines under it)
 const rkOf = (w, side) => [w.wd, w.hd, side, K, lightKey(w.light), stripRects(w, side).join(':'), w.live && w.ph != null ? w.ph : (w.ph = hatchPh(w))].join(',');
-function placeStrips(win, dx = 0, dy = 0) { for (const set of [win.strips, win.shades]) if (set) for (const c of set) if (c) { place(c, win.xd + c.__ox + dx, win.yd + c.__oy + dy); if (c.style.zIndex != win.z) c.style.zIndex = win.z; } }
+function placeStrips(win, dx = 0, dy = 0) { for (const set of [win.strips, win.shades]) if (set) for (const c of set) if (c) { place(c, win.xd + c.__ox + dx, win.yd + c.__oy + dy); if (c.style.zIndex != win.z) c.style.zIndex = win.z; }
+  if (win.inner) { place(win.inner, win.xd + dx, win.yd + dy); if (win.inner.style.zIndex != win.z) win.inner.style.zIndex = win.z; } }
+// the plateau's top under the window itself: one plain sheet of the rim's tone, moved with the strips, so a rim that
+// runs a few points behind a fast drag shows a wider band of rim on the trailing side, never the land through it
+// (the night's lines, averaged: what a hatched rim reads as, at the cover nightBox draws, .53 of the pitch at .96 ink)
+const NIGHT_TONE = (() => { const a = .53 * .96, p = PAPER.split(',').map(Number), i = INK.split(',').map(Number); return `rgb(${p.map((v, k) => Math.round(v + (i[k] - v) * a)).join(',')})`; })();
+// does the rim's inner edge, where a trailing rim leaves this sheet showing, lie mostly in the hatched dark?
+function innerDark(win) {
+  if (!(win.light && win.light.dusk && NIGHT)) return false;   // (the rim is hatched only there: else it is all paper)
+  const e = 16 * K, x0 = win.xd + e, y0 = win.yd + e, x1 = win.xd + win.wd - e, y1 = win.yd + win.hd - e; if (x1 <= x0 || y1 <= y0) return false;
+  let n = 0, t = 0; const S = 8 * K, at = (x, y) => { const v = darkPx(x, y); if (v === null) return; t++; if (v) n++; };
+  for (let x = x0; x <= x1; x += S) { at(x, y0); at(x, y1); } for (let y = y0; y <= y1; y += S) { at(x0, y); at(x1, y); }
+  return t > 0 && n / t > .5;
+}
+function innerFor(win) {
+  let el = win.inner;
+  if (!el) { el = win.inner = document.createElement('div'); el.className = 'moving'; el.style.cssText = 'position:absolute;left:0;top:0;transform-origin:0 0'; const p = $('plats'); p.insertBefore(el, p.firstChild); el.style.zIndex = win.z; fadeIn(el, 'fast'); }
+  const w = win.wd / K + 'px', h = win.hd / K + 'px'; if (el.style.width !== w) el.style.width = w; if (el.style.height !== h) el.style.height = h;
+  const bg = innerDark(win) ? NIGHT_TONE : `rgb(${PAPER})`;
+  if (el.__bg !== bg) { el.__bg = bg; el.style.background = bg; }
+}
 // which old window each new rect is (by app, place and size): so a drag moves the same plateau, not a new one
 function match(rects) {
   const used = new Set(), out = [];
@@ -542,7 +563,7 @@ function match(rects) {
   for (const w of wins) if (!used.has(w)) dropWin(w);
   return out;
 }
-function dropStrips(w) { for (const c of (w.strips || []).concat(w.shades || [])) if (c) { c.classList.add('fast'); fadeOut(c); } w.strips = w.shades = null; w.rk = ''; }
+function dropStrips(w) { for (const c of (w.strips || []).concat(w.shades || [], [w.inner])) if (c) { c.classList.add('fast'); fadeOut(c); } w.strips = w.shades = w.inner = null; w.rk = ''; }
 function dropWin(w) {
   dropStrips(w);
   if (w.lab) { w.lab.el.classList.add('fast'); fadeOut(w.lab.el); }   // (names already fading finish on their own)
@@ -609,7 +630,7 @@ function glide(now) {
 const shows = w => w.xd + w.wd > -60 * K && w.yd + w.hd > -60 * K && w.xd < SW * K + 60 * K && w.yd < SH * K + 60 * K;
 function layoutWindows(live, swap) {
   for (const w of wins) {
-    if (w.kind === 'card' || w.kind === 'icons' || w.unnamed || !shows(w) || w.wd < 4 || w.hd < 4) { if (w.strips || w.shades) dropStrips(w); continue; }
+    if (w.kind === 'card' || w.kind === 'icons' || w.unnamed || !shows(w) || w.wd < 4 || w.hd < 4) { if (w.strips || w.shades || w.inner) dropStrips(w); continue; }
     w.live = live; w.clip = clipFor(w); if (!live || !w.light) w.light = winLight(w);
     const side = plateSide || lightAt(phaseNow()).side, rk = rkOf(w, side);
     if (rk !== w.rk) { const a = w.rk ? w.rk.split(',') : null, b = rk.split(',');
