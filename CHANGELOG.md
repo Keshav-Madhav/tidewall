@@ -5,10 +5,11 @@
 ### Moon Surface (new wall)
 - Your desktop as a 19th-century engraved plate of the Moon: craters, walled plains and rilles drawn in hachures, the
   maria finely ruled, a SELENOGRAPHIA cartouche with a key Moon, and a scale of English miles.
-- It shows tonight's real Moon: the plate is always the region along tonight's terminator, the edge of lunar day,
-  named in the cartouche ("The Region of Ptolemaeus, as it is seen on the ninth day of the Moon"). Long shadows run
-  across the craters near the edge, the high rims past it catch the first light, and the night side is engraved with
-  the faint forms of the craters still in darkness. Around full Moon the whole plate is lit; around new Moon it's dark.
+- Always bright: a low morning sun lights the plate, with long shadows across the craters near a thin strip of night
+  along one edge, where the high rims catch the first light and the craters still in darkness show faintly. The
+  region drifts with the real Moon and is named in the cartouche, whose key Moon shows tonight's phase.
+- Settings ▸ Light ▸ Real Moon lights it as the Moon is tonight instead: the plate is the region along tonight's
+  terminator ("as it is seen on the ninth day of the Moon"), fully lit around full Moon and dark around new Moon.
 - Your windows are raised plateaus, each named in Latin after its app (Safari's is TERRA SAFARII); with no room
   beside a plateau, its name runs up its side, as on the old maps. A dragged window's plateau follows it every frame.
 - Now and then a meteor streaks in and leaves a small fresh crater.
