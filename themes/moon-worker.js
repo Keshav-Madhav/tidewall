@@ -488,14 +488,14 @@ function dTpxF(L, x, y, wx) {
 // one line of the light's sweep, running away from the sun: the horizon kept, the shadows marked (with how far each
 // runs on to its tip, and how far it is from the crest that casts it), the night marked
 function sweepLine(L, y0) {
-  const { side, DW, DH, MK, q, span, kap, boost, stepPt, sh, bas, tip, night, lineIdx, lineSh, T, OX, OY, K, shift, shiftY } = L;
+  const { side, DW, DH, MK, q, span, kap, boost, stepPt, sh, bas, tip, night, lineIdx, lineSh, T, OX, OY, K, shift, shiftY, tcap } = L;
   let hz = -1e9, hp = -1e9, started = false, n = 0, fr = 0;
   for (let i = 0; i < span; i++) {
     const x = side > 0 ? i - MK : DW - 1 + MK - i, y = y0 + q * i;
     if (y < -MK || y > DH + MK) { started = false; continue; }
     const wx = OX + (x + .5) / K, wy = OY + (y + .5) / K, dT = dTpxF(L, x, y, wx), h = heAt(T, wx + shift, wy + shiftY);
     if (!started) { started = true; hz = dT < 0 ? kap * dT * dT * .5 : -1e9; hp = -1e9; }
-    const t = kap * dT + boost;
+    let t = kap * dT + boost; if (t > tcap) t = tcap + (t - tcap) * .12;   // (bright: the sun held low everywhere, climbing only a little)
     hz = (hz > hp ? hz : hp) - t * stepPt;
     const yy = Math.round(y), inside = x >= 0 && x < DW && yy >= 0 && yy < DH;
     let sv = 0;
@@ -583,7 +583,7 @@ function plate(m) {
   // the light: swept along lines running away from the sun, keeping the horizon; the sun's ray climbs by t per point,
   // t growing with the distance from the terminator (negative past it: only the highest places still catch it)
   const q = Math.tan(SUN_A), MK = Math.ceil(64 * K), span = DW + MK;
-  const L = { side, DW, DH, MK, q, span, kap, boost: A * 2, stepPt: Math.hypot(1, q) / K, T, OX: m.OX, OY: m.OY, K, shift, shiftY, TR, TNg, gw,
+  const L = { side, DW, DH, MK, q, span, kap, tcap: m.tcap > 0 ? m.tcap : 1e9, boost: A * 2, stepPt: Math.hypot(1, q) / K, T, OX: m.OX, OY: m.OY, K, shift, shiftY, TR, TNg, gw,
     sh: new Uint8Array(DW * DH), bas: new Uint8Array(DW * DH), tip: new Uint8Array(DW * DH), night: new Uint8Array(DW * DH), lineIdx: new Int32Array(span), lineSh: new Uint8Array(span) };
   if (A < 1) { for (let y0 = -Math.ceil(q * span) - 1; y0 < DH; y0++) sweepLine(L, y0); medianRows(L.sh, DW, DH); medianRows(L.sh, DW, DH); }   // (a full Moon casts no shadow: nothing to sweep)
   const tD = performance.now();

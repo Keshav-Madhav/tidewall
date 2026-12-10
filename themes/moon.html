@@ -114,6 +114,7 @@ const SOUTH = Q.has('lat') && +Q.get('lat') < 0, SGN = SOUTH ? -1 : 1;
 // across the rest; the land still drifts with the real terminator's longitude (held back from the limb near new and
 // full Moon). 'real' lights it as the Moon is lit tonight. The key Moon and its day show tonight's phase in both
 const BRIGHT = (Q.get('v') || 'bright') !== 'real', BRIGHT_NIGHT = .11, BRIGHT_LAM = 68;
+const BRIGHT_TCAP = .0105;   // (bright: the sun climbs no higher than it stands ~300 pt from the terminator, then barely: a low sun, long shadows, on every display)
 const KAPPA = 3.5e-5;   // how fast the sun climbs away from the terminator: the slope of its ray, per point of distance
 const GLOW = 140;     // how far past the terminator the highest rims can still be lit (points)
 const DEG = 30, PHI0 = 4, Y0 = 490;   // the land: 30 points to a degree of longitude, latitude 4 deg N at y = 490
@@ -306,7 +307,7 @@ function requestPlate(force) {
   const l = lightAt(phaseNow()), fr = frameRules();
   const key = [seed, UW, UH, OX, OY, SW, SH, K, l.side, Math.round(l.X0 * K / 2), Math.round(l.c * K / 2), Math.round(l.shift * K / 2), Math.round(l.shiftY * K / 2), Math.round(l.A * 12), Math.round(l.earth * 10), JSON.stringify(fr.rules)].join('|');
   if (!force && key === plateKey) return; plateKey = key; plateAt = Date.now(); plateLReq = l;
-  plateNext = { plate: true, gen: ++plateGen, seed, uw: UW, uh: UH, OX, OY, SW, SH, K, side: l.side, X0: l.X0, c: l.c, A: l.A, earth: l.earth, kappa: KAPPA, shift: l.shift, shiftY: l.shiftY,
+  plateNext = { plate: true, gen: ++plateGen, seed, uw: UW, uh: UH, OX, OY, SW, SH, K, side: l.side, X0: l.X0, c: l.c, A: l.A, earth: l.earth, kappa: KAPPA, tcap: BRIGHT ? BRIGHT_TCAP : 0, shift: l.shift, shiftY: l.shiftY,
     named: NAMED_SENT, maria: MARIA_SENT, deg: DEG, phi0: PHI0, y0: Y0, rules: fr.rules, margins: fr.margins };
   pump();
 }
