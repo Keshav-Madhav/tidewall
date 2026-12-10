@@ -109,6 +109,11 @@ const phaseNow = () => phaseOverride != null && isFinite(phaseOverride) ? phaseO
 // display all month (about 55% to 75% of it lit, from the young Moon to the old), the land drifting slowly under it; a
 // day and a half either side of full the whole plate is lit (a high sun: albedo), either side of new it's all night.
 const SOUTH = Q.has('lat') && +Q.get('lat') < 0, SGN = SOUTH ? -1 : 1;
+// the variant (?v=): 'bright' (the default) keeps the plate in a morning or evening sun all month: a thin strip of
+// night along one edge (about a ninth of the display), the long shadows and dawn-lit rims beside it, the sun climbing
+// across the rest; the land still drifts with the real terminator's longitude (held back from the limb near new and
+// full Moon). 'real' lights it as the Moon is lit tonight. The key Moon and its day show tonight's phase in both
+const BRIGHT = (Q.get('v') || 'bright') !== 'real', BRIGHT_NIGHT = .11, BRIGHT_LAM = 68;
 const KAPPA = 3.5e-5;   // how fast the sun climbs away from the terminator: the slope of its ray, per point of distance
 const GLOW = 140;     // how far past the terminator the highest rims can still be lit (points)
 const DEG = 30, PHI0 = 4, Y0 = 490;   // the land: 30 points to a degree of longitude, latitude 4 deg N at y = 490
@@ -174,10 +179,11 @@ function freeRect(G, i0 = 0, i1 = G.nx) {
   return best ? [X0 + best[0] * C, Y0 + best[1] * C, X0 + best[2] * C, Y0 + best[3] * C] : null;
 }
 const highSun = p => 1 - smooth(1.1 * DAY, 1.5 * DAY, Math.abs(p - .5));
+const lamTof = p => { const l = p < .5 ? 90 - 360 * p : 270 - 360 * p; return BRIGHT ? clamp(l, -BRIGHT_LAM, BRIGHT_LAM) : l; };
 function choosePlace(p) {
   const waxing = p < .5, side = waxing !== SOUTH ? -1 : 1, G = openGrid(), prev = PL && PL.region;
   const fit = (F, r) => [clamp((F[1] + F[3]) / 2, F[1] + r + 12, Math.max(F[1] + r + 12, F[3] - r - 12))];
-  if (highSun(p) > 0) {   // a high sun: a young rayed crater in the middle of the largest open stretch
+  if (!BRIGHT && highSun(p) > 0) {   // a high sun: a young rayed crater in the middle of the largest open stretch
     const F = freeRect(G) || [G.X0, G.Y0, G.X0 + G.nx * G.C, G.Y0 + G.ny * G.C], name = ['Copernicus', 'Tycho'].includes(prev) ? prev : waxing ? 'Copernicus' : 'Tycho', n = NAMED.find(q => q[0] === name);
     return { region: name, full: true, cx: (F[0] + F[2]) / 2, cy: fit(F, craterR(n))[0], F, p };
   }
@@ -186,11 +192,12 @@ function choosePlace(p) {
   for (let i = 0; i < G.nx; i++) { let c = 0; for (let j = 0; j < G.ny; j++) if (!G.occ[j * G.nx + i]) c++; col[i] = c; tot += c; }
   const xAt = f => { let acc = 0; for (let q = 0; q < G.nx; q++) { const i = dir > 0 ? q : G.nx - 1 - q; acc += col[i]; if (acc >= f * tot) return G.X0 + (dir > 0 ? i + 1 : i) * G.C; } return G.X0 + (dir > 0 ? G.nx : 0) * G.C; };
   const [ma0, , ma1] = mainRect(), half = ma0 + (ma1 - ma0) * .5, capN = x => dir > 0 ? Math.min(x, half) : Math.max(x, half);   // (and never more than half the whole display in the night)
-  const xLo = capN(xAt(.3)), xMid = capN(xAt(.38)), xHi = capN(xAt(.45));   // (xLo: the least night)
+  let xLo = capN(xAt(.3)), xMid = capN(xAt(.38)), xHi = capN(xAt(.45));   // (xLo: the least night)
+  if (BRIGHT) xLo = xMid = xHi = dir > 0 ? ma0 + (ma1 - ma0) * BRIGHT_NIGHT : ma1 - (ma1 - ma0) * BRIGHT_NIGHT;   // (bright: a thin strip of night along the edge)
   const iT = Math.round((xLo - G.X0) / G.C), F = (dir > 0 ? freeRect(G, Math.min(G.nx - 1, iT + 3), G.nx) : freeRect(G, 0, Math.max(1, iT - 3))) || [G.X0, G.Y0, G.X0 + G.nx * G.C, G.Y0 + G.ny * G.C];
   // the region: a named crater near the terminator that then lies in that open stretch, whole (or nearest it); a young
   // or old Moon's crater may sit right on the terminator, its rim just catching the light
-  const lamT = waxing ? 90 - 360 * p : 270 - 360 * p, [ta, tb] = dir > 0 ? [xLo, xHi] : [xHi, xLo];
+  const lamT = lamTof(p), [ta, tb] = dir > 0 ? [xLo, xHi] : [xHi, xLo];
   let best = null;
   for (const [name] of REGIONS) {
     const n = NAMED.find(q => q[0] === name); if (!n) continue;
@@ -213,12 +220,12 @@ Span.on('moonPlace', m => { if (isMain() || !m.pl) return; PL = m.pl; if (starte
 Span.on('moonPlaceAsk', () => { if (isMain() && PL) Span.post('moonPlace', { pl: PL }); });
 function lightAt(p) {
   const waxing = p < .5, lit = (1 - Math.cos(TAU * p)) / 2, side = waxing !== SOUTH ? -1 : 1;   // side 1: the sun on the left
-  const days = p * SYN, A = highSun(p), newness = 1 - smooth(DAY, 4 * DAY, Math.min(p, 1 - p));
+  const days = p * SYN, A = BRIGHT ? 0 : highSun(p), newness = 1 - smooth(DAY, 4 * DAY, Math.min(p, 1 - p));
   // the earthshine: the night's land shows by it on a young or old Moon, not near full
   const earth = Math.max(.3, 1 - smooth(5, 10, days), smooth(SYN - 10, SYN - 5, days));   // (never quite gone: the plate shows the night's land faintly)
   if (!PL || PL.full !== (A > 0)) PL = choosePlace(p);
-  const n = NAMED.find(q => q[0] === PL.region) || NAMED[0], c = side * Math.min(UH * .06, 90) * (2 * lit - 1), [ma0, mb0, ma1, mb1] = mainRect(), my = (mb0 + mb1) / 2;
-  const lamT = waxing ? 90 - 360 * p : 270 - 360 * p, M = GLOW + 120, newish = days < 1 || days > SYN - 1;
+  const n = NAMED.find(q => q[0] === PL.region) || NAMED[0], c = side * Math.min(UH * .06, 90) * (2 * (BRIGHT ? .62 : lit) - 1), [ma0, mb0, ma1, mb1] = mainRect(), my = (mb0 + mb1) / 2;
+  const lamT = lamTof(p), M = GLOW + 120, newish = !BRIGHT && (days < 1 || days > SYN - 1);
   let xT, shift;
   if (A > 0) { shift = n[1] * SGN * DEG - PL.cx; xT = side < 0 ? ma0 - M - 400 : ma1 + M + 400; }   // (the terminator far off: a high sun everywhere)
   else { xT = newish ? (side < 0 ? ma1 + M : ma0 - M) : PL.xT; shift = lamT * SGN * DEG - xT; }
@@ -704,7 +711,7 @@ const ORD = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'sevent
   'eighteenth', 'nineteenth', 'twentieth', 'twenty-first', 'twenty-second', 'twenty-third', 'twenty-fourth', 'twenty-fifth', 'twenty-sixth', 'twenty-seventh', 'twenty-eighth', 'twenty-ninth', 'thirtieth'];
 function cartLines(wide) {
   const l = lightAt(phaseNow()), [name, gen] = l.region, n = REGIONS.findIndex(r => r[0] === name) + 1, age = Math.round(l.days);
-  const when = Math.abs(l.p - .5) < DAY * 1.5 ? 'at the Full Moon' : age < 1 || age >= 29 ? 'by earthshine, about the New Moon' : `on the ${ORD[age]} day of the Moon`;
+  const when = BRIGHT ? `near the ${l.waxing ? 'morning' : 'evening'} terminator` : Math.abs(l.p - .5) < DAY * 1.5 ? 'at the Full Moon' : age < 1 || age >= 29 ? 'by earthshine, about the New Moon' : `on the ${ORD[age]} day of the Moon`;
   const tab = `Tab. ${roman(n)}. \u2014 Regio ${gen} et circumjacentes.`, cap = `The Region of ${name}, as it is seen ${when}.`;
   return wide ? [tab, cap] : [`Tab. ${roman(n)}. \u2014 Regio ${gen}`, 'et circumjacentes.', `The Region of ${name},`, `as it is seen ${when}.`];
 }

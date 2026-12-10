@@ -1167,5 +1167,19 @@
     "name": "Orange · white lines"
    }
   ]
+ },
+ "moon": {
+  "label": "Light",
+  "default": "bright",
+  "options": [
+   {
+    "id": "bright",
+    "name": "Bright · morning sun"
+   },
+   {
+    "id": "real",
+    "name": "Real Moon · tonight's phase"
+   }
+  ]
  }
 }
