@@ -108,10 +108,26 @@ final class Bench {
     var t0 = 0.0
     // (--sweep-hz N: how often the window's place is sent; a real drag is watched at 120 Hz)
     let hz = argValue("--sweep-hz").flatMap(Double.init) ?? 30
+    // (--sweep-stops: every 3 s the window slows to a stop over 0.2 s, rests 0.8 s and sets off again, as a hand does)
+    let stops = args.contains("--sweep-stops")
+    func sweepTime(_ t: Double) -> Double {
+      guard stops else { return t }
+      let k = (t / 3).rounded(.down), p = t - 3 * k, b = 2 * k
+      if p < 1.8 { return b + p }
+      if p < 2.0 { let u = p - 1.8; return b + 1.8 + u - u * u / 0.4 }
+      if p < 2.8 { return b + 1.9 }
+      let u = p - 2.8; return b + 1.9 + u * u / 0.4
+    }
     Timer.scheduledTimer(withTimeInterval: 1.0 / hz, repeats: true) { [self] _ in
-      if t0 == 0 { t0 = ProcessInfo.processInfo.systemUptime }
-      let t = ProcessInfo.processInfo.systemUptime - t0
       guard let w = mainWall ?? app.walls.values.first else { return }
+      if t0 == 0 {
+        t0 = ProcessInfo.processInfo.systemUptime
+        // (the pages are told when the sweep began, on the wall clock, so they can tell where the window truly is at any
+        // moment: once a second, as a page may still be loading at the start)
+        let js = String(format: "window.__sweep={t0:%.3f,hz:%g,stops:%@}", Date().timeIntervalSince1970 * 1000, hz, stops ? "true" : "false")
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [self] _ in for v in app.walls.values { v.web.evaluateJavaScript(js) } }
+      }
+      let t = sweepTime(ProcessInfo.processInfo.systemUptime - t0)
       let f = w.cgFrame
       app.lastRects = [CGRect(x: f.minX + f.width * (0.3 + 0.2 * sin(t * 1.3)), y: f.minY + f.height * (0.3 + 0.15 * cos(t)),
                               width: 700, height: 500)]

@@ -562,10 +562,21 @@ function onWindows(m) {
   // three-finger drag move windows unheld): its plateau rides with it, and is worked out afresh only once it's still
   const live = held || wins.some(w => w.moved && !w.resized && w.mt != null);
   if (live) liveAt = performance.now();
-  // the speed each moving window goes at (between the host's messages, its plateau carries on at it: glide)
+  // the speed each moving window goes at: a straight-line fit through its last few places (steadier than the last
+  // step alone, the messages' arrival being uneven); between messages its plateau carries on at it, and ahead
   const now = performance.now();
   for (const w of wins) { const dt = now - (w.mt || -1e9);
-    if (live && w.moved && w.pxd != null && dt > 4 && dt < 150) { w.vx = (w.xd - w.pxd) / dt; w.vy = (w.yd - w.pyd) / dt; w.dtm = dt; } else { w.vx = w.vy = 0; }
+    if (live && w.moved && w.pxd != null && dt < 150) {
+      const h = w.hist = (w.hist || []).filter(q => now - q[0] < 90); h.push([now, w.xd, w.yd]); if (h.length > ((w.dtm || 0) > 20 ? 3 : 4)) h.shift();   // (fewer when they come slowly: it follows a slowing window sooner)
+      if (dt > 1) w.dtm = w.dtm ? w.dtm * .7 + Math.min(dt, 60) * .3 : Math.min(dt, 60);
+      if (h.length >= 2) { let st = 0, sx = 0, sy = 0; for (const q of h) { st += q[0]; sx += q[1]; sy += q[2]; } st /= h.length; sx /= h.length; sy /= h.length;
+        let a = 0, bx = 0, by = 0; for (const q of h) { const u = q[0] - st; a += u * u; bx += u * (q[1] - sx); by += u * (q[2] - sy); }
+        if (a > 1e-6) { w.vx = bx / a; w.vy = by / a; }
+        // (slowing down: the latest step alone, which is slower, so the plateau doesn't run on past where it stops)
+        const q0 = h[h.length - 2], q1 = h[h.length - 1], dq = q1[0] - q0[0];
+        if (dq > 1) { const lx = (q1[1] - q0[1]) / dq, ly = (q1[2] - q0[2]) / dq; if (lx * lx + ly * ly < w.vx * w.vx + w.vy * w.vy) { w.vx = lx; w.vy = ly; } } }
+      else { w.vx = (w.xd - w.pxd) / Math.max(dt, 4); w.vy = (w.yd - w.pyd) / Math.max(dt, 4); }
+    } else { w.vx = w.vy = 0; w.hist = null; }
     w.mt = now; }
   layoutWindows(live);
   if (!live && !PLwins && started && isMain()) { PLwins = true; placeLand(); requestPlate(); keyMoonCheck(); layoutKeys(false); }
@@ -576,12 +587,18 @@ function onWindows(m) {
 // messages it carries on at the speed it had, until the next one is due; past that it eases back to where the host last
 // saw it (a window that stopped: a few points' overshoot, slid back over 90 ms, never a jump)
 let glideRAF = 0;
+// The host's places come late (it reads them from macOS, which says where a window was): the plateau is set ahead of
+// the last one by its speed times the time since, and by a lead of a frame and a half more, so it sits where the window is
+// on the screen. When the messages stop coming (the window has stopped) the lead eases out within 60 ms
 function glide(now) {
   glideRAF = 0; if (paused) return; let any = false;
+  // (a frame and a half: one for the frame now being drawn to reach the screen, half for the age of macOS's report of
+  // where the window is, which the host reads up to 120 times a second; measured against the bench's known sweep)
+  const LEAD = 1500 / (window.__twMaxRate ? Math.max(30, Math.min(240, __twMaxRate())) : 60);
   for (const w of wins) {
     if (!w.vx && !w.vy) continue;
-    const since = now - w.mt, d = w.dtm || 33;
-    let k; if (since <= d) k = since; else if (since < d + 90) k = d * (1 - (since - d) / 90); else { k = 0; w.vx = w.vy = 0; }
+    const since = now - w.mt, d = (w.dtm || 33) * 1.15;
+    let k; if (since <= d) k = since + LEAD; else if (since < d + 60) { const e = (since - d) / 60; k = (d + LEAD) * (1 - e * e * (3 - 2 * e)); } else { k = 0; w.vx = w.vy = 0; }
     const dx = (w.vx || 0) * k, dy = (w.vy || 0) * k;
     placeStrips(w, dx, dy); if (w.lab) placeName(w, w.lab, dx, dy);
     if (w.vx || w.vy) any = true;
