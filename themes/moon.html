@@ -536,7 +536,7 @@ function match(rects) {
     for (const w of wins) { if (used.has(w) || w.kind !== r.kind) continue;
       const c = Math.abs(w.xd + w.wd / 2 - r.xd - r.wd / 2) + Math.abs(w.yd + w.hd / 2 - r.yd - r.hd / 2) + 2 * (Math.abs(w.wd - r.wd) + Math.abs(w.hd - r.hd)) + (w.app === r.app ? 0 : 1e5);
       if (c < bc) { bc = c; best = w; } }
-    if (best && bc < 1e5 + 600 * K && (best.app === r.app || bc < 1e5 + 200 * K)) { used.add(best); best.moved = best.xd !== r.xd || best.yd !== r.yd || best.wd !== r.wd || best.hd !== r.hd; best.pxd = best.xd; best.pyd = best.yd; out.push(Object.assign(best, r)); }
+    if (best && bc < 1e5 + 600 * K && (best.app === r.app || bc < 1e5 + 200 * K)) { used.add(best); best.moved = best.xd !== r.xd || best.yd !== r.yd || best.wd !== r.wd || best.hd !== r.hd; best.resized = best.wd !== r.wd || best.hd !== r.hd; best.pxd = best.xd; best.pyd = best.yd; out.push(Object.assign(best, r)); }
     else out.push(Object.assign({ strips: null, shades: null, rk: '', lab: null, dying: [] }, r));
   }
   for (const w of wins) if (!used.has(w)) dropWin(w);
@@ -550,7 +550,7 @@ function dropWin(w) {
 let lastWinMsg = null;
 function onWindows(m) {
   lastWinMsg = m;
-  const live = !!m.live; if (live) liveAt = performance.now();
+  const held = !!m.live;
   const rects = [];
   (m.r || []).forEach(([l, t, r, b], i) => {
     const sm = m.sm && m.sm[i] === 1;
@@ -558,14 +558,18 @@ function onWindows(m) {
   });
   for (const c of deskIc) rects.push({ kind: 'icons', app: '', xd: c[0], yd: c[1], wd: c[2] - c[0], hd: c[3] - c[1], z: 10 });
   wins = match(rects);
-  // the speed each dragged window moves at (between the host's messages, its plateau carries on at it: glide)
+  // a window on the move is treated as dragged whether or not the host saw a hand on it (macOS, an app or a
+  // three-finger drag move windows unheld): its plateau rides with it, and is worked out afresh only once it's still
+  const live = held || wins.some(w => w.moved && !w.resized && w.mt != null);
+  if (live) liveAt = performance.now();
+  // the speed each moving window goes at (between the host's messages, its plateau carries on at it: glide)
   const now = performance.now();
   for (const w of wins) { const dt = now - (w.mt || -1e9);
     if (live && w.moved && w.pxd != null && dt > 4 && dt < 150) { w.vx = (w.xd - w.pxd) / dt; w.vy = (w.yd - w.pyd) / dt; w.dtm = dt; } else { w.vx = w.vy = 0; }
     w.mt = now; }
   layoutWindows(live);
   if (!live && !PLwins && started && isMain()) { PLwins = true; placeLand(); requestPlate(); keyMoonCheck(); layoutKeys(false); }
-  if (live) { clearTimeout(liveTimer); liveTimer = setTimeout(() => layoutWindows(false), 350); if (!glideRAF && !paused) glideRAF = requestAnimationFrame(glide); }
+  if (live) { clearTimeout(liveTimer); liveTimer = setTimeout(() => layoutWindows(false), 300); if (!glideRAF && !paused) glideRAF = requestAnimationFrame(glide); }
 }
 // while a window is dragged, its plateau rides with it every frame: the host says where it is a few dozen times a
 // second, the screen shows it at the display's rate (the rim stepped behind the window, a little each message). Between

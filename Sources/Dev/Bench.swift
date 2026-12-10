@@ -106,14 +106,16 @@ final class Bench {
   /// --sweep: one window circling the main display for the whole run, to measure live updates.
   private func startSweep() {
     var t0 = 0.0
-    Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [self] _ in
+    // (--sweep-hz N: how often the window's place is sent; a real drag is watched at 120 Hz)
+    let hz = argValue("--sweep-hz").flatMap(Double.init) ?? 30
+    Timer.scheduledTimer(withTimeInterval: 1.0 / hz, repeats: true) { [self] _ in
       if t0 == 0 { t0 = ProcessInfo.processInfo.systemUptime }
       let t = ProcessInfo.processInfo.systemUptime - t0
       guard let w = mainWall ?? app.walls.values.first else { return }
       let f = w.cgFrame
       app.lastRects = [CGRect(x: f.minX + f.width * (0.3 + 0.2 * sin(t * 1.3)), y: f.minY + f.height * (0.3 + 0.15 * cos(t)),
                               width: 700, height: 500)]
-      app.dispatch(live: true)
+      app.dispatch(live: !args.contains("--sweep-unheld"))   // (--sweep-unheld: moved without a hand on it, as macOS or a three-finger drag can)
     }
   }
 
