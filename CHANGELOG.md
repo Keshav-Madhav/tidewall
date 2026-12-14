@@ -11,7 +11,9 @@
 - Settings ▸ Light ▸ Real Moon lights it as the Moon is tonight instead: the plate is the region along tonight's
   terminator ("as it is seen on the ninth day of the Moon"), fully lit around full Moon and dark around new Moon.
 - Your windows are raised plateaus, each named in Latin after its app (Safari's is TERRA SAFARII); with no room
-  beside a plateau, its name runs up its side, as on the old maps. A dragged window's plateau follows it every frame.
+  beside a plateau, its name runs up its side, as on the old maps. A moving window's plateau follows it every frame,
+  however it's moved (a mouse drag, a three-finger trackpad drag, or an app moving its own window), set a little ahead
+  so its rim keeps up, with paper under the window so a fast drag never shows a gap.
 - Now and then a meteor streaks in and leaves a small fresh crater.
 - The plate is drawn once, off the main thread, at your screen's own resolution, and again only every ten minutes or
   so as the Moon moves on; at rest nothing animates at all.
