@@ -7,8 +7,9 @@
   "homepage": "https://github.com/Keshav-Madhav/afterglow",
   "size": 560000,
   "license": "GPL-3.0",
-  "tint": ["#b63cff", "#2439ff"],
+  "tint": ["#c8321a", "#0e0908"],
   "preview": "Preview.jpg",
+  "icon": "Icon.png",
   "disclosure": "Afterglow asks once to hear your Mac’s sound (for the light), and looks up covers and lyrics at Apple and lrclib.net.",
   "features": [
     { "title": "Cover", "text": "The cover of what’s playing fills your desktop and lock screen, and drifts slowly." },
@@ -17,6 +18,9 @@
   ],
   "power": { "key": "enabled", "default": true, "help": "The cover, lyrics and light, whenever music plays. Off: nothing is drawn." },
   "menu": ["enabled", "showCover", "lyrics", "lyricsStyle", "motion"],
+  "actions": [
+    { "action": "fullscreen", "label": "Full Screen", "help": "The cover, lyrics and light on the display with the pointer, with the song’s controls and nothing else. Esc leaves." }
+  ],
   "sections": [
     { "title": "Cover", "items": [
       { "key": "showCover", "type": "toggle", "label": "Cover as wallpaper", "help": "The cover of what’s playing fills your desktop.", "default": true },
@@ -50,8 +54,8 @@
       { "key": "reactivity", "type": "slider", "label": "Beat strength", "help": "How much the light swells on the beat.", "min": 0, "max": 1, "step": 0.01, "default": 0.6,
         "format": { "times": 100, "unit": "%" }, "dependsOn": { "key": "motion", "is": "Music" } },
       { "key": "ownColors", "type": "choice", "label": "Colours", "help": "The cover’s own colours, or two of yours.", "options": [{ "value": false, "label": "From cover" }, { "value": true, "label": "My own" }], "default": false, "dependsOn": { "key": "motion", "not": "Off" } },
-      { "key": "colorA", "type": "color", "label": "First colour", "default": "#b63cff", "dependsOn": ["ownColors", { "key": "motion", "not": "Off" }] },
-      { "key": "colorB", "type": "color", "label": "Second colour", "default": "#2439ff", "dependsOn": ["ownColors", { "key": "motion", "not": "Off" }] },
+      { "key": "colorA", "type": "color", "label": "First colour", "default": "#ff5b2e", "dependsOn": ["ownColors", { "key": "motion", "not": "Off" }] },
+      { "key": "colorB", "type": "color", "label": "Second colour", "default": "#f2944a", "dependsOn": ["ownColors", { "key": "motion", "not": "Off" }] },
       { "key": "aboveWindows", "type": "toggle", "label": "Above windows", "help": "The light runs round the screen edge over your windows. Off: behind them, on the desktop.", "default": false, "dependsOn": { "key": "motion", "not": "Off" } }
     ] },
     { "title": "More", "items": [
