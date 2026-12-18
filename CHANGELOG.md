@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.7.1]
+
+### With Afterglow
+- If you also run Afterglow, the music wallpaper (github.com/Keshav-Madhav/afterglow): while a song's cover fills a
+  screen, Tidewall treats that screen as hidden, as behind a full-screen app. Its wall rests at once and, after
+  a while, is swapped for a still picture, so it uses no energy on a wall nobody can see. When the cover is about to go
+  (you pause, the next song has no cover, or Afterglow quits), the wall is drawing again before any of it shows.
+  Afterglow only tells Tidewall which screens are covered, never what's playing. Without Afterglow nothing changes.
+
 ## [1.7.0]
 
 ### Moon Surface (new wall)
