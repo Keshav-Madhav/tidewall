@@ -163,7 +163,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
       list.insertItem(.separator(), at: 0)
       list.insertItem(inherit, at: 0)
       return submenu(names[id] ?? s.localizedName, symbol: CGDisplayIsBuiltin(id) != 0 ? "laptopcomputer" : "display",
-                     value: own ? Cfg.label(Cfg.theme(for: id)) : nil, list)
+                     value: Cfg.label(Cfg.theme(for: id)), list)   // the wall it shows, its own or the main one's
     }
   }
 

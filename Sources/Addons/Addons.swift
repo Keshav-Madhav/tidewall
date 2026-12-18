@@ -166,19 +166,22 @@ final class Addons: NSObject {
     if changed { self.changed() }
   }
 
-  /// Where an add-on is installed: the copy that's running, else one in an Applications folder, else any other copy
-  /// Launch Services knows (never one in the Trash); of several, the newest version, then the newest copy.
+  /// Where an add-on is installed: the copy that's running, else the best copy Launch Services knows (never one in the
+  /// Trash): one that is an add-on at all (ships its manifest: an older copy from before it joined Tidewall doesn't, and
+  /// can't be told anything), then one in an Applications folder, then the newest version, then the newest copy.
   private func locate(_ a: Addon) -> URL? {
     if let r = a.running, !r.isTerminated, let u = r.bundleURL, !u.path.contains("/.Trash/") { return u }
     let apps = ["/Applications/", NSHomeDirectory() + "/Applications/"]
     let found = a.entry.bundleIds.flatMap { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: $0) }
       .filter { !$0.path.contains("/.Trash/") && FileManager.default.fileExists(atPath: $0.path) }
-      .map { u -> (url: URL, apps: Bool, version: String, date: Date) in
-        (u, apps.contains { u.path.hasPrefix($0) }, Self.info(u)?["CFBundleShortVersionString"] as? String ?? "0",
+      .map { u -> (url: URL, addon: Bool, apps: Bool, version: String, date: Date) in
+        (u, ownManifest(u, id: a.entry.id) != nil, apps.contains { u.path.hasPrefix($0) },
+         Self.info(u)?["CFBundleShortVersionString"] as? String ?? "0",
          (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast)
       }
     return found.max { x, y in
-      x.apps != y.apps ? !x.apps : x.version != y.version ? Updater.newer(y.version, than: x.version) : x.date < y.date
+      x.addon != y.addon ? !x.addon : x.apps != y.apps ? !x.apps
+        : x.version != y.version ? Updater.newer(y.version, than: x.version) : x.date < y.date
     }?.url
   }
 
@@ -197,6 +200,10 @@ final class Addons: NSObject {
   private func refreshRunning(notify: Bool = true) -> Bool {
     var changed = false
     for a in list {
+      // the process is alive (the kernel says): it runs, whatever AppKit's list says. That list can lose a menu-bar
+      // app for a moment while its details change (seen 5 s after starting Afterglow), which read as "stopped"; when
+      // it really ends, the exit watch calls here and this check fails
+      if let p = a.pid, a.running != nil, kill(p, 0) == 0 || errno == EPERM { continue }
       let known = a.pid.flatMap { NSRunningApplication(processIdentifier: $0) }.flatMap { $0.isTerminated ? nil : $0 }
       let now = known ?? a.entry.bundleIds.lazy.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
         .first { !$0.isTerminated }
