@@ -1,8 +1,9 @@
 import Foundation
 
 /// The add-ons this Tidewall knows (docs/ADDONS.md §1), so it can find one that's installed and offer one that isn't.
-/// Each entry's manifest is the copy in themes/ui/addons/<id>.json, as of when this Tidewall was built: once the add-on is
-/// installed, the manifest in its own bundle wins.
+/// Each entry's manifest (and preview image) are copies in themes/ui/addons/<id>/, laid out as the add-on's own
+/// Contents/Resources, as of when this Tidewall was built: once the add-on is installed, the manifest in its own bundle
+/// wins.
 struct CatalogueEntry {
   let id: String
   /// The current bundle id first; older ones are still recognised.
@@ -41,10 +42,16 @@ enum Catalogue {
 
   static func entry(_ id: String) -> CatalogueEntry? { entries.first { $0.id == id } }
 
+  /// Where an entry's downloads come from, as people know it ("GitHub").
+  static func source(_ e: CatalogueEntry) -> String {
+    let host = e.feed.host ?? ""
+    return host.hasSuffix("github.com") ? "GitHub" : host.isEmpty ? "the web" : host
+  }
+
   /// The catalogue's copy of a manifest (read once).
   static func manifest(_ id: String) -> [String: Any] {
     if let m = manifests[id] { return m }
-    var url = themesRoot.appendingPathComponent("ui/addons/\(id).json")
+    var url = themesRoot.appendingPathComponent("ui/addons/\(id)/TidewallAddon.json")
     #if TIDEWALL_DEV
     if let path = AddonTest.manifestPath, id == AddonTest.id { url = URL(fileURLWithPath: path) }
     #endif

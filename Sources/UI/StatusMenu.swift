@@ -3,14 +3,17 @@ import ServiceManagement
 
 /// The menu-bar item. Its menu, most used first, each part only when it has something to say:
 ///
-///   an update ready, What's New
-///   the wall (one row per display when there are several), Pause Wallpaper
-///   each add-on (docs/ADDONS.md §4): running and "Tidewall only", its section: a header with its own on/off switch, the
-///     controls its manifest's `menu` names (toggles as checkmarks, choices as submenus), "<Name>…" (its own panel,
-///     dropped from Tidewall's button) and "<Name> Settings…" (its page in the Settings window); "Both icons", stopped,
-///     or an older version that doesn't answer: one small submenu
-///   Open Tidewall…, Add-ons… (only while none is installed), Options (rest when idle, open at login, the usage readout),
-///     Check for Updates…, Quit Tidewall
+///   an update ready (Restart to Install), What's New
+///   the wall (one row per display only when they show different walls), Pause Wallpaper
+///   each installed add-on (docs/ADDONS.md §4). Running, answering and "Tidewall only": its section, a header row with its
+///     name and on/off switch (the name opens its panel; the rest of the row, or Return, flips it), the controls its
+///     manifest's `menu` names (toggles as checkmarks, choices as submenus), "Open <Name>…" (its own panel, dropped from
+///     Tidewall's button), "<Name> Settings…" (its page in the Settings window) and "Show <Name> Icon in Menu Bar" (the
+///     way back to its own icon). "Both icons", stopped, or an older version that doesn't answer: those few items inline.
+///   Tidewall Settings…, Add-ons… (only while none is installed), Options (rest when idle, open at login, the usage
+///     readout), Check for Updates… (not while one waits), Quit Tidewall
+///
+/// A row's current value (a wall, a choice) is quiet text on the right; a badge is kept for status only ("Not running").
 final class StatusMenu: NSObject, NSMenuDelegate {
   private unowned let app: App
   private let item: NSStatusItem?
@@ -23,11 +26,16 @@ final class StatusMenu: NSObject, NSMenuDelegate {
   private var live: [() -> Void] = []
   private weak var optionsMenu: NSMenu?
   private var wallMenus: [NSMenu] = []
+  /// The rows of the menu being built that show a value, and the column the values end at.
+  private var valueRows: [(item: NSMenuItem, title: String, value: () -> String?)] = []
+  private var valueColumn: CGFloat = 0
 
   /// The menu as it would show now (the status item's; --menu-shot builds it without one).
   private(set) var menu: NSMenu?
   /// --menu-shot: an update ready and unread notes (true), or neither (false), whatever the real state.
   var pretendNotices: Bool?
+  /// --menu-shot --menu-values subtitle: values as a second line under the title (macOS 15) instead of on the right.
+  var valuesAsSubtitles = false
 
   init(app: App, inMenuBar: Bool = true) {
     self.app = app
@@ -52,6 +60,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     rebuildPending = false
     live = []
     wallMenus = []
+    valueRows = []
     let m = NSMenu()
     m.delegate = self
     m.autoenablesItems = false
@@ -63,6 +72,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
       if !m.items.isEmpty { m.addItem(.separator()) }
       g.forEach(m.addItem)
     }
+    layOutValues(in: m)
     menu = m
     item?.menu = m
   }
@@ -72,20 +82,26 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     app.appWindow.pushState()
   }
 
+  private var updateWaiting: Bool {
+    switch pretendNotices.map({ $0 ? Updater.State.ready("1.8.0") : .idle }) ?? app.updater.state {
+    case .ready, .downloading, .blocked: return true
+    default: return false
+    }
+  }
+
   // MARK: notices
 
   private func notices() -> [NSMenuItem] {
     var items: [NSMenuItem] = []
-    let state = pretendNotices.map { $0 ? Updater.State.ready("1.8.0") : .idle } ?? app.updater.state
-    switch state {
+    switch pretendNotices.map({ $0 ? Updater.State.ready("1.8.0") : .idle }) ?? app.updater.state {
     case .ready(let v):
-      let u = ClosureItem("Restart to Update to \(v)", symbol: "arrow.down.circle") { [weak self] in self?.app.updater.install() }
+      let u = ClosureItem("Restart to Install \(v)", symbol: "arrow.down.circle") { [weak self] in self?.app.updater.install() }
       u.attributedTitle = bold(u.title, color: .controlAccentColor)
       items.append(u)
     case .downloading(let v):
       items.append(disabled("Downloading Tidewall \(v)…", symbol: "arrow.down.circle"))
     case .blocked(let v, let why):
-      let u = ClosureItem("Move to Applications to Update to \(v)", symbol: "arrow.down.circle") { [weak self] in self?.app.updater.install() }
+      let u = ClosureItem("Move to Applications to Install \(v)", symbol: "arrow.down.circle") { [weak self] in self?.app.updater.install() }
       u.toolTip = why
       items.append(u)
     default:
@@ -125,7 +141,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         list.addItem(.sectionHeader(title: "Each Display"))
         displayItems(screens).forEach(list.addItem)
       }
-      return [submenu("Wall", symbol: "photo.artframe", badge: Cfg.label(current), list)]
+      return [submenu("Wall", symbol: "photo.artframe", value: Cfg.label(current), list)]
     }
     return displayItems(screens) + [submenu("All Displays", symbol: "rectangle.on.rectangle",
                                             walls({ _ in false }) { [unowned self] t in pickForAll(t) })]
@@ -148,7 +164,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
       list.insertItem(.separator(), at: 0)
       list.insertItem(inherit, at: 0)
       return submenu(names[id] ?? s.localizedName, symbol: CGDisplayIsBuiltin(id) != 0 ? "laptopcomputer" : "display",
-                     badge: own ? Cfg.label(Cfg.theme(for: id)) : nil, list)
+                     value: own ? Cfg.label(Cfg.theme(for: id)) : nil, list)
     }
   }
 
@@ -160,20 +176,30 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     changed()
   }
 
-  /// Every wall, its picture and its cost (quiet, in a column on the right), the one in use ticked. The pictures are
-  /// drawn the first time it opens, and shown whatever macOS does with menu images (here they're the content).
+  /// Every wall, its picture and its running cost (a column of its own, headed "Cost"), the one in use ticked. The
+  /// pictures are drawn the first time it opens, and shown whatever macOS does with menu images (here they're the content).
   private func walls(_ isOn: (String) -> Bool, pick: @escaping (String) -> Void) -> NSMenu {
     let sub = NSMenu()
     sub.delegate = self
+    sub.autoenablesItems = false
     let font = NSFont.menuFont(ofSize: 0), small = NSFont.menuFont(ofSize: NSFont.smallSystemFontSize)
     let rows = Cfg.themes.map { (id, title) -> (String, String, String) in
       let parts = title.components(separatedBy: " · ")
       return (id, parts[0], parts.count == 2 ? parts[1].prefix(1).uppercased() + parts[1].dropFirst() : "")
     }
     let width = { (s: String, f: NSFont) in (s as NSString).size(withAttributes: [.font: f]).width }
-    let column = (rows.map { width($0.1, font) }.max() ?? 100) + 28 + (rows.map { width($0.2, small) }.max() ?? 50)
+    let column = ceil((rows.map { width($0.1, font) }.max() ?? 100) + 28 + (rows.map { width($0.2, small) }.max() ?? 50))
     let style = NSMutableParagraphStyle()
-    style.tabStops = [NSTextTab(textAlignment: .right, location: ceil(column))]
+    style.tabStops = [NSTextTab(textAlignment: .right, location: column)]
+    let head = NSMenuItem(title: "Cost", action: nil, keyEquivalent: "")
+    head.isEnabled = false
+    let headFont = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+    head.attributedTitle = NSAttributedString(string: "Wall\tCost", attributes: [.font: headFont, .foregroundColor: NSColor.secondaryLabelColor,
+                                                                               .paragraphStyle: style])
+    head.setAccessibilityLabel("Walls, with what each costs to run")
+    head.image = NSImage(size: NSSize(width: 34, height: 21))   // (a blank the pictures' width: its words line up over theirs)
+    head.showsImageAlways()
+    sub.addItem(head)
     for (id, name, tier) in rows {
       let i = ClosureItem(name) { pick(id) }
       i.state = isOn(id) ? .on : .off
@@ -182,9 +208,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
       let t = NSMutableAttributedString(string: name, attributes: [.font: font, .paragraphStyle: style])
       if !tier.isEmpty {
         t.append(NSAttributedString(string: "\t" + tier, attributes: [.font: small, .foregroundColor: NSColor.secondaryLabelColor,
-                                                                        .paragraphStyle: style]))
+                                                                       .paragraphStyle: style]))
       }
       i.attributedTitle = t
+      i.setAccessibilityLabel(tier.isEmpty ? name : "\(name), cost \(tier.lowercased())")
       sub.addItem(i)
     }
     wallMenus.append(sub)
@@ -220,25 +247,50 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
   // MARK: add-ons
 
-  /// Running and "Tidewall only" (and answering): its section. Otherwise one small submenu.
+  /// Running, answering and "Tidewall only": its section. Otherwise a few items inline.
   private func addonSection(_ a: Addons.Addon) -> [NSMenuItem] {
-    guard a.isRunning, a.linked, a.menuBar == "tidewall" else { return [addonSubmenu(a)] }
-    var items: [NSMenuItem] = []
-    if let power = a.powerKey { items.append(addonHeader(a, power)) } else { items.append(.sectionHeader(title: a.name)) }
-    for it in a.menuItems where it["key"] as? String != a.powerKey {
-      if let i = it["type"] as? String == "toggle" ? addonToggle(a, it) : addonChoice(a, it) { items.append(i) }
+    let settings = ClosureItem("\(a.name) Settings…", symbol: "gearshape") { [weak self] in self?.app.appWindow.show(page: "addon:\(a.id)") }
+    guard a.isRunning, a.linked else {
+      // stopped, or an older version that doesn't answer (opening it again is all it understands)
+      let first = a.isRunning
+        ? ClosureItem("Open \(a.name)…", image: app.addons.icon(a)?.menu) { if let url = a.url { NSWorkspace.shared.open(url) } }
+        : ClosureItem(a.busy == "start" ? "Starting \(a.name)…" : "Start \(a.name)", image: app.addons.icon(a)?.menu) { [weak self] in
+            self?.app.addons.launch(a)
+          }
+      if !a.isRunning { first.badge = NSMenuItemBadge(string: "Not running") }
+      return [first, settings]
     }
-    let open = ClosureItem("\(a.name)…") { [weak self] in self?.app.addons.action(a.id, "open") }
-    open.image = app.addons.icon(a)?.menu
-    items.append(open)
-    items.append(ClosureItem("\(a.name) Settings…", symbol: "gearshape") { [weak self] in self?.app.appWindow.show(page: "addon:\(a.id)") })
+    var items: [NSMenuItem] = []
+    if a.menuBar == "tidewall" {
+      if let power = a.powerKey { items.append(addonHeader(a, power)) } else { items.append(.sectionHeader(title: a.name)) }
+      for it in a.menuItems where it["key"] as? String != a.powerKey {
+        if let i = it["type"] as? String == "toggle" ? addonToggle(a, it) : addonChoice(a, it) { items.append(i) }
+      }
+    }
+    items.append(openItem(a))
+    items.append(settings)
+    items.append(iconItem(a))
     return items
   }
 
-  /// The section's header: its name and its own on/off switch, as in its own panel.
+  private func openItem(_ a: Addons.Addon) -> NSMenuItem {
+    ClosureItem("Open \(a.name)…", image: app.addons.icon(a)?.menu) { [weak self] in self?.app.addons.action(a.id, "open") }
+  }
+
+  /// The way back to its own icon (and, in "Both icons", to hiding it again).
+  private func iconItem(_ a: Addons.Addon) -> NSMenuItem {
+    let i = ClosureItem("Show \(a.name) Icon in Menu Bar") { [weak self] in
+      self?.app.addons.set(a.id, "tidewall.menuBar", a.menuBar == "both" ? "tidewall" : "both")
+    }
+    i.state = a.menuBar == "both" ? .on : .off
+    return i
+  }
+
+  /// The section's header: its name (opens its panel) and its own on/off switch (the rest of the row, and Return).
   private func addonHeader(_ a: Addons.Addon, _ power: String) -> NSMenuItem {
-    let i = NSMenuItem()
-    let view = SwitchRow(title: a.name) { [weak self] on in self?.app.addons.set(a.id, power, on) }
+    let flip: () -> Void = { [weak self] in self?.app.addons.set(a.id, power, !truthy(a.value(power))) }
+    let i = ClosureItem(a.name, flip)
+    let view = SwitchRow(title: a.name, flip: flip) { [weak self] in self?.app.addons.action(a.id, "open") }
     view.isOn = truthy(a.value(power))
     live.append { [weak view] in view?.isOn = truthy(a.value(power)) }
     i.view = view
@@ -259,6 +311,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     return i
   }
 
+  /// A choice: a submenu of its options (strings, or { value, label } pairs), the current one's label on the right.
   private func addonChoice(_ a: Addons.Addon, _ it: [String: Any]) -> NSMenuItem? {
     guard let key = it["key"] as? String else { return nil }
     let options = (it["options"] as? [Any] ?? []).map { o -> (value: Any, label: String) in
@@ -272,35 +325,19 @@ final class StatusMenu: NSObject, NSMenuDelegate {
       sub.addItem(p)
       return p
     }
-    let i = NSMenuItem(title: Self.titleCase(it["label"] as? String ?? key), action: nil, keyEquivalent: "")
-    i.submenu = sub
-    let refresh = { [weak i] in
-      let v = a.value(key)
-      for (p, o) in zip(picks, options) { p.state = same(o.value, v) ? .on : .off }
-      i?.badge = options.first { same($0.value, v) }.map { NSMenuItemBadge(string: $0.label) }
-      i?.isEnabled = a.holds(it["dependsOn"])
+    let current = { options.first { same($0.value, a.value(key)) }?.label }
+    let title = Self.titleCase(it["label"] as? String ?? key)
+    let i = submenu(title, value: nil, sub)
+    valueRows.append((i, title, current))
+    let refresh = { [weak self, weak i] in
+      for (p, o) in zip(picks, options) { p.state = same(o.value, a.value(key)) ? .on : .off }
+      guard let self, let i else { return }
+      i.isEnabled = a.holds(it["dependsOn"])
+      showValue(i, title, current())
     }
-    refresh()
+    for (p, o) in zip(picks, options) { p.state = same(o.value, a.value(key)) ? .on : .off }
+    i.isEnabled = a.holds(it["dependsOn"])
     live.append(refresh)
-    return i
-  }
-
-  /// "Both icons", stopped, or not answering: its name, opening onto Open (or Start) and Settings.
-  private func addonSubmenu(_ a: Addons.Addon) -> NSMenuItem {
-    let sub = NSMenu()
-    if a.isRunning {
-      sub.addItem(ClosureItem("Open \(a.name)") { [weak self] in
-        guard let self else { return }
-        if a.linked { app.addons.action(a.id, "open") } else if let url = a.url { NSWorkspace.shared.open(url) }   // (an older version: as if opened again)
-      })
-    } else {
-      sub.addItem(ClosureItem(a.busy == "start" ? "Starting \(a.name)…" : "Start \(a.name)") { [weak self] in self?.app.addons.launch(a) })
-    }
-    sub.addItem(ClosureItem("\(a.name) Settings…") { [weak self] in self?.app.appWindow.show(page: "addon:\(a.id)") })
-    let i = NSMenuItem(title: a.name, action: nil, keyEquivalent: "")
-    i.image = app.addons.icon(a)?.menu
-    if !a.isRunning { i.badge = NSMenuItemBadge(string: "Not running") }
-    i.submenu = sub
     return i
   }
 
@@ -319,13 +356,15 @@ final class StatusMenu: NSObject, NSMenuDelegate {
   // MARK: Tidewall
 
   private func tidewall() -> [NSMenuItem] {
-    var items: [NSMenuItem] = [ClosureItem("Open Tidewall…", key: ",", image: menuGlyph(size: 16)) { [weak self] in self?.app.appWindow.show() }]
+    var items: [NSMenuItem] = [ClosureItem("Tidewall Settings…", key: ",", image: menuGlyph(size: 16)) { [weak self] in self?.app.appWindow.show() }]
     // nothing installed yet: one quiet way to the catalogue (only when this Mac can run something in it)
     if !app.addons.list.contains(where: \.installed), app.addons.list.contains(where: { Addons.fits($0.manifest) }) {
       items.append(ClosureItem("Add-ons…") { [weak self] in self?.app.appWindow.show(page: "addons") })
     }
     items.append(submenu("Options", symbol: "slider.horizontal.3", options()))
-    items.append(ClosureItem("Check for Updates…", symbol: "arrow.triangle.2.circlepath") { [weak self] in self?.app.updater.check(manual: true) })
+    if !updateWaiting {
+      items.append(ClosureItem("Check for Updates…", symbol: "arrow.triangle.2.circlepath") { [weak self] in self?.app.updater.check(manual: true) })
+    }
     return items
   }
 
@@ -366,6 +405,36 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
     optionsMenu = m
     return m
+  }
+
+  // MARK: values on the right
+
+  /// Each row with a value: the values end in one column, just short of the submenu arrows (or as subtitles).
+  private func layOutValues(in m: NSMenu) {
+    let font = NSFont.menuFont(ofSize: 0)
+    let width = { (s: String) in (s as NSString).size(withAttributes: [.font: font]).width }
+    let others = m.items.filter { i in i.view == nil && !i.isSeparatorItem && !valueRows.contains { $0.item === i } }
+      .map { width($0.title) + ($0.keyEquivalent.isEmpty ? 0 : 36) }
+    let rows = valueRows.map { width($0.title) + 28 + width($0.value() ?? "") }
+    valueColumn = ceil(max(rows.max() ?? 0, others.max() ?? 0))
+    for r in valueRows { showValue(r.item, r.title, r.value()) }
+  }
+
+  private func showValue(_ i: NSMenuItem, _ title: String, _ value: String?) {
+    if valuesAsSubtitles {
+      i.attributedTitle = nil
+      i.title = title
+      if #available(macOS 14.4, *) { i.subtitle = value }
+      return
+    }
+    let style = NSMutableParagraphStyle()
+    style.tabStops = [NSTextTab(textAlignment: .right, location: valueColumn)]
+    let font = NSFont.menuFont(ofSize: 0)
+    let t = NSMutableAttributedString(string: title, attributes: [.font: font, .paragraphStyle: style])
+    if let value { t.append(NSAttributedString(string: "\t" + value, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor,
+                                                                               .paragraphStyle: style])) }
+    i.attributedTitle = t
+    i.setAccessibilityLabel(value.map { "\(title), \($0)" } ?? title)
   }
 
   // MARK: showing
@@ -449,11 +518,12 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     return i
   }
 
-  private func submenu(_ title: String, symbol: String? = nil, badge: String? = nil, _ sub: NSMenu) -> NSMenuItem {
+  /// A submenu item; its value (a current setting) is quiet text on the right, laid out once the menu is built.
+  private func submenu(_ title: String, symbol: String? = nil, value: String? = nil, _ sub: NSMenu) -> NSMenuItem {
     let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
     i.image = symbol.flatMap(Self.symbol)
-    i.badge = badge.map { NSMenuItemBadge(string: $0) }
     i.submenu = sub
+    if let value { valueRows.append((i, title, { value })) }
     return i
   }
 
@@ -468,58 +538,62 @@ extension NSMenuItem {
   }
 }
 
-/// A menu row with a title and an on/off switch, like the first row of a Control Center module (and of an add-on's own
-/// panel): the add-on's section header, its switch its power setting. The menu stays open while it's flipped.
+/// An add-on section's header row, like the first row of a Control Center module (and of the add-on's own panel): its
+/// name in bold, which opens its panel, and an on/off switch, which the rest of the row flips too (the menu stays open).
+/// It highlights like any menu item, and its item's action (Return, from the keyboard) flips it. The switch is drawn
+/// here: NSSwitch draws itself as in an inactive window inside a menu-bar app's menu, so "on" looked off.
 final class SwitchRow: NSView {
-  private let label: NSTextField
-  private let toggle = MenuSwitch()
+  private let title: String
+  private let flip: () -> Void
+  private let open: () -> Void
+  private let font = NSFont.menuFont(ofSize: 0).withWeight(.semibold)
 
-  var isOn: Bool {
-    get { toggle.isOn }
-    set { toggle.isOn = newValue }
+  var isOn = false {
+    didSet {
+      guard isOn != oldValue else { return }
+      needsDisplay = true
+      setAccessibilityValue(isOn ? 1 : 0)
+    }
   }
 
-  init(title: String, onChange: @escaping (Bool) -> Void) {
-    label = NSTextField(labelWithString: title)
+  init(title: String, flip: @escaping () -> Void, open: @escaping () -> Void) {
+    self.title = title
+    self.flip = flip
+    self.open = open
     super.init(frame: NSRect(x: 0, y: 0, width: 230, height: 30))
     autoresizingMask = [.width]
-    label.font = NSFont.menuFont(ofSize: 0).withWeight(.semibold)
-    label.textColor = .labelColor
-    toggle.onChange = onChange
-    toggle.setAccessibilityLabel(title)
-    for v in [label, toggle] as [NSView] {
-      v.translatesAutoresizingMaskIntoConstraints = false
-      addSubview(v)
-    }
-    NSLayoutConstraint.activate([
-      label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-      label.centerYAnchor.constraint(equalTo: centerYAnchor),
-      toggle.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-      toggle.centerYAnchor.constraint(equalTo: centerYAnchor),
-      toggle.widthAnchor.constraint(equalToConstant: 30),
-      toggle.heightAnchor.constraint(equalToConstant: 17),
-      label.trailingAnchor.constraint(lessThanOrEqualTo: toggle.leadingAnchor, constant: -12),
-    ])
+    setAccessibilityElement(true)
+    setAccessibilityRole(.checkBox)
+    setAccessibilitySubrole(.switch)
+    setAccessibilityLabel(title)
+    setAccessibilityHelp("Its name opens \(title); the switch turns it on or off.")
   }
 
   required init?(coder: NSCoder) { fatalError() }
-}
 
-/// A small switch drawn here: NSSwitch draws itself as in an inactive window inside a menu-bar app's menu (the app never
-/// comes forward), so "on" looked off. This one is the accent colour when on, whatever is active.
-final class MenuSwitch: NSView {
-  var onChange: ((Bool) -> Void)?
-  var isOn = false {
-    didSet { if isOn != oldValue { needsDisplay = true } }
+  private var highlighted: Bool { enclosingMenuItem?.isHighlighted ?? false }
+  private var nameFrame: NSRect {
+    let w = (title as NSString).size(withAttributes: [.font: font]).width
+    return NSRect(x: 8, y: 0, width: w + 12, height: bounds.height)
   }
+  private var switchFrame: NSRect { NSRect(x: bounds.maxX - 14 - 30, y: (bounds.height - 17) / 2, width: 30, height: 17) }
 
   override func draw(_ r: NSRect) {
-    let b = bounds.insetBy(dx: 0.5, dy: 0.5)
+    let hl = highlighted
+    if hl {
+      NSColor.controlAccentColor.setFill()
+      NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 0), xRadius: 5, yRadius: 5).fill()
+    }
+    let text = NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: hl ? NSColor.white : NSColor.labelColor])
+    let size = text.size()
+    text.draw(at: NSPoint(x: 14, y: (bounds.height - size.height) / 2))
+    // the switch
+    let b = switchFrame
     let track = NSBezierPath(roundedRect: b, xRadius: b.height / 2, yRadius: b.height / 2)
-    (isOn ? NSColor.controlAccentColor : NSColor.labelColor.withAlphaComponent(0.16)).setFill()
+    (isOn ? (hl ? NSColor.white.withAlphaComponent(0.35) : NSColor.controlAccentColor)
+          : (hl ? NSColor.white.withAlphaComponent(0.25) : NSColor.labelColor.withAlphaComponent(0.16))).setFill()
     track.fill()
     let d = b.height - 3, x = isOn ? b.maxX - d - 1.5 : b.minX + 1.5
-    let knob = NSBezierPath(ovalIn: NSRect(x: x, y: b.minY + 1.5, width: d, height: d))
     NSGraphicsContext.saveGraphicsState()
     let shadow = NSShadow()
     shadow.shadowColor = NSColor(white: 0, alpha: 0.25)
@@ -527,25 +601,27 @@ final class MenuSwitch: NSView {
     shadow.shadowOffset = NSSize(width: 0, height: -0.5)
     shadow.set()
     NSColor.white.setFill()
-    knob.fill()
+    NSBezierPath(ovalIn: NSRect(x: x, y: b.minY + 1.5, width: d, height: d)).fill()
     NSGraphicsContext.restoreGraphicsState()
   }
 
   override func mouseDown(with e: NSEvent) {}
 
   override func mouseUp(with e: NSEvent) {
-    guard bounds.contains(convert(e.locationInWindow, from: nil)) else { return }
+    let p = convert(e.locationInWindow, from: nil)
+    guard bounds.contains(p) else { return }
+    if nameFrame.contains(p) {
+      enclosingMenuItem?.menu?.cancelTracking()
+      DispatchQueue.main.async(execute: open)
+      return
+    }
     isOn.toggle()
-    onChange?(isOn)
+    flip()
   }
 
-  override func isAccessibilityElement() -> Bool { true }
-  override func accessibilityRole() -> NSAccessibility.Role? { .checkBox }
-  override func accessibilitySubrole() -> NSAccessibility.Subrole? { .switch }
-  override func accessibilityValue() -> Any? { isOn ? 1 : 0 }
   override func accessibilityPerformPress() -> Bool {
     isOn.toggle()
-    onChange?(isOn)
+    flip()
     return true
   }
 }

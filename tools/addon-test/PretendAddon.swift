@@ -37,6 +37,12 @@ final class Pretend: NSObject {
     }
     log("LAUNCHED pid=\(getpid())")
     state()
+    // opened again from Finder while its icon is hidden, as it were: it asks Tidewall for its panel
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [self] in
+      log("REQUEST openPanel")
+      dnc.postNotificationName(.init("app.tidewall.addon.request"), object: nil, userInfo: ["id": id, "request": "openPanel"],
+                               deliverImmediately: true)
+    }
     // a change made in its own panel, as it were: Tidewall's page must show it
     DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [self] in
       values["motion"] = "Still"

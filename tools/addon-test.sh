@@ -63,16 +63,17 @@ RUN=(./tidewall --bench --behind --theme gallery --nowin --addon-test "$MANIFEST
 
 echo "== 1. start, hello, state, set, action, uninstall"
 cat > "$T/steps1.json" <<'J'
-[{"at": 5, "ui": "JSON.stringify(S.addons.map(a => [a.manifest.id, a.version, a.running, a.talk, a.menuBar]))"},
- {"at": 5.5, "ui": "go('addon:testaddon'); send({t:'addonSet',id:'testaddon',key:'glow',value:0.25}); send({t:'addonSet',id:'testaddon',key:'tint',value:'#12AB34'}); send({t:'addonSet',id:'testaddon',key:'nope',value:1}); send({t:'addonSet',id:'testaddon',key:'glow',value:'x'}); 'PAGE-SET sent'"},
- {"at": 10, "ui": "'PAGE-VALUES ' + JSON.stringify(AD.testaddon.values)"},
- {"at": 10.5, "ui": "send({t:'addonSet',id:'testaddon',key:'tidewall.menuBar',value:'both'}); 'PAGE-MB both'"},
- {"at": 12, "shot": "SHOT1"},
- {"at": 13, "ui": "send({t:'addonAction',id:'testaddon',action:'uninstall'}); 'PAGE-UNINSTALL'"},
- {"at": 18, "ui": "'PAGE-AFTER ' + JSON.stringify(S.addons.map(a => [a.version || null, a.running]))"}]
+[{"at": 7, "ui": "JSON.stringify(S.addons.map(a => [a.manifest.id, a.version, a.running, a.talk, a.menuBar]))"},
+ {"at": 7.5, "ui": "go('addon:testaddon'); send({t:'addonSet',id:'testaddon',key:'glow',value:0.25}); send({t:'addonSet',id:'testaddon',key:'tint',value:'#12AB34'}); send({t:'addonSet',id:'testaddon',key:'nope',value:1}); send({t:'addonSet',id:'testaddon',key:'glow',value:'x'}); 'PAGE-SET sent'"},
+ {"at": 12.5, "ui": "'PAGE-VALUES ' + JSON.stringify(AD.testaddon.values)"},
+ {"at": 13, "ui": "send({t:'addonSet',id:'testaddon',key:'tidewall.menuBar',value:'both'}); 'PAGE-MB both'"},
+ {"at": 14.5, "shot": "SHOT1"},
+ {"at": 15.5, "ui": "send({t:'addonAction',id:'testaddon',action:'uninstall'}); 'PAGE-UNINSTALL'"},
+ {"at": 20.5, "ui": "'PAGE-AFTER ' + JSON.stringify(S.addons.map(a => [a.version || null, a.running]))"}]
 J
 sed -i '' "s#SHOT1#$T/page1#" "$T/steps1.json"
-TIDEWALL_ADDON_CONFIRM=yes "${RUN[@]}" --secs 19 --addon-test-menu --addon-menu-at 7.5 --addon-toggle-at 8.5 --uisteps "$T/steps1.json" > "$T/run1.log" 2>&1 &
+TIDEWALL_ADDON_CONFIRM=yes "${RUN[@]}" --secs 21.5 --addon-test-menu --addon-menu-at 9.5 --addon-toggle-at 10.5 --addon-header-at 11 \
+  --uisteps "$T/steps1.json" > "$T/run1.log" 2>&1 &
 TW=$!
 wait $TW
 touch "$LOG"
@@ -83,7 +84,10 @@ check "set from the page: a number"               "$LOG" "^SET glow 0.25 Number"
 check "set from the page: a colour, lower-cased"  "$LOG" "^SET tint #12ab34 String"
 refute "a key it doesn't have isn't passed on"    "$LOG" "^SET nope"
 refute "a value of the wrong type isn't passed on" "$LOG" "^SET glow x"
-check "the menu's \"Test Add-on…\": open + anchor" "$LOG" "^ACTION open anchor=\[[-0-9.]+,[-0-9.]+,[0-9.]+,[0-9.]+\] Array"
+check "the menu's \"Open Test Add-on…\": anchor" "$LOG" "^ACTION open anchor=\[[-0-9.]+,[-0-9.]+,[0-9.]+,[0-9.]+\] Array"
+[ "$(grep -c '^ACTION open anchor=\[' "$LOG")" -ge 2 ] && echo "  ok   its request for its panel: open + anchor" \
+  || { echo "  FAIL its request for its panel: no second open with an anchor"; FAILS=$((FAILS + 1)); }
+check "the menu's header row (Return): its on/off" "$LOG" "^SET enabled false Bool"
 check "the menu's checkmark: a Bool"              "$LOG" "^SET lyrics false Bool"
 check "the page shows the add-on's own change"    "$T/run1.log" 'PAGE-VALUES .*"motion":"Still"'
 check "…and the changes made in Tidewall"         "$T/run1.log" 'PAGE-VALUES .*"glow":0.25'
@@ -129,7 +133,7 @@ cat > "$T/steps3.json" <<'J'
 J
 TIDEWALL_ADDON_FEED="http://127.0.0.1:$PORT/update.json" TIDEWALL_ADDON_TESTKEY="$PUB2" TIDEWALL_ADDON_DEST="$T/apps" \
   "${RUN[@]}" --secs 9 --uisteps "$T/steps3.json" > "$T/run3.log" 2>&1
-check "refused, and says why"                     "$T/run3.log" "PAGE-ERR \[\[null,\"Tidewall can’t check this download"
+check "refused, and says why"                     "$T/run3.log" "PAGE-ERR \[\[null,\"This download of Test Add-on didn’t pass Tidewall’s safety check"
 [ -e "$T/apps/$NAME.app" ] && { echo "  FAIL it was installed anyway"; FAILS=$((FAILS + 1)); }
 
 if [ $FAILS = 0 ]; then echo "add-on contract: all passed"; else echo "add-on contract: $FAILS failed (KEEP=1 keeps the logs)"; exit 1; fi

@@ -13,6 +13,8 @@
     { "title": "Lyrics", "text": "Each line lands on the cover as it’s sung, in nine styles." },
     { "title": "Light", "text": "A light in the cover’s colours runs round the screen edge, to the beat." }
   ],
+  "preview": "Preview.jpg",
+  "disclosure": "Afterglow asks once to hear your Mac’s sound (for the light), and looks up covers and lyrics at Apple and lrclib.net.",
   "power": { "key": "enabled", "default": true, "help": "The cover, lyrics and light, whenever music plays. Off: nothing is drawn." },
   "menu": ["enabled", "showCover", "lyrics", "lyricsStyle", "motion"],
   "sections": [
@@ -29,27 +31,28 @@
       { "key": "lyricsStyle", "type": "choice", "label": "Style", "help": "Shuffle gives each song a style of its own, the same every time.", "default": "Words",
         "options": ["Words", "Lines", "Path", "Stars", "Web", "Wall", "Stack", "Code", "Chat", "Shuffle"], "dependsOn": ["showCover", "lyrics"] },
       { "key": "lyricsSize", "type": "slider", "label": "Text size", "help": "Makes the lyrics larger or smaller in every style.", "min": 0.6, "max": 1.5, "step": 0.05, "default": 1,
-        "format": { "times": 100, "unit": "%", "mid": 1, "near": 0.03, "midText": "normal" }, "dependsOn": ["showCover", "lyrics"] },
-      { "key": "lyricsWeight", "type": "choice", "label": "Lettering", "help": "How heavy the words are. Bold is each style as designed.", "options": ["Bold", "Regular", "Light"], "default": "Bold", "dependsOn": ["showCover", "lyrics"] },
-      { "key": "lyricsMotion", "type": "choice", "label": "Word motion", "help": "How much the words move as they arrive. Lively is each style as designed; Still lets them simply fade in.",
+        "format": { "times": 100, "unit": "%", "mid": 1, "near": 0.03, "midText": "Normal" }, "dependsOn": ["showCover", "lyrics"] },
+      { "key": "lyricsWeight", "type": "choice", "label": "Weight", "help": "How heavy the letters are. Bold is each style as designed.", "options": ["Bold", "Regular", "Light"], "default": "Bold", "dependsOn": ["showCover", "lyrics"] },
+      { "key": "lyricsMotion", "type": "choice", "label": "Word motion", "help": "How much each word moves as it lands: Lively as each style is designed, Calm softer, Still only fades in.",
         "options": ["Lively", "Calm", "Still"], "default": "Lively", "dependsOn": ["showCover", "lyrics"] },
-      { "key": "lyricsSpeed", "type": "slider", "label": "Word speed", "help": "How quickly the words of a line follow each other. The start of each line stays where it is.", "min": -1, "max": 1, "step": 0.01, "default": 0,
-        "format": { "mid": 0, "near": 0.06, "midText": "normal", "less": "slower", "more": "quicker", "number": false }, "dependsOn": ["showCover", "lyrics"] },
-      { "key": "lyricsLead", "type": "slider", "label": "Timing", "help": "Moves all lyrics earlier or later.", "min": -1, "max": 1, "step": 0.05, "default": 0,
-        "format": { "decimals": 1, "unit": " s", "mid": 0, "near": 0.03, "midText": "normal", "less": "later", "more": "earlier" }, "dependsOn": ["showCover", "lyrics"] }
+      { "key": "lyricsSpeed", "type": "slider", "label": "Word speed", "help": "How quickly the words of a line appear one after another. Each line still starts on time.", "min": -1, "max": 1, "step": 0.01, "default": 0,
+        "format": { "mid": 0, "near": 0.06, "midText": "Normal", "less": "Slower", "more": "Quicker", "number": false }, "dependsOn": ["showCover", "lyrics"] },
+      { "key": "lyricsLead", "type": "slider", "label": "Sync", "help": "Moves all lyrics earlier or later, for when they run ahead of the singing or behind it.", "min": -1, "max": 1, "step": 0.05, "default": 0,
+        "format": { "decimals": 1, "unit": " s", "mid": 0, "near": 0.03, "midText": "Normal", "less": "late", "more": "early" }, "dependsOn": ["showCover", "lyrics"] }
     ] },
     { "title": "Light", "items": [
-      { "key": "motion", "type": "choice", "label": "Light", "help": "Music follows the beat. Flow moves at its own pace, without listening. Still is a steady glow.", "options": ["Music", "Flow", "Still"], "default": "Music" },
+      { "key": "motion", "type": "choice", "label": "Light", "help": "Off: no light. Still: a steady glow. Flow: moves at its own pace, without listening. Beat: follows the music and swells on the beat.",
+        "options": [{ "value": "Off", "label": "Off" }, { "value": "Still", "label": "Still" }, { "value": "Flow", "label": "Flow" }, { "value": "Music", "label": "Beat" }], "default": "Music" },
       { "key": "travel", "type": "slider", "label": "Travel", "help": "Left: an even glow all round. Right: one patch of light going round.", "min": 0, "max": 1, "step": 0.01, "default": 0.5,
-        "ends": ["Even glow", "One patch"], "dependsOn": { "key": "motion", "not": "Still" } },
-      { "key": "thickness", "type": "slider", "label": "Thickness", "min": 4, "max": 60, "step": 1, "default": 26, "format": { "unit": " pt" } },
-      { "key": "glow", "type": "slider", "label": "Glow", "min": 0, "max": 1, "step": 0.01, "default": 0.6, "format": { "times": 100, "unit": "%" } },
+        "ends": ["Even glow", "One patch"], "dependsOn": [{ "key": "motion", "not": "Off" }, { "key": "motion", "not": "Still" }] },
+      { "key": "thickness", "type": "slider", "label": "Thickness", "min": 4, "max": 60, "step": 1, "default": 26, "format": { "unit": " pt" }, "dependsOn": { "key": "motion", "not": "Off" } },
+      { "key": "glow", "type": "slider", "label": "Glow", "min": 0, "max": 1, "step": 0.01, "default": 0.6, "format": { "times": 100, "unit": "%" }, "dependsOn": { "key": "motion", "not": "Off" } },
       { "key": "reactivity", "type": "slider", "label": "Beat strength", "help": "How much the light swells on the beat.", "min": 0, "max": 1, "step": 0.01, "default": 0.6,
         "format": { "times": 100, "unit": "%" }, "dependsOn": { "key": "motion", "is": "Music" } },
-      { "key": "ownColors", "type": "choice", "label": "Colours", "help": "The cover’s own colours, or two of yours.", "options": [{ "value": false, "label": "From cover" }, { "value": true, "label": "My own" }], "default": false },
-      { "key": "colorA", "type": "color", "label": "First colour", "default": "#b63cff", "dependsOn": "ownColors" },
-      { "key": "colorB", "type": "color", "label": "Second colour", "default": "#2439ff", "dependsOn": "ownColors" },
-      { "key": "aboveWindows", "type": "toggle", "label": "Above windows", "help": "The light runs round the screen edge over your windows. Off: behind them, on the desktop.", "default": false }
+      { "key": "ownColors", "type": "choice", "label": "Colours", "help": "The cover’s own colours, or two of yours.", "options": [{ "value": false, "label": "From cover" }, { "value": true, "label": "My own" }], "default": false, "dependsOn": { "key": "motion", "not": "Off" } },
+      { "key": "colorA", "type": "color", "label": "First colour", "default": "#b63cff", "dependsOn": ["ownColors", { "key": "motion", "not": "Off" }] },
+      { "key": "colorB", "type": "color", "label": "Second colour", "default": "#2439ff", "dependsOn": ["ownColors", { "key": "motion", "not": "Off" }] },
+      { "key": "aboveWindows", "type": "toggle", "label": "Above windows", "help": "The light runs round the screen edge over your windows. Off: behind them, on the desktop.", "default": false, "dependsOn": { "key": "motion", "not": "Off" } }
     ] },
     { "title": "More", "items": [
       { "key": "keepAwake", "type": "toggle", "label": "Keep screen awake while playing", "help": "Your display doesn’t dim or sleep while music plays.", "default": false },

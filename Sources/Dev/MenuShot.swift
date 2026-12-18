@@ -1,7 +1,8 @@
 #if TIDEWALL_DEV
 import Cocoa
 
-/// --menu-shot PNG [--menu-mode tidewall|both|stopped|none] [--menu-sub TITLE] [--menu-notices] [--appearance light|dark]:
+/// --menu-shot PNG [--menu-mode tidewall|both|stopped|none] [--menu-sub TITLE] [--menu-notices] [--menu-values subtitle]
+/// [--appearance light|dark]:
 /// the real menu-bar menu, built with a pretend add-on (Afterglow, from the catalogue), popped up for a moment, its own
 /// window captured (never the screen), and gone again within a second. --menu-sub pops up one of its submenus instead
 /// ("Wall", "Options", "Lyrics Style"…). Nothing is posted, started or saved.
@@ -28,10 +29,11 @@ enum MenuShot {
     let menu = StatusMenu(app: app, inMenuBar: false)
     keep = menu
     menu.pretendNotices = args.contains("--menu-notices")
+    menu.valuesAsSubtitles = argValue("--menu-values") == "subtitle"
     menu.rebuild()
     guard var shown = menu.menu else { exit(1) }
     if let title = argValue("--menu-sub") {
-      guard let sub = shown.items.first(where: { $0.title == title })?.submenu else {
+      guard let sub = shown.items.first(where: { $0.title.components(separatedBy: "\t").first == title })?.submenu else {
         print("no submenu called \(title)")
         exit(1)
       }

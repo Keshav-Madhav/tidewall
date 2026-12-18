@@ -20,7 +20,7 @@ installed yet. Each entry:
 | `feed` | `https://github.com/Keshav-Madhav/afterglow/releases/latest/download/update.json` | its signed release feed (§5, Get) |
 | `signedAs` | `afterglow-update-v1` | the first line of the message its feed's signature covers: the feed's format |
 | `publicKey` | `g+uEypoLKXNDWPkPU2MCXSPiDhfESRIHzcbn70FzKnQ=` | the Ed25519 key (base64) its feed is signed with |
-| manifest | `themes/ui/addons/afterglow.json` | a copy of its manifest, as of when this Tidewall was built |
+| copies | `themes/ui/addons/afterglow/` | its `TidewallAddon.json` and `preview` image, laid out as in its bundle's Resources, as of when this Tidewall was built: what the page shows before it's installed |
 
 The feed format (`signedAs`) and key are part of each add-on's entry: every add-on signs its releases its own way, with
 its own key, and Tidewall checks exactly that. Once an add-on is installed, Tidewall reads the manifest from the app
@@ -33,7 +33,14 @@ itself (§2) and ignores the catalogue's copy.
 `homepage`, `size`, `license`, `tint`, `features`, `power`, `menu`, `sections` of items (`toggle`, `choice`, `slider`,
 `color`, `displays`) with `dependsOn`. Item keys are the add-on's own settings keys.
 
-- `power` is its own on/off: the first row of its card, and the switch in its header in Tidewall's menu.
+- `power` is its own on/off: the switch in its card's title row (as on System Settings' Bluetooth page), and in its
+  header in Tidewall's menu.
+- `preview` (optional): an image file's name (`Preview.jpg`), in its Resources beside the manifest: the picture on its
+  page before it's installed (a quiet placeholder while there's none). `disclosure` (optional): one sentence said next
+  to Get, after Tidewall's own ("Downloads from GitHub, checks its signature, puts it in Applications and opens it."):
+  what it will ask for and what it looks up (Afterglow: your Mac's sound, Apple and lrclib.net).
+- A choice's `options` are plain values, or `{ "value", "label" }` pairs when what's stored isn't what's shown (Afterglow's
+  Light: "Music" reads "Beat"). Slider words (`midText`, `less`, `more`) standing alone are shown capitalised.
 - `menu` names the controls Tidewall's menu shows for it. Only toggles (checkmarks) and choices (submenus, the current
   option beside the name) can be there; anything else in the list is left out. Tidewall's menu puts labels in title case.
 - A `displays` value is a list of display UUID strings (`CGDisplayCreateUUIDFromDisplayID`, `CFUUIDCreateString`), the
@@ -51,6 +58,7 @@ are almost always inactive). `userInfo` holds property-list values only.
 | `app.tidewall.addon.set` | Tidewall | `{ "id": String, "key": String, "value": Any }` |
 | `app.tidewall.addon.action` | Tidewall | `{ "id": String, "action": String, "anchor"?: [x, y, w, h] }` |
 | `app.tidewall.addon.state` | add-on | `{ "id": String, "pid": Int, "version": String, "values": { key: value }, "menuHidden": Bool }` |
+| `app.tidewall.addon.request` | add-on | `{ "id": String, "request": "openPanel" }` |
 | `app.tidewall.show` | add-on | `{ "page": "addons", "id"?: String }` |
 
 - **hello**: Tidewall posts it at launch, when its add-on settings change, every 60 s while it runs, when it sees an
@@ -73,6 +81,9 @@ are almost always inactive). `userInfo` holds property-list values only.
   and in answer to hello. `values` holds every key its manifest names. Wire formats: colours are `"#rrggbb"` sRGB
   strings; a `displays` value is the list of display UUID strings it's switched **off** on. Tidewall takes a state only
   from a running process whose bundle id is one of the entry's `bundleIds`.
+- **request** `openPanel`: the add-on was opened again (Finder, Spotlight) while its icon is hidden. Tidewall answers
+  with `open`, with its menu-bar button's rect as `anchor`, exactly as its menu's "Open <Name>…" does. Honoured only for a
+  catalogue add-on that's running.
 - **show** (`app.tidewall.show`): an add-on's own "Open in Tidewall". `page: "addons"` with its `id` opens Tidewall's
   Settings window on that add-on's page; without an id, on the catalogue. (Posted with no userInfo, as a second copy of
   Tidewall does, it just brings the window up.)
@@ -83,13 +94,16 @@ are almost always inactive). `userInfo` holds property-list values only.
 `menuBar` (Tidewall's setting, per add-on; default `"tidewall"`):
 
 - `"tidewall"`: while Tidewall runs, the add-on hides its own menu-bar icon (`menuHidden: true` in its state), and
-  Tidewall's menu has the add-on's section: a header with its name and an on/off switch (its `power` key), the controls
-  its manifest's `menu` names (toggles as checkmarks, choices as submenus), "<Name>…" (sends `open` with the anchor:
-  Tidewall never shows what's playing), and "<Name> Settings…", which opens Tidewall's Settings window on the add-on's
-  page.
-- `"both"`: each app keeps its own icon; Tidewall's menu has only a small submenu for it (Open, Settings…).
-- An add-on that's installed but stopped, or running but not answering (a version from before this contract), gets the
-  small submenu too (Start or Open, Settings…). Nothing installed: one quiet "Add-ons…" item.
+  Tidewall's menu has the add-on's section: a header row with its name (which opens its panel) and an on/off switch (its
+  `power` key; the rest of the row, and Return, flip it), the controls its manifest's `menu` names (toggles as
+  checkmarks, choices as submenus with the current option's label on the right), "Open <Name>…" (sends `open` with the
+  anchor: Tidewall never shows what's playing), "<Name> Settings…" (Tidewall's Settings window on the add-on's page),
+  and "Show <Name> Icon in Menu Bar", the way back to its own icon (it sets `"both"`).
+- `"both"`: each app keeps its own icon; Tidewall's menu has "Open <Name>…", "<Name> Settings…" and "Show <Name> Icon in
+  Menu Bar" (ticked: unticking hides it again), inline.
+- An add-on that's installed but stopped ("Start <Name>", with a "Not running" badge), or running but not answering (a
+  version from before this contract: "Open <Name>…" opens the app again), has those two items inline. Nothing
+  installed: one quiet "Add-ons…" item.
 
 The add-on watches Tidewall's `pid` (a kernel process source: macOS posts no "terminated" notice for menu-bar apps) and
 shows its icon again the moment Tidewall quits or crashes, and after 150 s without a hello. A standalone add-on (no
@@ -115,13 +129,18 @@ Tidewall) behaves exactly as if this document didn't exist.
   Then: this Mac meets `minimumSystemVersion`; the zip (https only) has that size and SHA-256; it holds exactly one app
   at its top level, with one of the entry's bundle ids and the feed's version; its code signature verifies
   (`codesign --verify --deep --strict`). It goes into /Applications (~/Applications when that isn't writable) and opens.
-- **Uninstall**: after a confirmation, quit it (`quit`, then the usual Apple event if it doesn't hear) and move the app
+  Get starts on the add-on's page (a catalogue tile's "Get…" opens it), where what Get does and the add-on's
+  `disclosure` are said next to the button. A failure is said in plain words, with what to do next, and Get becomes
+  Try Again.
+- **Uninstall**: after a confirmation (Cancel is the default), quit it (`quit`, then the usual Apple event if it doesn't hear) and move the app
   to the Trash (its settings stay, so a reinstall finds them).
 - **Updates**: each add-on updates itself (its own signed feed). Tidewall shows its version and can ask it to check.
-- **The Settings window** (`themes/ui/index.html`): each installed add-on has a sidebar entry (its icon, a status dot)
-  under a quiet divider, then Add-ons, the catalogue (a tile each: installed, its page; available, Get; can't run here,
-  why). An add-on's page (`show` with page `addon:<id>`) is its card (on/off, Start with Tidewall, Menu bar, Open, Check
-  for updates, Uninstall) and all its settings; not installed, what it does and Get.
+- **The Settings window** (`themes/ui/index.html`): under a quiet divider, Add-ons (the catalogue: a tile each;
+  installed, its page; available, Get…; can't run here, what it needs) and below it an entry per installed add-on (its
+  icon; dimmed, with a grey mark, while it isn't running). An add-on's page (`show` with page `addon:<id>`) is its card
+  (its on/off in the title row, Start with Tidewall, Menu bar, Open, Check for updates, Uninstall) and all its settings;
+  not installed, what it does, its preview, what Get does, and Get. An older version that doesn't answer: Check for
+  updates opens its download page, and the Menu bar choice waits for an update.
 - **Tests**: `tools/addon-test.sh` runs this whole contract against a pretend add-on (`tools/addon-test/`), never a real
   one: a development Tidewall with `--addon-test` has only that add-on in its catalogue. `./tidewall --menu-shot PNG
   [--menu-mode tidewall|both|stopped|none] [--menu-sub TITLE] [--menu-notices] [--appearance dark]` pictures the

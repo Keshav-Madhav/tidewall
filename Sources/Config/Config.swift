@@ -3,7 +3,10 @@ import Cocoa
 /// The settings, kept in UserDefaults (a suite of its own for an isolated test copy), and what follows from them.
 enum Cfg {
   static let d = TestIsolation.on ? UserDefaults(suiteName: "tidewall.isolated-test")! : UserDefaults.standard
-  static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+  /// (A bare development build has no bundle: the repo's VERSION, which is what What's New and the menu then say.)
+  static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    ?? (try? String(contentsOf: themesRoot.deletingLastPathComponent().appendingPathComponent("VERSION"), encoding: .utf8))?
+      .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.0"
 
   /// Tidewall was called Driftland: bring its choices along, once.
   static func migrate() {

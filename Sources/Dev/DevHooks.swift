@@ -60,7 +60,8 @@ extension App {
   }
 
   /// --addon-test MANIFEST (tools/addon-test.sh): add-ons run for real in a bench, with only the pretend one in the
-  /// catalogue. --addon-test-menu adds the menu-bar item (for the anchor), and --addon-menu-at T clicks its "<Name>…".
+  /// catalogue. --addon-test-menu adds the menu-bar item (for the anchor); --addon-menu-at T chooses its "Open <Name>…",
+  /// --addon-header-at T its header row (as Return does), --addon-toggle-at T its first checkmark.
   func startAddonTest() {
     if args.contains("--addon-test-menu") {
       statusMenu = StatusMenu(app: self)
@@ -69,8 +70,13 @@ extension App {
     startAddons()
     after("--addon-menu-at") { app in
       guard let a = app.addons.addon(AddonTest.id), let m = app.statusMenu?.menu,
-            let i = m.items.firstIndex(where: { $0.title == "\(a.name)…" }) else { return log("addon-test: no \"…\" item in the menu") }
+            let i = m.items.firstIndex(where: { $0.title == "Open \(a.name)…" }) else { return log("addon-test: no \"Open …\" item in the menu") }
       log("addon-test: menu \(m.items[i].title)")
+      m.performActionForItem(at: i)
+    }
+    after("--addon-header-at") { app in   // its header row, chosen as Return chooses it
+      guard let m = app.statusMenu?.menu, let i = m.items.firstIndex(where: { $0.view is SwitchRow }) else { return log("addon-test: no header row") }
+      log("addon-test: menu header \(m.items[i].title)")
       m.performActionForItem(at: i)
     }
     after("--addon-toggle-at") { app in   // the first checkmark item of its section

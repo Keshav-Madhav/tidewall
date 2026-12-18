@@ -130,6 +130,8 @@ final class Addons: NSObject {
   func start() {
     DistributedNotificationCenter.default().addObserver(self, selector: #selector(received(_:)), name: .init(Self.stateName),
                                                         object: nil, suspensionBehavior: .deliverImmediately)
+    DistributedNotificationCenter.default().addObserver(self, selector: #selector(requested(_:)), name: .init(Self.requestName),
+                                                        object: nil, suspensionBehavior: .deliverImmediately)
     // any app starting or quitting (an add-on is a menu-bar app: macOS posts no launch or quit notice for those)
     runningWatch = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _, _ in
       DispatchQueue.main.async { self?.refreshRunning() }
@@ -245,6 +247,7 @@ final class Addons: NSObject {
   static let setName = "app.tidewall.addon.set"
   static let actionName = "app.tidewall.addon.action"
   static let stateName = "app.tidewall.addon.state"
+  static let requestName = "app.tidewall.addon.request"
 
   private func post(_ name: String, _ info: [String: Any]) {
     guard !quiet else { return }
@@ -287,6 +290,15 @@ final class Addons: NSObject {
       }
     }
     if changed { self.changed() }
+  }
+
+  /// request `openPanel`: the add-on was opened again (Finder, Spotlight) while its icon is hidden. Its panel drops from
+  /// Tidewall's button, as from the menu's "Open <Name>…". Only for a catalogue add-on that's running.
+  @objc private func requested(_ n: Notification) {
+    guard let id = n.userInfo?["id"] as? String, let a = addon(id), a.isRunning,
+          n.userInfo?["request"] as? String == "openPanel" else { return }
+    log("[addons] \(id) asks for its panel")
+    action(id, "open")
   }
 
   /// One change from the Settings window or the menu: an add-on's own setting (checked against its manifest, then
@@ -336,6 +348,11 @@ final class Addons: NSObject {
   /// open (with the anchor when its icon is hidden: its panel drops from Tidewall's), checkUpdate, quit.
   func action(_ id: String, _ action: String) {
     guard let a = addon(id), a.isRunning else { return }
+    // an older version can't hear it: its releases page instead
+    if action == "checkUpdate", !a.linked, let home = (a.manifest["homepage"] as? String).flatMap(URL.init(string:)), home.scheme == "https" {
+      NSWorkspace.shared.open(home.host?.hasSuffix("github.com") == true ? home.appendingPathComponent("releases/latest") : home)
+      return
+    }
     var info: [String: Any] = ["id": id, "action": action]
     if action == "open", a.menuBar == "tidewall", let rect = anchor() { info["anchor"] = rect }
     post(Self.actionName, info)
@@ -352,7 +369,7 @@ final class Addons: NSObject {
     cfg.promptsUserIfNeeded = false
     NSWorkspace.shared.openApplication(at: url, configuration: cfg) { [weak self] app, error in
       DispatchQueue.main.async {
-        if let error { log("[addons] couldn't start \(a.id): \(error.localizedDescription)"); a.error = "It didn’t start: \(error.localizedDescription)" }
+        if let error { log("[addons] couldn't start \(a.id): \(error.localizedDescription)"); a.error = "\(a.name) didn’t start. Open it from your Applications folder." }
         else { log("[addons] started \(a.id)") }
         if app == nil || error != nil { a.busy = nil }
         self?.refreshRunning()
@@ -381,7 +398,7 @@ final class Addons: NSObject {
   var pageState: [[String: Any]] {
     list.map { a in
       var o: [String: Any] = ["manifest": a.manifest, "running": a.isRunning, "talk": a.talk, "values": a.values,
-                              "start": Cfg.addonStart(a.id), "menuBar": a.menuBar]
+                              "start": Cfg.addonStart(a.id), "menuBar": a.menuBar, "from": Catalogue.source(a.entry)]
       if a.installed, let v = a.version { o["version"] = v }
       if let i = icon(a) { o["icon"] = i.data }
       if let b = a.busy { o["busy"] = b }

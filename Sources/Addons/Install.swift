@@ -7,7 +7,7 @@ import Cocoa
 extension Addons {
   func get(_ id: String) {
     guard !quiet, let a = addon(id), !a.installed, a.busy == nil else { return }
-    guard Self.fits(a.manifest) else { return fail(a, "\(a.name) can’t run on this Mac.") }
+    guard Self.fits(a.manifest) else { return fail(a, "\(a.name) can’t run on this Mac.", "not for this Mac") }
     a.busy = "get"
     a.progress = nil
     a.error = nil
@@ -24,16 +24,20 @@ extension Addons {
     let code = (response as? HTTPURLResponse)?.statusCode ?? 0
     guard error == nil, code == 200, let data, let feed = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
           let release = Release(feed: feed) else {
-      return fail(a, error.map { "\($0.localizedDescription)" }
-                  ?? (code == 404 ? "\(a.name)’s download isn’t published yet." : "\(a.name)’s download information couldn’t be read."))
+      let from = Catalogue.source(a.entry)
+      return fail(a, error != nil ? "Tidewall couldn’t reach \(from). Check that you’re online, then try again."
+                  : code == 404 ? "\(a.name) isn’t available to download yet. Try again later."
+                  : "\(from) didn’t answer properly. Try again in a little while.",
+                  error.map { $0.localizedDescription } ?? "feed answered \(code)")
     }
     // nothing in the feed is acted on before this
     guard release.isSignedAddon(as: a.entry.signedAs, key: a.entry.publicKey) else {
-      return fail(a, "Tidewall can’t check this download of \(a.name) (it isn’t signed with \(a.name)’s key), so nothing was installed.")
+      return fail(a, "This download of \(a.name) didn’t pass Tidewall’s safety check, so nothing was installed. Try again later.",
+                  "feed signature doesn't verify (\(a.entry.signedAs))")
     }
     let os = Self.mac["os"] ?? "0"
-    guard !Updater.newer(release.minOS, than: os) else { return fail(a, "\(a.name) \(release.version) needs macOS \(release.minOS).") }
-    guard release.url.scheme == "https" || testFeed(release.url) else { return fail(a, "Its download address isn’t secure.") }
+    guard !Updater.newer(release.minOS, than: os) else { return fail(a, "\(a.name) \(release.version) needs macOS \(release.minOS) or later.", "minOS") }
+    guard release.url.scheme == "https" || testFeed(release.url) else { return fail(a, "Its download address isn’t secure, so nothing was installed.", "not https: \(release.url)") }
     download(a, release)
   }
 
@@ -55,7 +59,8 @@ extension Addons {
       if let file, error == nil, (response as? HTTPURLResponse)?.statusCode == 200 {
         outcome = Self.unpack(file, release, into: stage, bundleIds: a.entry.bundleIds)
       } else {
-        outcome = .failure(AddonError(error?.localizedDescription ?? "The download failed."))
+        outcome = .failure(AddonError("The download stopped before it finished. Check that you’re online, then try again.",
+                                      error?.localizedDescription ?? "status \((response as? HTTPURLResponse)?.statusCode ?? 0)"))
       }
       DispatchQueue.main.async {
         guard let self else { return }
@@ -63,7 +68,7 @@ extension Addons {
         case .success(let app): self.place(a, app, from: stage)
         case .failure(let e):
           try? FileManager.default.removeItem(at: stage)
-          self.fail(a, e.message)
+          self.fail(a, e.message, e.detail)
         }
       }
     }
@@ -80,31 +85,33 @@ extension Addons {
     task.resume()
   }
 
+  /// What went wrong, in plain words for the page (what to do next), and the detail for the log.
   struct AddonError: Error {
     let message: String
-    init(_ m: String) { message = m }
+    let detail: String
+    init(_ m: String, _ d: String) { message = m; detail = d }
   }
 
   /// The download checked and unpacked: the app inside, if it's this add-on and its code signature is whole.
   private static func unpack(_ zip: URL, _ release: Release, into stage: URL, bundleIds: [String]) -> Result<URL, AddonError> {
     if let why = BundleCheck.mismatch(zip, size: release.size, sha: release.sha) {
-      return .failure(AddonError("The download didn’t check out (\(why)), so nothing was installed."))
+      return .failure(AddonError("The download arrived damaged, so nothing was installed. Try again.", why))
     }
     let fm = FileManager.default
     try? fm.removeItem(at: stage)
     try? fm.createDirectory(at: stage, withIntermediateDirectories: true)
     guard runTool("/usr/bin/ditto", ["-x", "-k", zip.path, stage.path]).status == 0 else {
-      return .failure(AddonError("The download couldn’t be unpacked."))
+      return .failure(AddonError("The download couldn’t be opened, so nothing was installed. Try again.", "ditto failed"))
     }
     let apps = ((try? fm.contentsOfDirectory(at: stage, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "app" }
     guard apps.count == 1, let app = apps.first, let info = Addons.info(app),
           let bid = info["CFBundleIdentifier"] as? String, bundleIds.contains(bid),
           info["CFBundleShortVersionString"] as? String == release.version else {
-      return .failure(AddonError("The download isn’t the app it should be, so nothing was installed."))
+      return .failure(AddonError("The download wasn’t the app it should be, so nothing was installed.", "bundle id or version"))
     }
     runTool("/usr/bin/xattr", ["-dr", "com.apple.quarantine", app.path])
     guard BundleCheck.codeHash(app) != nil else {
-      return .failure(AddonError("The app’s code signature is broken, so nothing was installed."))
+      return .failure(AddonError("The app’s code signature didn’t check out, so nothing was installed.", "codesign --verify failed"))
     }
     return .success(app)
   }
@@ -129,7 +136,8 @@ extension Addons {
       // a copy Launch Services didn't list (left behind, or broken): this add-on's goes; anything else stays
       guard let bid = Self.info(target)?["CFBundleIdentifier"] as? String, a.entry.bundleIds.contains(bid) else {
         try? fm.removeItem(at: stage)
-        return fail(a, "There’s already an app called \(app.lastPathComponent) in \(folder.path), so nothing was installed.")
+        return fail(a, "There’s already an app called \(app.deletingPathExtension().lastPathComponent) in \(folder.lastPathComponent). Move it out of the way, then try again.",
+                    "\(target.path) exists")
       }
       try? fm.trashItem(at: target, resultingItemURL: nil)
     }
@@ -137,7 +145,8 @@ extension Addons {
       try fm.moveItem(at: app, to: target)
     } catch {
       try? fm.removeItem(at: stage)
-      return fail(a, "It couldn’t be put in \(folder.path): \(error.localizedDescription)")
+      return fail(a, "Tidewall couldn’t put \(a.name) in \(folder.lastPathComponent). Check there’s room on your Mac, then try again.",
+                  error.localizedDescription)
     }
     try? fm.removeItem(at: stage)
     log("[addons] installed \(a.id) at \(target.path)")
@@ -161,10 +170,13 @@ extension Addons {
     let alert = NSAlert()
     alert.messageText = "Uninstall \(a.name)?"
     alert.informativeText = "\(a.name) quits and goes to the Trash. Its settings stay on this Mac, so if you get it again it carries on where it left off."
-    alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
+    // (Cancel is the default: Return never throws an app away)
     alert.addButton(withTitle: "Cancel")
+    let trash = alert.addButton(withTitle: "Move to Trash")
+    trash.hasDestructiveAction = true
+    trash.keyEquivalent = ""
     if let url = a.url { alert.icon = NSWorkspace.shared.icon(forFile: url.path) }
-    let answered = { [weak self] (r: NSApplication.ModalResponse) in if r == .alertFirstButtonReturn { self?.remove(a) } }
+    let answered = { [weak self] (r: NSApplication.ModalResponse) in if r == .alertSecondButtonReturn { self?.remove(a) } }
     if let window, window.isVisible { alert.beginSheetModal(for: window, completionHandler: answered) } else {
       NSApp.activate()
       answered(alert.runModal())
@@ -187,12 +199,15 @@ extension Addons {
         if waited == 5, a.linked { a.running?.terminate() }   // it didn't hear: ask the usual way
         if waited < 10 { return }
         t.invalidate()
-        return fail(a, "\(a.name) didn’t quit. Quit it, then try again.")
+        return fail(a, "\(a.name) didn’t quit. Quit it from its own menu, then try again.", "still running")
       }
       t.invalidate()
       NSWorkspace.shared.recycle([url]) { _, error in
         DispatchQueue.main.async {
-          if let error { return self.fail(a, "It couldn’t go to the Trash: \(error.localizedDescription)") }
+          if let error {
+            return self.fail(a, "\(a.name) couldn’t go to the Trash. Drag it there from \(url.deletingLastPathComponent().lastPathComponent) instead.",
+                             error.localizedDescription)
+          }
           log("[addons] \(a.id) moved to the Trash")
           a.busy = nil
           a.url = nil
@@ -205,8 +220,9 @@ extension Addons {
     }
   }
 
-  func fail(_ a: Addon, _ why: String) {
-    log("[addons] \(a.id): \(why)")
+  /// `why` is for the page, in plain words with what to do next; `detail` only for the log.
+  func fail(_ a: Addon, _ why: String, _ detail: String = "") {
+    log("[addons] \(a.id): \(why)\(detail.isEmpty ? "" : " (\(detail))")")
     a.busy = nil
     a.progress = nil
     a.watch = nil
