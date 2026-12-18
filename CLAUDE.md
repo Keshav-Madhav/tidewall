@@ -25,7 +25,8 @@ Inside `Sources/`:
 
 ```
 main.swift              start-up only: argument overrides, migration, logging, single instance, run
-App/                    `App`: lifecycle (idle rest, release to still pictures, covered screens)
+App/                    `App`: lifecycle (idle rest, release to still pictures, covered screens; Afterglow's cover
+                        counts as covering: App+Afterglow)
 Config/                 `Cfg` (settings, user defaults, the time-zone site), `TestIsolation`, launch arguments
 Pages/                  `SchemeHandler` (serves `themes/`), `HostScript` (loads themes/host/*.js into every page)
 Walls/                  `Wallpaper` (one desktop-level window + web view per screen; all share one web process via

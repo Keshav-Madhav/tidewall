@@ -49,6 +49,12 @@ final class App: NSObject, NSApplicationDelegate {
   var coverTimer: Timer?
   var zeroIDSince: Double?   // a screen without its id yet, since (App+Walls)
   var zeroIDRetry = false
+  // the screens Afterglow's cover hides, and until when unless it says so again (App+Afterglow)
+  var afterglow: Set<CGDirectDisplayID> = []
+  var afterglowUntil = 0.0
+  var afterglowTimer: Timer?
+  var afterglowStops: [DispatchSourceProcess] = []   // Afterglow's process, watched while it holds a claim
+  var takingStill: [CGDirectDisplayID: Double] = [:]   // a picture asked for (when) before a page is let go (App+Visibility)
 
   var tunnelTimer: Timer?
   private var idleTimer: Timer?
@@ -72,6 +78,7 @@ final class App: NSObject, NSApplicationDelegate {
     startTracking()
     startIdleWatch()
     observeSystem()
+    listenForAfterglow()
     #if TIDEWALL_DEV
     startDevHooks()
     if benchMode { return Bench.start(self) }
