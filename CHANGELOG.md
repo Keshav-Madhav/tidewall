@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.8.2]
+
+### Add-ons (Mac)
+- Afterglow's new look on the Add-ons page: Afterglow 1.2.0 has a new look, Ember (reds and black), and the page now
+  shows its new icon and a preview in Ember, rather than a purple placeholder.
+- Full Screen: with Afterglow 1.2.0 or later, Afterglow's part of Tidewall's menu has Full Screen. It fills the
+  display your pointer is on with the song: its cover, big lyrics, the light round the edge and its controls. It's
+  there whether the menu bar shows Tidewall only or both icons, and on Afterglow's page in Settings, next to Open
+  Afterglow. Esc leaves.
+- Full Screen gets the keyboard straight away, so Space (play or pause), the arrows and Esc reach Afterglow rather
+  than the app you were in.
+- Add-ons can now add their own commands to Tidewall's menu and to their page in Settings, so the next ones show up
+  without waiting for a Tidewall update.
+
 ## [1.8.1]
 
 ### Fixes
