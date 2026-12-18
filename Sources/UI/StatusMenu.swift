@@ -8,8 +8,9 @@ import ServiceManagement
 ///   each installed add-on (docs/ADDONS.md §4). Running, answering and "Tidewall only": its section, a header row with its
 ///     name and on/off switch (the whole row, or Return, flips it), the controls its
 ///     manifest's `menu` names (toggles as checkmarks, choices as submenus), "Open <Name>" (its own panel, dropped from
-///     Tidewall's button), "<Name> Settings…" (its page in the Settings window) and "Show <Name> Icon in Menu Bar" (the
-///     way back to its own icon). "Both icons", stopped, or an older version that doesn't answer: those few items inline.
+///     Tidewall's button), its manifest's `actions` (Afterglow's "Full Screen"), "<Name> Settings…" (its page in the
+///     Settings window) and "Show <Name> Icon in Menu Bar" (the way back to its own icon). "Both icons": Open, its actions
+///     and those two, inline. Stopped, or an older version that doesn't answer: Start or Open, and Settings.
 ///   Tidewall Settings…, Add-ons… (only while none is installed), Options (rest when idle, open at login, the usage
 ///     readout), Check for Updates… (not while one waits), Quit Tidewall
 ///
@@ -246,7 +247,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
   // MARK: add-ons
 
-  /// Running, answering and "Tidewall only": its section. Otherwise a few items inline.
+  /// Running, answering and "Tidewall only": its section. Otherwise a few items inline (its actions too, while it answers).
   private func addonSection(_ a: Addons.Addon) -> [NSMenuItem] {
     let settings = ClosureItem("\(a.name) Settings…", symbol: "gearshape") { [weak self] in self?.app.appWindow.show(page: "addon:\(a.id)") }
     guard a.isRunning, a.linked else {
@@ -267,6 +268,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
       }
     }
     items.append(openItem(a))
+    items += actionItems(a)
     items.append(settings)
     items.append(iconItem(a))
     return items
@@ -274,6 +276,16 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
   private func openItem(_ a: Addons.Addon) -> NSMenuItem {
     ClosureItem("Open \(a.name)", image: app.addons.icon(a)?.menu) { [weak self] in self?.app.addons.action(a.id, "open") }
+  }
+
+  /// What else its manifest's `actions` say it does (Afterglow's "Full Screen"), after Open, in either menu-bar mode.
+  private func actionItems(_ a: Addons.Addon) -> [NSMenuItem] {
+    a.actions.map { x in
+      let i = ClosureItem(Self.titleCase(x.label)) { [weak self] in self?.app.addons.action(a.id, x.action) }
+      i.toolTip = x.help
+      i.representedObject = "addon-action:\(x.action)"
+      return i
+    }
   }
 
   /// The way back to its own icon (and, in "Both icons", to hiding it again).

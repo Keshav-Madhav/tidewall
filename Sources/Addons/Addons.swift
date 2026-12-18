@@ -98,7 +98,28 @@ final class Addons: NSObject {
     }
 
     var powerKey: String? { (manifest["power"] as? [String: Any])?["key"] as? String }
+
+    /// The manifest's `actions`: what else it does when asked (Afterglow's `fullscreen`, "Full Screen"), each an item in
+    /// its menu section and a button on its page. A plain-word name and a label each, at most four; the contract's own
+    /// actions and Tidewall's are left out, and so is anything malformed.
+    var actions: [(action: String, label: String, help: String?)] {
+      var seen = Set<String>()
+      let list = (manifest["actions"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }.compactMap { d -> (String, String, String?)? in
+        guard let name = d["action"] as? String, !name.isEmpty, name.count <= 40,
+              name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }), !Addons.ownActions.contains(name),
+              let label = (d["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty, label.count <= 40,
+              seen.insert(name).inserted else { return nil }
+        return (name, label, d["help"] as? String)
+      }
+      return Array(list.prefix(4))
+    }
+
+    func has(action: String) -> Bool { actions.contains { $0.action == action } }
   }
+
+  /// The contract's own actions (open, checkUpdate, quit) and Tidewall's own work on an add-on (get, start, uninstall,
+  /// its homepage): a manifest's `actions` can't name these.
+  static let ownActions: Set<String> = ["open", "checkUpdate", "quit", "get", "start", "uninstall", "homepage"]
 
   private(set) var list: [Addon] = []
   /// Something about an add-on changed (the menu and the Settings window then redraw).
@@ -352,9 +373,13 @@ final class Addons: NSObject {
     }
   }
 
-  /// open (with the anchor when its icon is hidden: its panel drops from Tidewall's), checkUpdate, quit.
+  /// open (with the anchor when its icon is hidden: its panel drops from Tidewall's), checkUpdate, quit, or one its
+  /// manifest's `actions` names (anything else isn't sent).
   func action(_ id: String, _ action: String) {
     guard let a = addon(id), a.isRunning else { return }
+    guard ["open", "checkUpdate", "quit"].contains(action) || a.has(action: action) else {
+      return log("[addons] \(id) has no action \(action)")
+    }
     // an older version can't hear it: its releases page instead
     if action == "checkUpdate", !a.linked, let home = (a.manifest["homepage"] as? String).flatMap(URL.init(string:)), home.scheme == "https" {
       NSWorkspace.shared.open(home.host?.hasSuffix("github.com") == true ? home.appendingPathComponent("releases/latest") : home)
@@ -362,7 +387,18 @@ final class Addons: NSObject {
     }
     var info: [String: Any] = ["id": id, "action": action]
     if action == "open", a.menuBar == "tidewall", let rect = anchor() { info["anchor"] = rect }
+    if action != "quit" { yieldActivation(to: a, for: action) }
     post(Self.actionName, info)
+  }
+
+  /// Lets the add-on come forward for what it was just asked to do (its panel, Full Screen, an update's alert). From macOS
+  /// 14 an app can make itself active only when the active app yields to it: without this its activate() is refused, and
+  /// the keys typed next (Full Screen's Space and Esc) go on to whatever had them. Nothing comes forward unless the add-on
+  /// asks to.
+  private func yieldActivation(to a: Addon, for action: String) {
+    guard !quiet, let app = a.running, !app.isTerminated else { return }
+    NSApp.yieldActivation(to: app)
+    log("[addons] \(a.id) \(action): yielded activation to pid \(app.processIdentifier)")
   }
 
   /// Opens the add-on (not in front: it's a menu-bar app; it answers the hello it gets with its state).

@@ -4,6 +4,8 @@
 # "testaddon" (tools/addon-test/: PretendAddon.swift and its manifest), which logs every message it hears.
 #   1. installed, not running: Tidewall starts it (Start with Tidewall); hello, state, set and action arrive with the
 #      right userInfo, from the Settings page and from the menu-bar menu ("Test Add-on…" carries the button's anchor);
+#      its manifest's action (and only that: never a built-in, repeated or malformed one) is an item in its menu section
+#      in both menu-bar modes and a button on its page, and choosing it yields activation to the add-on, then posts it;
 #      the page shows a change the add-on made itself; switching the menu bar to "Both icons" says hello again;
 #      Uninstall quits it and moves it to the Trash
 #   2. Get: a feed signed with a throwaway key, served on 127.0.0.1; the app is checked, installed (into a test
@@ -65,6 +67,7 @@ echo "== 1. start, hello, state, set, action, uninstall"
 cat > "$T/steps1.json" <<'J'
 [{"at": 7, "ui": "JSON.stringify(S.addons.map(a => [a.manifest.id, a.version, a.running, a.talk, a.menuBar]))"},
  {"at": 7.5, "ui": "go('addon:testaddon'); send({t:'addonSet',id:'testaddon',key:'glow',value:0.25}); send({t:'addonSet',id:'testaddon',key:'tint',value:'#12AB34'}); send({t:'addonSet',id:'testaddon',key:'nope',value:1}); send({t:'addonSet',id:'testaddon',key:'glow',value:'x'}); 'PAGE-SET sent'"},
+ {"at": 12, "ui": "'PAGE-ACTS ' + [...document.querySelectorAll('#adList .ad-acts .btn')].map(b => b.textContent).join('|') + (send({t:'addonAction',id:'testaddon',action:'fullscreen'}), send({t:'addonAction',id:'testaddon',action:'selfdestruct'}), '')"},
  {"at": 12.5, "ui": "'PAGE-VALUES ' + JSON.stringify(AD.testaddon.values)"},
  {"at": 13, "ui": "send({t:'addonSet',id:'testaddon',key:'tidewall.menuBar',value:'both'}); 'PAGE-MB both'"},
  {"at": 14.5, "shot": "SHOT1"},
@@ -73,7 +76,7 @@ cat > "$T/steps1.json" <<'J'
 J
 sed -i '' "s#SHOT1#$T/page1#" "$T/steps1.json"
 TIDEWALL_ADDON_CONFIRM=yes "${RUN[@]}" --secs 21.5 --addon-test-menu --addon-menu-at 9.5 --addon-toggle-at 10.5 --addon-header-at 11 \
-  --uisteps "$T/steps1.json" > "$T/run1.log" 2>&1 &
+  --addon-action-at 9.8,14 --uisteps "$T/steps1.json" > "$T/run1.log" 2>&1 &
 TW=$!
 wait $TW
 touch "$LOG"
@@ -89,6 +92,17 @@ check "the menu's \"Open Test Add-on\": anchor" "$LOG" "^ACTION open anchor=\[[-
   || { echo "  FAIL its request for its panel: no second open with an anchor"; FAILS=$((FAILS + 1)); }
 check "the menu's header row (Return): its on/off" "$LOG" "^SET enabled false Bool"
 check "the menu's checkmark: a Bool"              "$LOG" "^SET lyrics false Bool"
+check "its action in the menu (Tidewall only), after Open" "$T/run1.log" "addon-test: menu \(tidewall\) items: .*\[Test Add-on\] .*\| Open Test Add-on \| Full Screen \| Test Add-on Settings…"
+check "…and in Both icons"                        "$T/run1.log" "addon-test: menu \(both\) items: .*\| Open Test Add-on \| Full Screen \| Test Add-on Settings…"
+refute "built-in, repeated or malformed actions: no item" "$T/run1.log" "addon-test: menu .*items: .*(Quit It|Bad|Again|Nolabel)"
+# (both menus and the page: each time, Tidewall yields activation to the add-on's process, then posts the action)
+YIELDS=$(grep -cE "\[addons\] testaddon fullscreen: yielded activation to pid [0-9]+" "$T/run1.log")
+[ "$YIELDS" -ge 3 ] && echo "  ok   chosen: Tidewall yields activation to it ($YIELDS times)" \
+  || { echo "  FAIL chosen 3 times, yielded activation $YIELDS times"; FAILS=$((FAILS + 1)); }
+[ "$(grep -c '^ACTION fullscreen anchor=none' "$LOG")" -ge 3 ] && echo "  ok   …then posts it (both menus and the page)" \
+  || { echo "  FAIL the action wasn't posted three times (both menus, the page)"; FAILS=$((FAILS + 1)); }
+check "the page: a button for it, beside Open"    "$T/run1.log" "PAGE-ACTS Open Test Add-on\|Full screen\|Check for updates"
+refute "an action it doesn't name isn't sent"     "$LOG" "^ACTION selfdestruct"
 check "the page shows the add-on's own change"    "$T/run1.log" 'PAGE-VALUES .*"motion":"Still"'
 check "…and the changes made in Tidewall"         "$T/run1.log" 'PAGE-VALUES .*"glow":0.25'
 check "Both icons: hello again, saying so"        "$LOG" "^HELLO pid=$TW Number menuBar=\{testaddon:both\} Dictionary"

@@ -20,7 +20,11 @@ installed yet. Each entry:
 | `feed` | `https://github.com/Keshav-Madhav/afterglow/releases/latest/download/update.json` | its signed release feed (§5, Get) |
 | `signedAs` | `afterglow-update-v1` | the first line of the message its feed's signature covers: the feed's format |
 | `publicKey` | `g+uEypoLKXNDWPkPU2MCXSPiDhfESRIHzcbn70FzKnQ=` | the Ed25519 key (base64) its feed is signed with |
-| copies | `themes/ui/addons/afterglow/` | its `TidewallAddon.json` and `preview` image, laid out as in its bundle's Resources, as of when this Tidewall was built: what the page shows before it's installed |
+| copies | `themes/ui/addons/afterglow/` | its `TidewallAddon.json`, its `preview` image and its `icon`, laid out as in its bundle's Resources, as of when this Tidewall was built: what the page shows before it's installed |
+
+The catalogue's copy of a manifest is the add-on's own, plus what only the catalogue needs: `disclosure` and `icon`
+(§2). Refresh it whenever the add-on releases a new manifest or look (copy the manifest, keep those two keys, copy its
+preview and icon).
 
 The feed format (`signedAs`) and key are part of each add-on's entry: every add-on signs its releases its own way, with
 its own key, and Tidewall checks exactly that. Once an add-on is installed, Tidewall reads the manifest from the app
@@ -30,19 +34,28 @@ itself (§2) and ignores the catalogue's copy.
 
 `Contents/Resources/TidewallAddon.json` in the add-on's bundle. Its format is documented at the add-ons block of
 `themes/ui/index.html` (search "The manifest is a JSON file"): `id`, `name`, `tagline`, `bundleId`, `requires`,
-`homepage`, `size`, `license`, `tint`, `features`, `power`, `menu`, `sections` of items (`toggle`, `choice`, `slider`,
-`color`, `displays`) with `dependsOn`. Item keys are the add-on's own settings keys.
+`homepage`, `size`, `license`, `tint`, `features`, `power`, `menu`, `actions`, `sections` of items (`toggle`, `choice`,
+`slider`, `color`, `displays`) with `dependsOn`. Item keys are the add-on's own settings keys.
 
 - `power` is its own on/off: the switch in its card's title row (as on System Settings' Bluetooth page), and in its
   header in Tidewall's menu.
 - `preview` (optional): an image file's name (`Preview.jpg`), in its Resources beside the manifest: the picture on its
-  page before it's installed (a quiet placeholder while there's none). `disclosure` (optional): one sentence said next
-  to Get, after Tidewall's own ("Downloads from GitHub, checks its signature, puts it in Applications and opens it."):
-  what it will ask for and what it looks up (Afterglow: your Mac's sound, Apple and lrclib.net).
+  page before it's installed (a quiet placeholder while there's none). `icon` (optional): an image file's name
+  (`Icon.png`, 256 px, drawn as a macOS app icon), beside it too: its icon before it's installed (installed, the app's
+  own icon is shown; with neither, a placeholder in its `tint`). Afterglow's own manifest has no `icon`: the
+  catalogue's copy adds it. `disclosure` (optional): one sentence said next to Get, after Tidewall's own ("Downloads
+  from GitHub, checks its signature, puts it in Applications and opens it."): what it will ask for and what it looks up
+  (Afterglow: your Mac's sound, Apple and lrclib.net).
 - A choice's `options` are plain values, or `{ "value", "label" }` pairs when what's stored isn't what's shown (Afterglow's
   Light: "Music" reads "Beat"). Slider words (`midText`, `less`, `more`) standing alone are shown capitalised.
 - `menu` names the controls Tidewall's menu shows for it. Only toggles (checkmarks) and choices (submenus, the current
   option beside the name) can be there; anything else in the list is left out. Tidewall's menu puts labels in title case.
+- `actions` (optional): what else the add-on does when asked, `[{ "action": "fullscreen", "label": "Full Screen",
+  "help": "…" }]` (Afterglow's). Each is an item in its section of Tidewall's menu, after Open (in "Tidewall only" and
+  "Both icons" alike; labels in title case), and a button beside Open on its page (`help` is its tooltip); choosing one
+  sends the action (§3). `action` is a plain word (letters, digits, `-`) and can't be one of the contract's own (`open`,
+  `checkUpdate`, `quit`) or Tidewall's (`get`, `start`, `uninstall`, `homepage`); at most four are shown, and a repeated
+  or malformed one is left out. Tidewall sends no action a manifest doesn't name.
 - A `displays` value is a list of display UUID strings (`CGDisplayCreateUUIDFromDisplayID`, `CFUUIDCreateString`), the
   displays it's switched **off** on: never display ids (they change when a display is plugged in again).
 
@@ -75,8 +88,15 @@ are almost always inactive). `userInfo` holds property-list values only.
   Tidewall's own settings for it (Start with Tidewall, Menu bar) never go out as a set.
 - **action**: `open` (show its own panel or window; with `anchor`, the screen rect of Tidewall's menu-bar button in
   AppKit screen coordinates, it drops down from there, as if from its own icon: how its panel is reached in "Tidewall
-  only" mode, so nothing it shows, like what's playing, ever has to cross to Tidewall), `checkUpdate`, `quit`.
-  (`get`, `start` and `uninstall` are Tidewall's own work: §5.)
+  only" mode, so nothing it shows, like what's playing, ever has to cross to Tidewall), `checkUpdate`, `quit`, and
+  any its manifest's `actions` names (Afterglow's `fullscreen`: Full Screen on the display with the pointer, or closes
+  it). (`get`, `start` and `uninstall` are Tidewall's own work: §5.)
+  - **Keyboard focus.** From macOS 14 an app can make itself active only when the active app yields to it (cooperative
+    activation): an add-on's `NSApp.activate()` in answer to an action is otherwise refused, and the keys typed next
+    (Full Screen's Space, Esc and arrows) go on to whatever had them. So before posting any action but `quit`, Tidewall
+    calls `NSApp.yieldActivation(to:)` with the add-on's running process (`NSRunningApplication`). That activates
+    nothing by itself: an add-on that wants the keyboard then calls `NSApp.activate()` (Afterglow's Full Screen does;
+    its panel is a non-activating panel, which takes the keyboard without it, so the yield is harmless there).
 - **state**: posted by the add-on at launch, after every settings change (from any source: its own panel included),
   and in answer to hello. `values` holds every key its manifest names. Wire formats: colours are `"#rrggbb"` sRGB
   strings; a `displays` value is the list of display UUID strings it's switched **off** on. Tidewall takes a state only
@@ -97,10 +117,11 @@ are almost always inactive). `userInfo` holds property-list values only.
   Tidewall's menu has the add-on's section: a header row with its name and an on/off switch (its `power` key; the whole
   row, and Return, flip it), the controls its manifest's `menu` names (toggles as checkmarks, choices as submenus with
   the current option's label as their subtitle), "Open <Name>" (sends `open` with the
-  anchor: Tidewall never shows what's playing), "<Name> Settings…" (Tidewall's Settings window on the add-on's page),
-  and "Show <Name> Icon in Menu Bar", the way back to its own icon (it sets `"both"`).
-- `"both"`: each app keeps its own icon; Tidewall's menu has "Open <Name>", "<Name> Settings…" and "Show <Name> Icon in
-  Menu Bar" (ticked: unticking hides it again), inline.
+  anchor: Tidewall never shows what's playing), an item per manifest action ("Full Screen"), "<Name> Settings…"
+  (Tidewall's Settings window on the add-on's page), and "Show <Name> Icon in Menu Bar", the way back to its own icon (it
+  sets `"both"`).
+- `"both"`: each app keeps its own icon; Tidewall's menu has "Open <Name>", its actions ("Full Screen"), "<Name>
+  Settings…" and "Show <Name> Icon in Menu Bar" (ticked: unticking hides it again), inline.
 - An add-on that's installed but stopped ("Start <Name>", with a "Not running" badge), or running but not answering (a
   version from before this contract: "Open <Name>" opens the app again), has those two items inline. Nothing
   installed: one quiet "Add-ons…" item.
@@ -135,18 +156,24 @@ Tidewall) behaves exactly as if this document didn't exist.
 - **Uninstall**: after a confirmation (Cancel is the default), quit it (`quit`, then the usual Apple event if it doesn't hear) and move the app
   to the Trash (its settings stay, so a reinstall finds them).
 - **Updates**: each add-on updates itself (its own signed feed). Tidewall shows its version and can ask it to check.
+- **Actions**: `Addons.action` sends `open`, `checkUpdate`, `quit` and the actions the add-on's manifest names (the
+  menu's items and the page's buttons for them), nothing else, and only while it runs. Before every one but `quit` it
+  yields activation to the add-on's process (`NSApp.yieldActivation(to:)`, §3, Keyboard focus), so what the add-on
+  brings forward gets the keyboard.
 - **The Settings window** (`themes/ui/index.html`): under a quiet divider, Add-ons (the catalogue: a tile each;
   installed, its page; available, Get…, then Get's progress or Try Again; can't run here, what it needs) and below it an
   entry per installed add-on (its icon; a hollow grey ring while it isn't running). Status words: Running / Not
   running for the app; On / Off only for its power switch. Row labels are the manifest's own; a group whose first row
   is called what the group is doesn't print its title again. An add-on's page (`show` with page `addon:<id>`) is its card
-  (its on/off in the title row, Start with Tidewall, Menu bar, Open, Check for updates, Uninstall) and all its settings;
-  not installed, what it does, its preview, what Get does, and Get. An older version that doesn't answer: Check for
-  updates opens its download page, and the Menu bar choice waits for an update.
+  (its on/off in the title row, Start with Tidewall, Menu bar, Open and its actions, Check for updates, Uninstall) and
+  all its settings; not installed, its icon (the catalogue's), what it does, its preview, what Get does, and Get. An
+  older version that doesn't answer: Check for updates opens its download page, and the Menu bar choice waits for an
+  update. An app icon is drawn bare (it has its own shape and margin), never framed in the placeholder's tile.
 - **Tests**: `tools/addon-test.sh` runs this whole contract against a pretend add-on (`tools/addon-test/`), never a real
-  one: a development Tidewall with `--addon-test` has only that add-on in its catalogue. `./tidewall --menu-shot PNG
-  [--menu-mode tidewall|both|stopped|none] [--menu-sub TITLE] [--menu-notices] [--appearance dark]` pictures the
-  menu-bar menu with a pretend Afterglow.
+  one: a development Tidewall with `--addon-test` has only that add-on in its catalogue (its manifest has an action,
+  and a built-in, a repeated and a malformed one that must not show). `./tidewall --menu-shot PNG [--menu-mode
+  tidewall|both|stopped|none] [--menu-sub TITLE] [--menu-notices] [--appearance dark]` pictures the menu-bar menu with
+  a pretend Afterglow (the catalogue's: its actions included).
 
 ## 6. The add-on's side, in short
 

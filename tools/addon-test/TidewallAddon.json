@@ -5,6 +5,9 @@
  "features": [{ "title": "Pretends", "text": "Answers Tidewall's messages and logs what it hears." }],
  "power": { "key": "enabled", "default": true, "help": "Its own on/off." },
  "menu": ["enabled", "lyrics", "motion", "glow"],
+ "actions": [{ "action": "fullscreen", "label": "Full screen", "help": "Fills the screen, as it were." },
+   { "action": "quit", "label": "Quit it" }, { "action": "bad name!", "label": "Bad" }, { "action": "fullscreen", "label": "Again" },
+   { "action": "nolabel" }],
  "sections": [{ "title": "Things", "items": [
    { "key": "lyrics", "type": "toggle", "label": "Words", "default": true },
    { "key": "motion", "type": "choice", "label": "Motion", "options": ["Music", "Flow", "Still"], "default": "Music" },

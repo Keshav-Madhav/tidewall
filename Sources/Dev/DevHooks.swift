@@ -61,7 +61,8 @@ extension App {
 
   /// --addon-test MANIFEST (tools/addon-test.sh): add-ons run for real in a bench, with only the pretend one in the
   /// catalogue. --addon-test-menu adds the menu-bar item (for the anchor); --addon-menu-at T chooses its "Open <Name>",
-  /// --addon-header-at T its header row (as Return does), --addon-toggle-at T its first checkmark.
+  /// --addon-header-at T its header row (as Return does), --addon-toggle-at T its first checkmark, --addon-action-at T[,T…]
+  /// lists its section's items and chooses the first of its manifest's actions.
   func startAddonTest() {
     if args.contains("--addon-test-menu") {
       statusMenu = StatusMenu(app: self)
@@ -84,6 +85,17 @@ extension App {
       else { return log("addon-test: no toggle in the menu") }
       log("addon-test: menu toggle \(m.items[i].title)")
       m.performActionForItem(at: i)
+    }
+    for t in (argValue("--addon-action-at") ?? "").split(separator: ",").compactMap({ Double($0) }) {
+      after(t) { app in   // the menu as it is now (either menu-bar mode), then its first action item
+        guard let a = app.addons.addon(AddonTest.id), let m = app.statusMenu?.menu else { return log("addon-test: no menu") }
+        let names = m.items.filter { !$0.isSeparatorItem }.map { $0.view is SwitchRow ? "[\($0.title)]" : $0.title }
+        log("addon-test: menu (\(a.menuBar)) items: \(names.joined(separator: " | "))")
+        guard let i = m.items.firstIndex(where: { ($0.representedObject as? String)?.hasPrefix("addon-action:") == true })
+        else { return log("addon-test: no action item in the menu") }
+        log("addon-test: menu action \(m.items[i].title)")
+        m.performActionForItem(at: i)
+      }
     }
   }
 

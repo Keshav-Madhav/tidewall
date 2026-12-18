@@ -1,9 +1,9 @@
 import Foundation
 
 /// The add-ons this Tidewall knows (docs/ADDONS.md §1), so it can find one that's installed and offer one that isn't.
-/// Each entry's manifest (and preview image) are copies in themes/ui/addons/<id>/, laid out as the add-on's own
-/// Contents/Resources, as of when this Tidewall was built: once the add-on is installed, the manifest in its own bundle
-/// wins.
+/// Each entry's manifest (and the images it names: its preview, and the icon shown before it's installed) are copies in
+/// themes/ui/addons/<id>/, laid out as the add-on's own Contents/Resources, as of when this Tidewall was built: once the
+/// add-on is installed, the manifest in its own bundle wins (and the app's own icon).
 struct CatalogueEntry {
   let id: String
   /// The current bundle id first; older ones are still recognised.

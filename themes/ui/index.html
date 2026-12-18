@@ -262,7 +262,7 @@
   .ad-icon.big { width: 68px; height: 68px; border-radius: 16px; }
   .ad-icon img { width: 100%; height: 100%; display: block; }
   .ad-icon.ph::before { content: ''; position: absolute; inset: 24% 15%; border-radius: 4px; background: linear-gradient(135deg, var(--ta), var(--tb)); box-shadow: 0 0 12px 1px var(--ta); }
-  .ad-icon.ph::after { content: ''; position: absolute; inset: calc(24% + 2.5px) calc(15% + 2.5px); border-radius: 2px; background: linear-gradient(170deg, #3a2a4c, #141219); }
+  .ad-icon.ph::after { content: ''; position: absolute; inset: calc(24% + 2.5px) calc(15% + 2.5px); border-radius: 2px; background: linear-gradient(170deg, color-mix(in srgb, var(--ta) 22%, #16151a), #121114); }   /* (its screen: a shade of its tint) */
   .ad-acts { display: flex; gap: 8px; padding: 12px 16px; border-top: .5px solid var(--line); }
   .ad-acts .end { margin-left: auto; }
   .ad-feat { display: grid; grid-template-columns: repeat(3, 1fr); }
@@ -291,6 +291,10 @@
   .nav-div { height: .5px; background: var(--line); margin: 9px 9px 8px; }
   .ad-icon.sm { width: 16px; height: 16px; border-radius: 4px; box-shadow: inset 0 0 0 .5px rgba(255,255,255,.14), 0 0 0 .5px rgba(0,0,0,.25); }
   .ad-icon.sm.ph::before { box-shadow: 0 0 3px 0 var(--ta); border-radius: 1px; } .ad-icon.sm.ph::after { inset: calc(24% + 1px) calc(15% + 1px); border-radius: .5px; }
+  /* an app icon (the app's own, or the catalogue's) has its own shape, shadow and margin (a macOS icon's body is about
+     80% of its picture): drawn bare, its body the size of the slot, never framed in the placeholder's tile */
+  .ad-icon.img, .ad-icon.sm.img { background: none; box-shadow: none; border-radius: 0; overflow: visible; }
+  .ad-icon.img img { position: absolute; inset: -12%; width: 124%; height: 124%; }
   nav .ad-nn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   nav .sdot { width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1.25px var(--muted); margin-left: auto; flex: none; }
   /* the catalogue: a tile per add-on */
@@ -952,14 +956,19 @@ function markNotesSeen() { if (S.newNotes) { S.newNotes = false; S.notesSeen = S
      "requires": { "macOS": "15.0", "arch": ["arm64"] },          // arch "arm64" / "x86_64"; left out: any
      "homepage": "https://…", "size": 1900000,                     // size: bytes, the download
      "license": "GPL-3.0",                                         // any licence reads "Free · open source"
-     "tint": ["#b63cff", "#2439ff"],                               // the icon placeholder's colours
+     "tint": ["#c8321a", "#0e0908"],                               // the icon placeholder's colours
      "features": [{ "title": "Cover", "text": "…" }, …],          // what it does, before it's installed (three read best)
      "preview": "Preview.jpg",                                    // its picture before it's installed, beside the manifest
+     "icon": "Icon.png",                                          // its icon before it's installed (256 px), beside it too
      "disclosure": "…",                                           // said next to Get: what it asks for, what it looks up
      "power": { "key": "enabled", "default": true, "help": "…" },  // its own on/off: the first row of its card, and the
                                                                    // switch in its header in Tidewall's menu
      "menu": ["enabled", "lyrics", …],                             // the controls Tidewall's menu shows for it (toggles
                                                                    // and choices; anything else is left out)
+     "actions": [{ "action": "fullscreen", "label": "Full Screen", "help": "…" }],   // what else it does when asked: an
+                                                                   // item in its menu section and a button beside Open
+                                                                   // (a plain-word name, not open, checkUpdate or quit,
+                                                                   // nor one of Tidewall's own below; at most four)
      "sections": [{ "title": "Cover", "items": [item, …] }, …]
    }
    item: { "key", "type", "label", "help", "default", "dependsOn" }, and by type:
@@ -979,7 +988,8 @@ function markNotesSeen() { if (S.newNotes) { S.newNotes = false; S.notesSeen = S
    hold). While it doesn't, the row is greyed out.
 
    To the host: { t: 'addonSet', id, key, value } (one of the add-on's keys, or tidewall.start / tidewall.menuBar, which
-   are Tidewall's own) and { t: 'addonAction', id, action } (get, start, open, checkUpdate, uninstall, homepage). */
+   are Tidewall's own) and { t: 'addonAction', id, action } (get, start, open, checkUpdate, uninstall, homepage, or one of
+   its manifest's actions). */
 const AD = {}, adList = $('#adList'), adCat = $('#adCat'), adNav = $('#adNav');
 const adItems = m => [m.power, ...(m.sections || []).flatMap(s => s.items)].filter(Boolean);
 const adItem = (a, k) => adItems(a.manifest).find(x => x.key === k) || {};
@@ -1010,9 +1020,23 @@ const adLive = a => a.running && a.talk === 'yes';                     // runnin
 const adSize = b => b >= 1e6 ? +(b / 1e6).toFixed(b < 1e7 ? 1 : 0) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
 const adAnd = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1] : l[0] || '';
 const adTint = m => `--ta:${esc((m.tint || [])[0] || '#2cb3a8')};--tb:${esc((m.tint || [])[1] || '#1e72ff')}`;
-/* its icon: the app's own, else a placeholder in its tint; the same picture in the sidebar (sm), the tiles and the cards (big) */
-const adIcon = (a, size) => a.icon ? `<span class="ad-icon${size ? ' ' + size : ''}" aria-hidden="true"><img src="${esc(a.icon)}" alt=""></span>`
-  : `<span class="ad-icon ph${size ? ' ' + size : ''}" style="${adTint(a.manifest)}" aria-hidden="true"></span>`;
+/* its icon: the app's own; else (not installed) the icon its manifest names, beside it in ui/addons/<id>/; else (or that
+   didn't load) a placeholder in its tint. The same picture in the sidebar (sm), the tiles and the cards (big) */
+function adIcon(a, size) {
+  const m = a.manifest, f = adFile(m.icon), cat = f && !NOPIC.has(`addons/${m.id}/${f}`) ? `addons/${m.id}/${f}` : '', src = a.icon || cat;
+  return `<span class="ad-icon${src ? ' img' : ' ph'}${size ? ' ' + size : ''}" style="${adTint(m)}" aria-hidden="true">${
+    src ? `<img src="${esc(src)}" alt=""${a.icon ? '' : ' onerror="adNoIcon(this)"'}>` : ''}</span>`;
+}
+function adNoIcon(img) { NOPIC.add(img.getAttribute('src')); img.parentNode.classList.replace('img', 'ph'); img.remove(); }
+/* the manifest's actions (Afterglow's Full Screen): a button each beside Open, as an item each in Tidewall's menu. Checked
+   as the host checks them: a plain-word name that isn't one of the contract's or Tidewall's own, a label; at most four */
+const AD_OWN = new Set(['open', 'checkUpdate', 'quit', 'get', 'start', 'uninstall', 'homepage']);
+function adActs(m) {
+  const seen = new Set();
+  return (Array.isArray(m.actions) ? m.actions : []).map(x => x && typeof x === 'object' && typeof x.label === 'string' ? Object.assign({}, x, { label: x.label.trim() }) : null)
+    .filter(x => x && typeof x.action === 'string' && /^[A-Za-z0-9-]{1,40}$/.test(x.action) && !AD_OWN.has(x.action) && x.label && x.label.length <= 40
+      && !seen.has(x.action) && seen.add(x.action)).slice(0, 4);
+}
 const adSwitch = (id, key, on, dim, aria, d) => `<div class="sw${on ? ' on' : ''}" id="${id}" role="switch" tabindex="${dim ? -1 : 0}" aria-checked="${on}"${dim ? ' aria-disabled="true"' : ''} data-ak="${esc(key)}"${d !== undefined ? ` data-d="${esc(d)}"` : ''} ${aria}></div>`;
 const adTx = (id, label, help) => `<div class="tx"><b id="${id}-t">${esc(label)}</b>${help ? `<span id="${id}-d">${esc(help)}</span>` : ''}</div>`;
 const adDisp = d => d.uuid || String(d.id);                             // a display as an add-on knows it (its UUID)
@@ -1063,7 +1087,8 @@ function adCard(a, st) {
     <div class="rowx">${adTx(id + '-mb', 'Menu bar', `Tidewall only: ${m.name}’s icon hides, and Tidewall’s menu gets its ${menu || 'controls'}. Both icons: each app keeps its own.`)}
       <div class="ctl"><div class="col"><div class="seg${old ? ' off' : ''}" role="group" id="${id}-mb" data-ak="tidewall.menuBar" aria-labelledby="${id}-mb-t" aria-describedby="${id}-mb-d${old ? ` ${id}-mb-n` : ''}">${[['tidewall', 'Tidewall only'], ['both', 'Both icons']].map(([v, l]) =>
         `<button data-v="${v}" class="${mb === v ? 'on' : ''}" aria-pressed="${mb === v}"${old ? ' disabled' : ''}>${l}</button>`).join('')}</div>${old ? `<div class="ad-mbnote" id="${id}-mb-n">Update ${name} to choose this.</div>` : ''}</div></div></div>
-    <div class="ad-acts">${live ? `<button class="btn" data-act="open">Open ${name}</button>` : ''}<button class="btn" data-act="checkUpdate"${run && a.talk !== 'waiting' ? (old ? ` title="Opens ${name}’s download page"` : '') : ` disabled title="${name} checks for its own updates while it’s running"`}>Check for updates</button>${
+    <div class="ad-acts">${live ? `<button class="btn" data-act="open">Open ${name}</button>` + adActs(m).map(x =>
+      `<button class="btn" data-act="${esc(x.action)}"${x.help ? ` title="${esc(x.help)}"` : ''}>${esc(x.label)}</button>`).join('') : ''}<button class="btn" data-act="checkUpdate"${run && a.talk !== 'waiting' ? (old ? ` title="Opens ${name}’s download page"` : '') : ` disabled title="${name} checks for its own updates while it’s running"`}>Check for updates</button>${
       a.busy === 'uninstall' ? '<button class="btn end" aria-disabled="true">Uninstalling…</button>' : '<button class="btn end" data-act="uninstall">Uninstall…</button>'}</div>
   </div>`;
 }
@@ -1281,14 +1306,14 @@ setTimeout(() => { if (!DESK) { wins = layoutFor('sample'); sizeScreen(); drawWi
 /* A browser (no host): pretend state, for working on the page and for screenshots. twPretend(name, extra) puts the add-on
    in a state: running (the default), stopped, waiting, old (an older version that doesn't answer), absent, getting,
    failed, unsupported, or none (nothing in the catalogue); `extra` is merged into its entry (an icon, values). Afterglow's
-   manifest is the catalogue's copy (ui/addons/afterglow.json). */
+   manifest is the catalogue's copy (ui/addons/afterglow/TidewallAddon.json); its icon, the catalogue's Icon.png. */
 if (!window.webkit || !webkit.messageHandlers || !webkit.messageHandlers.ui) {
   const base = { t: 'state', current: 'railway', seed: 7, version: '1.7.1', settings: { restWhenIdle: true, fps: 0, margin: 140, reactWindows: true, reactCursor: true }, variants: {},
     displays: [{ id: 1, uuid: '37D8832A-2D66-02CA-B9F7-8F30A301B230', name: 'Built-in Retina Display', x: 0, y: 1080, w: 1512, h: 982, theme: 'railway', own: false, main: true },
                { id: 2, uuid: 'E1A5B6C2-4F0D-4B7A-9A61-2C9E5D3F7B10', name: 'BenQ', x: -500, y: 0, w: 1920, h: 1080, theme: 'celestial', own: true }], mac: { os: '15.2', arch: 'arm64' }, addons: [] };
   let MAN = null;
   window.twPretend = (st, extra) => {
-    const a = Object.assign({ manifest: MAN, version: '1.0', running: true, talk: 'yes', start: true, menuBar: 'tidewall', from: 'GitHub',
+    const a = Object.assign({ manifest: MAN, version: '1.2.0', running: true, talk: 'yes', start: true, menuBar: 'tidewall', from: 'GitHub',
       values: { lyricsStyle: 'Shuffle', lyricsSize: 1.2, lyricsSpeed: -0.3, lyricsLead: 0.4, motion: 'Flow', ownColors: true, glow: 0.25 } }, {
       stopped: { running: false, talk: '' }, waiting: { talk: 'waiting' }, old: { talk: 'no' },
       absent: { version: null, running: false, talk: '', values: {} }, unsupported: { version: null, running: false, talk: '', values: {} },

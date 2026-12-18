@@ -203,7 +203,8 @@ extension AppWindow {
     return true
   }
 
-  /// The add-on page's buttons: Tidewall's own work (get, start, uninstall, its homepage), or passed on (open, checkUpdate).
+  /// The add-on page's buttons: Tidewall's own work (get, start, uninstall, its homepage), or passed on (open, checkUpdate,
+  /// and the actions its manifest names).
   private func addonAction(_ id: String, _ action: String, app: App) {
     switch action {
     case "get": app.addons.get(id)
@@ -214,6 +215,7 @@ extension AppWindow {
       if let s = app.addons.addon(id)?.manifest["homepage"] as? String, let url = URL(string: s), url.scheme == "https" {
         NSWorkspace.shared.open(url)
       }
+    case _ where app.addons.addon(id)?.has(action: action) == true: app.addons.action(id, action)
     default: log("[ui] unknown add-on action \(action)")
     }
   }
