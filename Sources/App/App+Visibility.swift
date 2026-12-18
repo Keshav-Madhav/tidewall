@@ -5,12 +5,14 @@ import Cocoa
 /// - A page rests (keeps its last frame, draws nothing) while paused, asleep, locked, idle, paused on battery, or when
 ///   nothing of it shows but through the menu bar and Dock.
 /// - A screen covered by a full-screen app for 15 s, or but for its menu bar and Dock (a maximized window) for 30 s,
-///   swaps its page for a still picture of it as it was covered.
+///   swaps its page for a still picture of it as it was covered. Afterglow's song cover over a whole screen counts as
+///   a full-screen app (App+Afterglow).
 /// - Away for a while (paused, locked or asleep 90 s, idle at the desk 10 minutes), every page is let go, all of its
 ///   memory with it, and a still picture stays on each screen until you're back.
 extension App {
   func dispatch(live: Bool) {
-    if !benchMode && !live { updateCoveredScreens() }
+    let hiddenByAfterglow = underAfterglow
+    if (!benchMode || App.afterglowBench) && !live { updateCoveredScreens(hiddenByAfterglow) }
     scheduleCoverCheck()
     let resting = userPaused || asleep || idleRest
     let wasIdle = Tracker.idle
@@ -49,7 +51,8 @@ extension App {
       w.setPointerShapes(here.map { lastRects[$0] }, owners: here.map(owner))
       // never pause while windows move: a sliver of the scene may still show and must keep up
       let onlyBehindBars = !live && isCovered(benchMode ? w.cgFrame : usableHere, w.realRects)
-      let pause = resting || power.paused || onlyBehindBars
+      // (under Afterglow's cover nothing of it shows, however the windows move)
+      let pause = resting || power.paused || onlyBehindBars || hiddenByAfterglow.contains(w.screenID)
       if !pause && w.ready && w.seenSince == nil { w.seenSince = now }
       w.update(rects: shown.map { lastRects[$0] }, owners: shown.map(owner), live: live, pause: pause)
     }
@@ -88,12 +91,14 @@ extension App {
 
   // MARK: covered screens
 
-  private func updateCoveredScreens() {
+  private func updateCoveredScreens(_ hiddenByAfterglow: Set<CGDirectDisplayID>) {
     let now = ProcessInfo.processInfo.systemUptime
     for s in NSScreen.screens {
       let id = s.displayID
-      let covered = isCovered(usableFrame(s), lastRects)                 // (the usable part lies inside the whole screen)
-      let full = covered && isCovered(s.cgFrame, lastRects)
+      // Afterglow's cover over the whole screen counts as a full-screen app (App+Afterglow)
+      let hidden = hiddenByAfterglow.contains(id)
+      let covered = hidden || isCovered(usableFrame(s), lastRects)       // (the usable part lies inside the whole screen)
+      let full = hidden || covered && isCovered(s.cgFrame, lastRects)
       if covered {
         if coveredSince[id] == nil {
           coveredSince[id] = now
@@ -108,6 +113,12 @@ extension App {
         if full {
           // the picture taken as it was covered stays behind the full-screen app, so coming back the new page takes
           // over from it (with none, the bare window showed beige until the page had drawn)
+          if pendingStills[id] == nil, hidden, w.ready {
+            // Under Afterglow's cover the page is still drawn (macOS doesn't count it hidden), so a page too new for a
+            // picture as the cover came (one rebuilt as a song paused, then played on) gives one now
+            takeStillThenRelease(id, w)
+            continue
+          }
           if let img = pendingStills[id] { releaseToStill(id, w, img) } else {
             w.close()
             walls[id] = nil
@@ -143,6 +154,22 @@ extension App {
     guard let t = w.seenSince, ProcessInfo.processInfo.systemUptime - t > 5 else { return }
     w.web.takeSnapshot(with: nil) { [weak self] img, _ in
       if let self, let img, coveredSince[id] != nil { pendingStills[id] = img }
+    }
+  }
+
+  private func takeStillThenRelease(_ id: CGDirectDisplayID, _ w: Wallpaper) {
+    guard !takingStill.contains(id) else { return }
+    takingStill.insert(id)
+    w.web.takeSnapshot(with: nil) { [weak self] img, _ in
+      guard let self else { return }
+      takingStill.remove(id)
+      guard walls[id] === w, coveredSince[id] != nil else { return }   // uncovered, or a new page, meanwhile
+      if let img { releaseToStill(id, w, img) } else {
+        w.close()
+        walls[id] = nil
+        dormant.insert(id)
+      }
+      log("screen \(id) under Afterglow's cover: released its page\(img != nil ? " (a still picture behind)" : "")")
     }
   }
 
