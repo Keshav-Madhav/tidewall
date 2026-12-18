@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.8.0]
+
+### Add-ons (Mac)
+- Tidewall can now be joined by add-ons: separate apps that also work on their own, and that Tidewall finds, starts
+  and sets up for you. The first is Afterglow, the music wallpaper (the song's cover on your desktop, its lyrics, and a
+  light round the screen edge to the beat; macOS 15 or later, Apple silicon).
+- A new Add-ons page in Settings lists them. Get one from there: it downloads from GitHub, its signature is checked,
+  and it goes in your Applications folder. Each add-on you have gets its own page in the sidebar, with every one of
+  its settings, a switch, and Start with Tidewall (one login item starts both).
+- Menu bar: "Tidewall only" (the default) puts an add-on's quick controls in Tidewall's menu instead of a second
+  icon, with Open Afterglow to drop its own panel from Tidewall's icon; "Both icons" keeps each app's own. Show
+  Afterglow Icon in Menu Bar brings its icon back at any time, and it comes back by itself if Tidewall quits.
+
+### The menu-bar menu
+- Reworked: your wall (per display, each showing the wall it's on) and Pause first, then your add-ons, then Tidewall
+  Settings, Options (where the CPU, GPU and memory readout now lives), updates and Quit.
+
 ## [1.7.1]
 
 ### With Afterglow
