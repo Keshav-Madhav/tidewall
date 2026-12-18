@@ -53,7 +53,8 @@ final class App: NSObject, NSApplicationDelegate {
   var afterglow: Set<CGDirectDisplayID> = []
   var afterglowUntil = 0.0
   var afterglowTimer: Timer?
-  var takingStill: Set<CGDirectDisplayID> = []   // a picture on its way before a page is let go (App+Visibility)
+  var afterglowStops: [DispatchSourceProcess] = []   // Afterglow's process, watched while it holds a claim
+  var takingStill: [CGDirectDisplayID: Double] = [:]   // a picture asked for (when) before a page is let go (App+Visibility)
 
   var tunnelTimer: Timer?
   private var idleTimer: Timer?

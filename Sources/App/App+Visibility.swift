@@ -158,11 +158,12 @@ extension App {
   }
 
   private func takeStillThenRelease(_ id: CGDirectDisplayID, _ w: Wallpaper) {
-    guard !takingStill.contains(id) else { return }
-    takingStill.insert(id)
+    let now = ProcessInfo.processInfo.systemUptime
+    if let asked = takingStill[id], now - asked < 5 { return }   // (one that never answers is asked again, 5 s on)
+    takingStill[id] = now
     w.web.takeSnapshot(with: nil) { [weak self] img, _ in
       guard let self else { return }
-      takingStill.remove(id)
+      takingStill[id] = nil
       guard walls[id] === w, coveredSince[id] != nil else { return }   // uncovered, or a new page, meanwhile
       if let img { releaseToStill(id, w, img) } else {
         w.close()
