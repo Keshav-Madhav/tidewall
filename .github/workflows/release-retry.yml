@@ -12,7 +12,11 @@ permissions:
   actions: write
 jobs:
   retry:
-    if: github.event.workflow_run.conclusion == 'cancelled' && github.event.workflow_run.run_attempt < 4
+    # (GitHub calls such a run "cancelled", or "failure" when the jobs before the stranded one had succeeded: 1.8.1's
+    # second attempt built both apps, then its publish job never got a machine and the run read "failure")
+    if: >-
+      (github.event.workflow_run.conclusion == 'cancelled' || github.event.workflow_run.conclusion == 'failure')
+      && github.event.workflow_run.run_attempt < 4
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -23,12 +27,13 @@ jobs:
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
           jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT/jobs")
-          cancelled=$(jq '[.jobs[] | select(.conclusion == "cancelled")] | length' <<<"$jobs")
-          ran=$(jq '[.jobs[] | select(.conclusion == "cancelled") | .steps | length] | add // 0' <<<"$jobs")
-          if [ "$cancelled" -eq 0 ] || [ "$ran" -ne 0 ]; then
-            echo "::notice::run $RUN attempt $ATTEMPT was cancelled after steps had run: left as it is"
+          # the jobs that didn't finish well: re-run only if every one of them was cancelled before running a step
+          unfinished=$(jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")] | length' <<<"$jobs")
+          stranded=$(jq '[.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0)] | length' <<<"$jobs")
+          if [ "$unfinished" -eq 0 ] || [ "$stranded" -ne "$unfinished" ]; then
+            echo "::notice::run $RUN attempt $ATTEMPT failed or was cancelled after steps had run: left as it is"
             exit 0
           fi
-          echo "::notice::run $RUN attempt $ATTEMPT: $cancelled job(s) never got a runner; re-running in a minute"
+          echo "::notice::run $RUN attempt $ATTEMPT: $stranded job(s) never got a runner; re-running in a minute"
           sleep 60
           gh run rerun "$RUN" --failed -R "$GITHUB_REPOSITORY"
