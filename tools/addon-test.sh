@@ -1,0 +1,135 @@
+#!/bin/bash
+# The add-on contract (docs/ADDONS.md) end to end, with a pretend add-on and never the real Afterglow: a development
+# Tidewall runs behind your wallpaper (--bench --behind) with --addon-test, so its catalogue is one pretend add-on,
+# "testaddon" (tools/addon-test/: PretendAddon.swift and its manifest), which logs every message it hears.
+#   1. installed, not running: Tidewall starts it (Start with Tidewall); hello, state, set and action arrive with the
+#      right userInfo, from the Settings page and from the menu-bar menu ("Test Add-on…" carries the button's anchor);
+#      the page shows a change the add-on made itself; switching the menu bar to "Both icons" says hello again;
+#      Uninstall quits it and moves it to the Trash
+#   2. Get: a feed signed with a throwaway key, served on 127.0.0.1; the app is checked, installed (into a test
+#      folder, never Applications), opened, and answers; then removed again
+#   3. Get from a feed signed with another key: refused, nothing installed
+# Usage: tools/addon-test.sh   (KEEP=1 keeps the work folder). It adds a Tidewall icon to the menu bar for a few seconds.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+[ -x ./tidewall ] || bash tools/dev-build.sh || exit 1
+LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+# (in build/, not a temporary folder: Launch Services doesn't list apps that live in one)
+mkdir -p build
+T=$(mktemp -d "$PWD/build/addon-test.XXXXXX")
+NAME="Tidewall Test Add-on"
+export TIDEWALL_ADDON_BUNDLE="app.tidewall.testaddon.r$RANDOM$RANDOM"   # (its own each run: a copy an earlier run left can't stand in)
+APP="$T/build/$NAME.app"
+LOG="$T/addon.log"
+FAILS=0
+HTTP=""
+cleanup() {
+  [ -n "$HTTP" ] && kill "$HTTP" 2>/dev/null
+  pkill -f "$NAME.app/Contents/MacOS/PretendAddon" 2>/dev/null
+  for d in "$APP" "$T/apps/$NAME.app"; do "$LSREG" -u "$d" 2>/dev/null; done
+  rm -rf "$HOME/.Trash/$NAME"*.app   # (what Uninstall moved there: this test's own apps only)
+  [ "${KEEP:-}" = 1 ] && echo "kept $T" || rm -rf "$T"
+}
+trap cleanup EXIT
+check() {   # check NAME FILE PATTERN
+  if grep -qE -- "$3" "$2"; then echo "  ok   $1"; else echo "  FAIL $1   (no /$3/ in $(basename "$2"))"; FAILS=$((FAILS + 1)); fi
+}
+refute() {  # refute NAME FILE PATTERN
+  if grep -qE -- "$3" "$2"; then echo "  FAIL $1   (/$3/ in $(basename "$2"))"; FAILS=$((FAILS + 1)); else echo "  ok   $1"; fi
+}
+
+echo "== building the pretend add-on"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$T/feed" "$T/apps"
+swiftc -O tools/addon-test/PretendAddon.swift -o "$APP/Contents/MacOS/PretendAddon" -target arm64-apple-macos14 || exit 1
+cp tools/addon-test/TidewallAddon.json "$APP/Contents/Resources/TidewallAddon.json"
+cat > "$APP/Contents/Info.plist" <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>$TIDEWALL_ADDON_BUNDLE</string>
+  <key>CFBundleName</key><string>$NAME</string>
+  <key>CFBundleExecutable</key><string>PretendAddon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>2.0</string>
+  <key>LSUIElement</key><true/>
+  <key>TestLog</key><string>$LOG</string>
+</dict></plist>
+PL
+codesign --force --sign - "$APP" >/dev/null 2>&1 || exit 1
+(cd "$T/build" && ditto -c -k --keepParent "$NAME.app" "$T/feed/addon.zip")
+"$LSREG" -f "$APP"
+MANIFEST="$PWD/tools/addon-test/TidewallAddon.json"
+RUN=(./tidewall --bench --behind --theme gallery --nowin --addon-test "$MANIFEST")
+
+echo "== 1. start, hello, state, set, action, uninstall"
+cat > "$T/steps1.json" <<'J'
+[{"at": 5, "ui": "JSON.stringify(S.addons.map(a => [a.manifest.id, a.version, a.running, a.talk, a.menuBar]))"},
+ {"at": 5.5, "ui": "go('addon:testaddon'); send({t:'addonSet',id:'testaddon',key:'glow',value:0.25}); send({t:'addonSet',id:'testaddon',key:'tint',value:'#12AB34'}); send({t:'addonSet',id:'testaddon',key:'nope',value:1}); send({t:'addonSet',id:'testaddon',key:'glow',value:'x'}); 'PAGE-SET sent'"},
+ {"at": 10, "ui": "'PAGE-VALUES ' + JSON.stringify(AD.testaddon.values)"},
+ {"at": 10.5, "ui": "send({t:'addonSet',id:'testaddon',key:'tidewall.menuBar',value:'both'}); 'PAGE-MB both'"},
+ {"at": 12, "shot": "SHOT1"},
+ {"at": 13, "ui": "send({t:'addonAction',id:'testaddon',action:'uninstall'}); 'PAGE-UNINSTALL'"},
+ {"at": 18, "ui": "'PAGE-AFTER ' + JSON.stringify(S.addons.map(a => [a.version || null, a.running]))"}]
+J
+sed -i '' "s#SHOT1#$T/page1#" "$T/steps1.json"
+TIDEWALL_ADDON_CONFIRM=yes "${RUN[@]}" --secs 19 --addon-test-menu --addon-menu-at 7.5 --addon-toggle-at 8.5 --uisteps "$T/steps1.json" > "$T/run1.log" 2>&1 &
+TW=$!
+wait $TW
+touch "$LOG"
+check "Tidewall started it"                       "$LOG" "^LAUNCHED"
+check "hello: pid (a number) and menuBar"         "$LOG" "^HELLO pid=$TW Number menuBar=\{testaddon:tidewall\} Dictionary"
+check "the page saw it running and answering"     "$T/run1.log" '\["testaddon","2.0",true,"yes","tidewall"\]'
+check "set from the page: a number"               "$LOG" "^SET glow 0.25 Number"
+check "set from the page: a colour, lower-cased"  "$LOG" "^SET tint #12ab34 String"
+refute "a key it doesn't have isn't passed on"    "$LOG" "^SET nope"
+refute "a value of the wrong type isn't passed on" "$LOG" "^SET glow x"
+check "the menu's \"Test Add-on…\": open + anchor" "$LOG" "^ACTION open anchor=\[[-0-9.]+,[-0-9.]+,[0-9.]+,[0-9.]+\] Array"
+check "the menu's checkmark: a Bool"              "$LOG" "^SET lyrics false Bool"
+check "the page shows the add-on's own change"    "$T/run1.log" 'PAGE-VALUES .*"motion":"Still"'
+check "…and the changes made in Tidewall"         "$T/run1.log" 'PAGE-VALUES .*"glow":0.25'
+check "Both icons: hello again, saying so"        "$LOG" "^HELLO pid=$TW Number menuBar=\{testaddon:both\} Dictionary"
+refute "Tidewall's own settings stay its own"     "$LOG" "^SET tidewall"
+check "uninstall: asked to quit"                  "$LOG" "^ACTION quit"
+check "uninstall: gone to the Trash"              "$T/run1.log" "testaddon moved to the Trash"
+check "the page: not installed any more"          "$T/run1.log" 'PAGE-AFTER \[\[null,false\]\]'
+[ -e "$APP" ] && { echo "  FAIL the app is still at $APP"; FAILS=$((FAILS + 1)); }
+
+echo "== 2. Get from a signed feed"
+KEYS=$(swift tools/update-sign.swift keygen) || exit 1
+PRIV=$(echo "$KEYS" | awk '/^private/ {print $NF}'); PUB=$(echo "$KEYS" | awk '/^public/ {print $NF}')
+PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+echo "A pretend release." > "$T/notes.txt"
+TIDEWALL_ADDON_KEY="$PRIV" swift tools/update-sign.swift sign-addon testaddon-update-v1 "$T/feed/addon.zip" 2.0 "http://127.0.0.1:$PORT/addon.zip" "$T/notes.txt" > "$T/feed/update.json" || exit 1
+swift tools/update-sign.swift verify-addon testaddon-update-v1 "$T/feed/addon.zip" "$T/feed/update.json" "$PUB" | sed 's/^/  /'
+python3 -m http.server "$PORT" --bind 127.0.0.1 -d "$T/feed" > "$T/http.log" 2>&1 &
+HTTP=$!
+sleep 1
+: > "$LOG"
+cat > "$T/steps2.json" <<'J'
+[{"at": 4, "ui": "go('addons'); send({t:'addonAction',id:'testaddon',action:'get'}); 'PAGE-GET ' + JSON.stringify(S.addons.map(a => [a.version || null, a.running]))"},
+ {"at": 12, "ui": "'PAGE-GOT ' + page + ' ' + JSON.stringify(S.addons.map(a => [a.version || null, a.running, a.talk]))"},
+ {"at": 12.5, "shot": "SHOT2"},
+ {"at": 13, "ui": "send({t:'addonAction',id:'testaddon',action:'uninstall'}); 'PAGE-UNINSTALL'"},
+ {"at": 18, "ui": "'PAGE-AFTER ' + JSON.stringify(S.addons.map(a => [a.version || null, a.running]))"}]
+J
+sed -i '' "s#SHOT2#$T/page2#" "$T/steps2.json"
+TIDEWALL_ADDON_FEED="http://127.0.0.1:$PORT/update.json" TIDEWALL_ADDON_TESTKEY="$PUB" TIDEWALL_ADDON_DEST="$T/apps" TIDEWALL_ADDON_CONFIRM=yes \
+  "${RUN[@]}" --secs 19 --uisteps "$T/steps2.json" > "$T/run2.log" 2>&1
+check "not installed at first"                    "$T/run2.log" 'PAGE-GET \[\[null,false\]\]'
+check "installed into the test folder"            "$T/run2.log" "installed testaddon at $T/apps/$NAME.app"
+check "opened, and it answers"                    "$LOG" "^LAUNCHED"
+check "the page: installed, running, its page"    "$T/run2.log" 'PAGE-GOT addon:testaddon \[\["2.0",true,"yes"\]\]'
+check "removed again"                             "$T/run2.log" 'PAGE-AFTER \[\[null,false\]\]'
+
+echo "== 3. a feed signed with another key"
+KEYS2=$(swift tools/update-sign.swift keygen); PUB2=$(echo "$KEYS2" | awk '/^public/ {print $NF}')
+cat > "$T/steps3.json" <<'J'
+[{"at": 4, "ui": "send({t:'addonAction',id:'testaddon',action:'get'}); 'PAGE-GET'"},
+ {"at": 8, "ui": "'PAGE-ERR ' + JSON.stringify(S.addons.map(a => [a.version || null, a.error || '']))"}]
+J
+TIDEWALL_ADDON_FEED="http://127.0.0.1:$PORT/update.json" TIDEWALL_ADDON_TESTKEY="$PUB2" TIDEWALL_ADDON_DEST="$T/apps" \
+  "${RUN[@]}" --secs 9 --uisteps "$T/steps3.json" > "$T/run3.log" 2>&1
+check "refused, and says why"                     "$T/run3.log" "PAGE-ERR \[\[null,\"Tidewall can’t check this download"
+[ -e "$T/apps/$NAME.app" ] && { echo "  FAIL it was installed anyway"; FAILS=$((FAILS + 1)); }
+
+if [ $FAILS = 0 ]; then echo "add-on contract: all passed"; else echo "add-on contract: $FAILS failed (KEEP=1 keeps the logs)"; exit 1; fi

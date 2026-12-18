@@ -32,7 +32,10 @@ Pages/                  `SchemeHandler` (serves `themes/`), `HostScript` (loads 
 Walls/                  `Wallpaper` (one desktop-level window + web view per screen; all share one web process via
                         `_setRelatedWebView:`), display frames and pretend displays
 Desktop/                `Tracker` (polls `CGWindowListCopyWindowInfo`), desktop icons
-UI/                     `AppWindow` (the app window and its JS bridge, `TitlebarDrag`), the menus
+UI/                     `AppWindow` (the app window and its JS bridge, `TitlebarDrag`), the menus (`StatusMenu`: the
+                        menu-bar menu, add-on sections included)
+Addons/                 add-ons (docs/ADDONS.md): `Catalogue` (the add-ons Tidewall knows), `Addons` (finding them, the
+                        messages, Start with Tidewall), `Install` (Get from a signed feed, uninstall)
 Update/                 `Updater` (signed feed, patches, the swap helper), `Mover` (offers to move into Applications)
 Support/                `Usage` (CPU/GPU/memory meter), problem reports, small extensions
 System/                 `LoginItem` (a LaunchAgent)
@@ -63,6 +66,9 @@ tools/bench.sh LABEL SECS -- --theme T --layout cascade [--sweep] [--profile]   
 ./tidewall --bench … --film DIR --choreo shot.json --timescale 0.4   # scripted desktop (keyframed windows, Stage Manager cards, cursor path)
                                                                        # in slow motion: the page's clocks run 0.4×, so frames play back smooth
 ./tidewall --ui-only --demo …               # the app window plays a scripted demo (a cursor drags the preview's window)
+tools/addon-test.sh                         # the add-on contract end to end with a pretend add-on (never a real one)
+./tidewall --menu-shot out.png [--menu-mode tidewall|both|stopped|none] [--menu-sub Wall] [--appearance dark]
+                                            # the menu-bar menu (pretend Afterglow), popped up for a moment and pictured
 ```
 
 There are no unit tests: `tools/regress.sh` is the safety net (JS errors, crashes, pages that never get ready, blank walls; `tools/visual-check.py` compares each wall with `tools/visual-baseline.json`, and after a deliberate visual change, `--update-visuals` once you have looked at the sheet). Beyond that, verify by looking: `--bench --snapshot` (and `--frames DIR --every S` for motion, `--hop S`

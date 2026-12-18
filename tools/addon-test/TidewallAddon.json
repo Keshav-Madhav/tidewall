@@ -1,0 +1,14 @@
+{
+ "id": "testaddon", "name": "Test Add-on", "tagline": "A pretend add-on, for tools/addon-test.sh.", "bundleId": "app.tidewall.testaddon",
+ "requires": { "macOS": "14.0" }, "homepage": "https://github.com/Keshav-Madhav/tidewall", "size": 120000, "license": "GPL-3.0",
+ "tint": ["#2cb3a8", "#1e72ff"],
+ "features": [{ "title": "Pretends", "text": "Answers Tidewall's messages and logs what it hears." }],
+ "power": { "key": "enabled", "default": true, "help": "Its own on/off." },
+ "menu": ["enabled", "lyrics", "motion", "glow"],
+ "sections": [{ "title": "Things", "items": [
+   { "key": "lyrics", "type": "toggle", "label": "Words", "default": true },
+   { "key": "motion", "type": "choice", "label": "Motion", "options": ["Music", "Flow", "Still"], "default": "Music" },
+   { "key": "glow", "type": "slider", "label": "Glow", "min": 0, "max": 1, "step": 0.01, "default": 0.6 },
+   { "key": "tint", "type": "color", "label": "Tint", "default": "#b63cff" },
+   { "key": "hidden", "type": "displays", "label": "Displays", "default": [] }] }]
+}

@@ -2,8 +2,9 @@ import Cocoa
 
 /// The menu-bar glyph: a window with a tide curling inside it, the app icon's idea as a template image so it follows the
 /// menu bar's appearance.
-func menuGlyph() -> NSImage {
-  let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+func menuGlyph(size: CGFloat = 18) -> NSImage {
+  let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { _ in
+    NSGraphicsContext.current?.cgContext.scaleBy(x: size / 18, y: size / 18)
     NSColor.black.set()
     let frame = NSBezierPath(roundedRect: NSRect(x: 1.6, y: 2.6, width: 14.8, height: 12.8), xRadius: 3.5, yRadius: 3.5)
     frame.lineWidth = 1.5
@@ -59,10 +60,12 @@ func buildMainMenu(_ open: @escaping () -> Void) {
 final class ClosureItem: NSMenuItem {
   private let handler: () -> Void
 
-  init(_ t: String, _ handler: @escaping () -> Void) {
+  /// `key`: its key equivalent (with ⌘); `symbol`: an SF Symbol as its image, or `image` itself.
+  init(_ t: String, key: String = "", symbol: String? = nil, image: NSImage? = nil, _ handler: @escaping () -> Void) {
     self.handler = handler
-    super.init(title: t, action: #selector(run), keyEquivalent: "")
+    super.init(title: t, action: #selector(run), keyEquivalent: key)
     target = self
+    self.image = image ?? symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
   }
 
   required init(coder: NSCoder) { fatalError() }

@@ -1,0 +1,448 @@
+import Cocoa
+
+/// Tidewall's side of the add-on contract (docs/ADDONS.md): finds each catalogue add-on through Launch Services, starts
+/// the ones set to start with Tidewall, says hello (at launch, when its add-on settings change, every 60 s), keeps each
+/// add-on's last state (what it says its settings are), and passes on what the Settings window and the menu change.
+/// Getting and removing one is in AddonInstaller.swift.
+///
+/// A test run never talks to a real add-on: benches, --ui-only windows and isolated test copies are quiet (they find and
+/// listen, but never post, start, install or remove anything) unless --addon-test swaps the catalogue for a pretend one.
+final class Addons: NSObject {
+  final class Addon {
+    let entry: CatalogueEntry
+    var id: String { entry.id }
+    /// The installed app (nil: not installed), and its version.
+    var url: URL?
+    /// The installed bundle's version, and the one the running add-on says it is (what's shown once it has said).
+    var bundleVersion: String?
+    var stateVersion: String?
+    var version: String? { linked ? stateVersion ?? bundleVersion : bundleVersion }
+    /// Its own manifest (Contents/Resources/TidewallAddon.json), else the catalogue's copy.
+    var manifest: [String: Any]
+    var running: NSRunningApplication?
+    /// The process last seen running (nil: none), so a quit is noticed after the fact.
+    var pid: pid_t?
+    /// It answered this process with a state: it speaks the contract (an older version runs but never answers).
+    var linked = false
+    var runningSince = 0.0
+    /// Its settings as it last said (every key its manifest names), kept between launches so a stopped add-on's page
+    /// shows them rather than defaults.
+    var values: [String: Any] = [:]
+    var menuHidden = false
+    /// Tidewall's own work on it now: "get", "uninstall" or "start"; how far (0…1); what went wrong last.
+    var busy: String?
+    var progress: Double?
+    var error: String?
+    var watch: NSKeyValueObservation?   // a download's progress
+    var exitWatch: DispatchSourceProcess?
+
+    init(_ entry: CatalogueEntry) {
+      self.entry = entry
+      manifest = entry.manifest
+      values = Cfg.d.dictionary(forKey: "addon.\(entry.id).values") ?? [:]
+    }
+
+    var name: String { manifest["name"] as? String ?? entry.id.capitalized }
+    var installed: Bool { url != nil }
+    var isRunning: Bool { pretendRunning ?? running.map { !$0.isTerminated } ?? false }
+    /// What Tidewall's menu shows for it: "tidewall" (its section; its own icon hides) or "both" (a small submenu).
+    var menuBar: String { pretendMenuBar ?? Cfg.addonMenuBar(id) }
+    /// --menu-shot's pretend add-on (development builds): running or not, and its menu-bar mode, as it says.
+    var pretendRunning: Bool?
+    var pretendMenuBar: String?
+    /// Running, but not (yet) heard from: "waiting" for its first state, then "no" (an older version).
+    var talk: String {
+      guard isRunning else { return "" }
+      if linked { return "yes" }
+      return ProcessInfo.processInfo.systemUptime - runningSince < 6 ? "waiting" : "no"
+    }
+
+    /// Every settings item its manifest describes: its power switch first.
+    var items: [[String: Any]] {
+      let power = (manifest["power"] as? [String: Any]).map { p -> [String: Any] in
+        var it = p
+        it["type"] = "toggle"
+        if it["label"] == nil { it["label"] = name }
+        return it
+      }
+      let sections = manifest["sections"] as? [[String: Any]] ?? []
+      return (power.map { [$0] } ?? []) + sections.flatMap { $0["items"] as? [[String: Any]] ?? [] }
+    }
+
+    func item(_ key: String) -> [String: Any]? { items.first { $0["key"] as? String == key } }
+
+    /// A setting's value now (its default when the add-on hasn't said).
+    func value(_ key: String) -> Any? { values[key] ?? item(key)?["default"] }
+
+    /// Whether an item's dependsOn holds (docs: a key, { key, is } / { key, not }, or a list of them, all holding).
+    func holds(_ dependsOn: Any?) -> Bool {
+      switch dependsOn {
+      case nil: return true
+      case let list as [Any]: return list.allSatisfy(holds)
+      case let key as String: return truthy(value(key))
+      case let d as [String: Any]:
+        let v = value(d["key"] as? String ?? "")
+        if let want = d["is"] { return same(v, want) }
+        if let not = d["not"] { return !same(v, not) }
+        return truthy(v)
+      default: return true
+      }
+    }
+
+    /// The manifest's `menu` keys that Tidewall's menu can show: toggles and choices (anything else is left out).
+    var menuItems: [[String: Any]] {
+      (manifest["menu"] as? [String] ?? []).compactMap { key in
+        guard let it = item(key), ["toggle", "choice"].contains(it["type"] as? String ?? "") else { return nil }
+        return it
+      }
+    }
+
+    var powerKey: String? { (manifest["power"] as? [String: Any])?["key"] as? String }
+  }
+
+  private(set) var list: [Addon] = []
+  /// Something about an add-on changed (the menu and the Settings window then redraw).
+  var onChange: (() -> Void)?
+  /// Tidewall's menu-bar button, in screen coordinates: where `open` drops an add-on's panel from (Tidewall only).
+  var anchor: () -> [Double]? = { nil }
+  /// Finds and listens, but never posts, starts, installs or removes (test runs).
+  let quiet: Bool
+  private var timer: Timer?
+  private var runningWatch: NSKeyValueObservation?
+  private var changePending = false
+  private var icons: [String: (path: String, data: String, menu: NSImage)] = [:]
+
+  override init() {
+    #if TIDEWALL_DEV
+    quiet = !AddonTest.on && (benchMode || args.contains("--ui-only") || TestIsolation.on || args.contains("--menu-shot"))
+    #else
+    quiet = false
+    #endif
+    super.init()
+    list = Catalogue.entries.map(Addon.init)
+  }
+
+  func addon(_ id: String) -> Addon? { list.first { $0.id == id } }
+
+  // MARK: start-up
+
+  /// Find what's installed and running, listen for states, say hello, and keep at it every minute.
+  func start() {
+    DistributedNotificationCenter.default().addObserver(self, selector: #selector(received(_:)), name: .init(Self.stateName),
+                                                        object: nil, suspensionBehavior: .deliverImmediately)
+    // any app starting or quitting (an add-on is a menu-bar app: macOS posts no launch or quit notice for those)
+    runningWatch = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _, _ in
+      DispatchQueue.main.async { self?.refreshRunning() }
+    }
+    scan()
+    hello()
+    timer = Timer.common(60, repeats: true, tolerance: 5) { [weak self] _ in
+      self?.scan()
+      self?.hello()
+    }
+  }
+
+  /// At launch: each installed add-on set to start with Tidewall that isn't running yet.
+  func startWithTidewall() {
+    for a in list where a.installed && !a.isRunning && Cfg.addonStart(a.id) { launch(a) }
+  }
+
+  // MARK: finding them
+
+  /// Which add-ons are installed (Launch Services), where, which version, and with which manifest.
+  func scan() {
+    var changed = refreshRunning(notify: false)
+    for a in list {
+      let url = locate(a)
+      let version = url.flatMap { Self.info($0)?["CFBundleShortVersionString"] as? String }
+      guard url != a.url || version != a.bundleVersion else { continue }
+      a.url = url
+      a.bundleVersion = version
+      a.manifest = url.flatMap { ownManifest($0, id: a.id) } ?? a.entry.manifest
+      changed = true
+    }
+    if changed { self.changed() }
+  }
+
+  /// Where an add-on is installed: the copy that's running, else one in an Applications folder, else any other copy
+  /// Launch Services knows (never one in the Trash); of several, the newest version, then the newest copy.
+  private func locate(_ a: Addon) -> URL? {
+    if let r = a.running, !r.isTerminated, let u = r.bundleURL, !u.path.contains("/.Trash/") { return u }
+    let apps = ["/Applications/", NSHomeDirectory() + "/Applications/"]
+    let found = a.entry.bundleIds.flatMap { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: $0) }
+      .filter { !$0.path.contains("/.Trash/") && FileManager.default.fileExists(atPath: $0.path) }
+      .map { u -> (url: URL, apps: Bool, version: String, date: Date) in
+        (u, apps.contains { u.path.hasPrefix($0) }, Self.info(u)?["CFBundleShortVersionString"] as? String ?? "0",
+         (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast)
+      }
+    return found.max { x, y in
+      x.apps != y.apps ? !x.apps : x.version != y.version ? Updater.newer(y.version, than: x.version) : x.date < y.date
+    }?.url
+  }
+
+  /// The manifest the app ships, if it's for this add-on.
+  private func ownManifest(_ app: URL, id: String) -> [String: Any]? {
+    guard let m = Catalogue.readManifest(app.appendingPathComponent("Contents/Resources/TidewallAddon.json")),
+          m["id"] as? String == id else { return nil }
+    return m
+  }
+
+  static func info(_ app: URL) -> NSDictionary? { NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")) }
+
+  /// Which add-ons run now. True if that changed. The process last seen is followed by its pid while it lives (asking
+  /// by bundle id now and then came back empty for a running one); any other is found by its bundle ids.
+  @discardableResult
+  private func refreshRunning(notify: Bool = true) -> Bool {
+    var changed = false
+    for a in list {
+      let known = a.pid.flatMap { NSRunningApplication(processIdentifier: $0) }.flatMap { $0.isTerminated ? nil : $0 }
+      let now = known ?? a.entry.bundleIds.lazy.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
+        .first { !$0.isTerminated }
+      guard now?.processIdentifier != a.pid else { continue }
+      changed = true
+      if let now { adopt(a, now) } else {
+        log("[addons] \(a.id) stopped")
+        a.pid = nil
+        a.running = nil
+        a.linked = false
+        a.menuHidden = false
+        a.exitWatch?.cancel()
+        a.exitWatch = nil
+      }
+    }
+    if changed && notify { self.changed() }
+    return changed
+  }
+
+  /// A process of the add-on's, newly seen (found, or heard from): watched until it ends (the kernel says, crash or not).
+  private func adopt(_ a: Addon, _ app: NSRunningApplication) {
+    let pid = app.processIdentifier
+    a.pid = pid
+    a.running = app
+    a.linked = false
+    a.menuHidden = false
+    a.runningSince = ProcessInfo.processInfo.systemUptime
+    log("[addons] \(a.id) is running (pid \(pid))")
+    if let u = app.bundleURL, u != a.url, !u.path.contains("/.Trash/") {
+      a.url = u
+      a.bundleVersion = Self.info(u)?["CFBundleShortVersionString"] as? String
+      a.manifest = ownManifest(u, id: a.id) ?? a.entry.manifest
+    }
+    if a.busy == "start" { a.busy = nil }
+    a.exitWatch?.cancel()
+    let watch = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+    watch.setEventHandler { [weak self] in self?.refreshRunning() }
+    watch.resume()
+    a.exitWatch = watch
+    hello()
+    // not heard from in 6 s: an older version, which the page and menu then say
+    DispatchQueue.main.asyncAfter(deadline: .now() + 6.2) { [weak self] in self?.changed() }
+  }
+
+  // MARK: messages (docs/ADDONS.md §3)
+
+  static let helloName = "app.tidewall.addon.hello"
+  static let setName = "app.tidewall.addon.set"
+  static let actionName = "app.tidewall.addon.action"
+  static let stateName = "app.tidewall.addon.state"
+
+  private func post(_ name: String, _ info: [String: Any]) {
+    guard !quiet else { return }
+    DistributedNotificationCenter.default().postNotificationName(.init(name), object: nil, userInfo: info, deliverImmediately: true)
+  }
+
+  /// Every running add-on answers with its state.
+  func hello() {
+    post(Self.helloName, ["pid": Int(getpid()), "menuBar": Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0.menuBar) })])
+  }
+
+  @objc private func received(_ n: Notification) {
+    guard let info = n.userInfo, let id = info["id"] as? String, let a = addon(id),
+          let pid = (info["pid"] as? NSNumber)?.int32Value else { return }
+    // only from the add-on's own process (any app can post these)
+    guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+          let bid = app.bundleIdentifier, a.entry.bundleIds.contains(bid) else {
+      return log("[addons] a state for \(id) from pid \(pid), which isn't \(id): ignored")
+    }
+    var changed = !a.linked || a.pid != pid
+    let fresh = a.pid != pid
+    if fresh { adopt(a, app) }   // (which says hello)
+    // its first word: it may have started listening only after the hello it was sent, so it gets another (which says
+    // whether to hide its icon)
+    if !a.linked {
+      a.linked = true
+      if !fresh { hello() }
+    }
+    if a.busy == "start" { a.busy = nil; changed = true }
+    if let v = info["version"] as? String, v != a.stateVersion { a.stateVersion = v; changed = true }
+    let hidden = info["menuHidden"] as? Bool ?? false
+    if hidden != a.menuHidden { a.menuHidden = hidden; changed = true }
+    if let raw = info["values"] as? [String: Any] {
+      let keys = Set(a.items.compactMap { $0["key"] as? String })
+      let values = raw.filter { keys.contains($0.key) && JSONSerialization.isValidJSONObject([$0.value]) }
+      if !NSDictionary(dictionary: values).isEqual(to: a.values) {
+        a.values = values
+        Cfg.d.set(values, forKey: "addon.\(id).values")
+        changed = true
+      }
+    }
+    if changed { self.changed() }
+  }
+
+  /// One change from the Settings window or the menu: an add-on's own setting (checked against its manifest, then
+  /// passed on: the add-on is its only writer), or Tidewall's own for it (tidewall.start, tidewall.menuBar).
+  func set(_ id: String, _ key: String, _ value: Any?) {
+    guard let a = addon(id) else { return }
+    switch key {
+    case "tidewall.start":
+      Cfg.setAddonStart(id, value as? Bool ?? true)
+    case "tidewall.menuBar":
+      Cfg.setAddonMenuBar(id, value as? String == "both" ? "both" : "tidewall")
+      hello()   // it hides or shows its icon now
+    default:
+      guard a.isRunning, let item = a.item(key), let v = Self.coerce(value, to: item) else {
+        return log("[addons] \(id).\(key): not a setting it has, or not a value it takes")
+      }
+      a.values[key] = v
+      post(Self.setName, ["id": id, "key": key, "value": v])
+    }
+    changed()
+  }
+
+  /// A value as the item takes it, or nil if it can't be one.
+  static func coerce(_ value: Any?, to item: [String: Any]) -> Any? {
+    let isBool = { (v: Any?) in (v as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() } ?? false }
+    switch item["type"] as? String {
+    case "toggle":
+      return isBool(value) ? value : nil
+    case "choice":
+      let options = (item["options"] as? [Any] ?? []).map { ($0 as? [String: Any])?["value"] ?? $0 }
+      return options.first { same($0, value) }
+    case "slider":
+      guard let n = (value as? NSNumber)?.doubleValue, n.isFinite, !isBool(value) else { return nil }
+      let lo = (item["min"] as? NSNumber)?.doubleValue ?? 0, hi = (item["max"] as? NSNumber)?.doubleValue ?? 1
+      return min(hi, max(lo, n))
+    case "color":
+      guard let s = value as? String, s.count == 7, s.hasPrefix("#"), s.dropFirst().allSatisfy(\.isHexDigit) else { return nil }
+      return s.lowercased()
+    case "displays":
+      guard let l = value as? [Any], l.allSatisfy({ $0 is String }), l.count < 64 else { return nil }
+      return l
+    default:
+      return nil
+    }
+  }
+
+  /// open (with the anchor when its icon is hidden: its panel drops from Tidewall's), checkUpdate, quit.
+  func action(_ id: String, _ action: String) {
+    guard let a = addon(id), a.isRunning else { return }
+    var info: [String: Any] = ["id": id, "action": action]
+    if action == "open", a.menuBar == "tidewall", let rect = anchor() { info["anchor"] = rect }
+    post(Self.actionName, info)
+  }
+
+  /// Opens the add-on (not in front: it's a menu-bar app; it answers the hello it gets with its state).
+  func launch(_ a: Addon) {
+    guard !quiet, let url = a.url, !a.isRunning else { return }
+    a.busy = "start"
+    changed()
+    let cfg = NSWorkspace.OpenConfiguration()
+    cfg.activates = false
+    cfg.addsToRecentItems = false
+    cfg.promptsUserIfNeeded = false
+    NSWorkspace.shared.openApplication(at: url, configuration: cfg) { [weak self] app, error in
+      DispatchQueue.main.async {
+        if let error { log("[addons] couldn't start \(a.id): \(error.localizedDescription)"); a.error = "It didn’t start: \(error.localizedDescription)" }
+        else { log("[addons] started \(a.id)") }
+        if app == nil || error != nil { a.busy = nil }
+        self?.refreshRunning()
+        self?.changed()
+      }
+    }
+    // never "starting…" for ever
+    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+      if a.busy == "start" { a.busy = nil; self?.changed() }
+    }
+  }
+
+  /// Coalesced: a burst of states (several add-ons answering one hello) redraws once.
+  func changed() {
+    guard !changePending else { return }
+    changePending = true
+    DispatchQueue.main.async { [weak self] in
+      self?.changePending = false
+      self?.onChange?()
+    }
+  }
+
+  // MARK: for the Settings window and the menu
+
+  /// What the Settings window draws (themes/ui/index.html, "add-ons"): one entry per catalogue add-on.
+  var pageState: [[String: Any]] {
+    list.map { a in
+      var o: [String: Any] = ["manifest": a.manifest, "running": a.isRunning, "talk": a.talk, "values": a.values,
+                              "start": Cfg.addonStart(a.id), "menuBar": a.menuBar]
+      if a.installed, let v = a.version { o["version"] = v }
+      if let i = icon(a) { o["icon"] = i.data }
+      if let b = a.busy { o["busy"] = b }
+      if let p = a.progress { o["progress"] = p }
+      if let e = a.error { o["error"] = e }
+      return o
+    }
+  }
+
+  /// This Mac, for "can it run here": its macOS version and processor.
+  static var mac: [String: String] {
+    let v = ProcessInfo.processInfo.operatingSystemVersion
+    var arm: Int32 = 0
+    var size = MemoryLayout<Int32>.size
+    let isArm = sysctlbyname("hw.optional.arm64", &arm, &size, nil, 0) == 0 && arm == 1
+    return ["os": "\(v.majorVersion).\(v.minorVersion)\(v.patchVersion > 0 ? ".\(v.patchVersion)" : "")", "arch": isArm ? "arm64" : "x86_64"]
+  }
+
+  /// Whether this Mac meets an add-on's `requires`.
+  static func fits(_ manifest: [String: Any]) -> Bool {
+    let r = manifest["requires"] as? [String: Any] ?? [:], mac = Self.mac
+    if let os = r["macOS"] as? String, Updater.newer(os, than: mac["os"] ?? "0") { return false }
+    if let arch = r["arch"] as? [String], !arch.contains(mac["arch"] ?? "") { return false }
+    return true
+  }
+
+  /// The app's own icon: a data: URL for the page, and a 16 pt image for the menu.
+  /// (None when the app has no icon of its own: macOS's generic one would stand in, and the page's placeholder in the
+  /// add-on's tint says more.)
+  func icon(_ a: Addon) -> (data: String, menu: NSImage)? {
+    guard let url = a.url, let info = Self.info(url), info["CFBundleIconFile"] != nil || info["CFBundleIconName"] != nil else { return nil }
+    if let c = icons[a.id], c.path == url.path { return (c.data, c.menu) }
+    let image = NSWorkspace.shared.icon(forFile: url.path)
+    let px = 144
+    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8, samplesPerPixel: 4,
+                                     hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    image.draw(in: NSRect(x: 0, y: 0, width: px, height: px))
+    NSGraphicsContext.restoreGraphicsState()
+    guard let png = rep.representation(using: .png, properties: [:]) else { return nil }
+    let menu = image.copy() as? NSImage ?? image
+    menu.size = NSSize(width: 16, height: 16)
+    let c = (path: url.path, data: "data:image/png;base64," + png.base64EncodedString(), menu: menu)
+    icons[a.id] = c
+    return (c.data, c.menu)
+  }
+}
+
+/// Two property-list values the same (a choice's value, a dependsOn's `is`).
+func same(_ a: Any?, _ b: Any?) -> Bool {
+  guard let a, let b else { return a == nil && b == nil }
+  return (a as AnyObject).isEqual(b)
+}
+
+func truthy(_ v: Any?) -> Bool {
+  switch v {
+  case let b as Bool: return b
+  case let n as NSNumber: return n.boolValue
+  case let s as String: return !s.isEmpty
+  case let l as [Any]: return !l.isEmpty
+  default: return false
+  }
+}

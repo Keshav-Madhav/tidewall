@@ -45,7 +45,8 @@ extension AppWindow {
     send(["t": "state", "current": Cfg.theme, "displays": displays, "variants": variants, "seed": Cfg.seed,
           "version": Cfg.version, "siteQuery": Cfg.siteQuery, "spanThemes": Array(Cfg.spanThemes),
           "settings": settings(of: app),
-          "update": app.updater.status, "newNotes": Cfg.hasNewNotes, "notesSeen": Cfg.notesSeen ?? ""])
+          "update": app.updater.status, "newNotes": Cfg.hasNewNotes, "notesSeen": Cfg.notesSeen ?? "",
+          "addons": app.addons.pageState, "mac": Addons.mac])
   }
 
   private func settings(of app: App) -> [String: Any] {
@@ -61,7 +62,7 @@ extension AppWindow {
   private func realDisplays() -> [[String: Any]] {
     NSScreen.screens.map { s -> [String: Any] in
       let f = s.cgFrame, id = s.displayID
-      return ["id": Int(id), "name": s.localizedName, "x": f.minX, "y": f.minY, "w": f.width, "h": f.height,
+      return ["id": Int(id), "uuid": Cfg.displayKey(id), "name": s.localizedName, "x": f.minX, "y": f.minY, "w": f.width, "h": f.height,
               "theme": Cfg.theme(for: id), "own": Cfg.hasOwnTheme(id), "main": s == NSScreen.screens.first,
               "world": Cfg.world(of: id).map { Int($0.displayID) }]
     }
@@ -74,7 +75,7 @@ extension AppWindow {
       let f = fakeWorld[id]!, t = Cfg.theme(for: id)
       let spans = Cfg.spanWorlds && Cfg.spanThemes.contains(t)
       let world = spans ? ids.filter { Cfg.theme(for: $0) == t }.map { Int($0) } : [Int(id)]
-      return ["id": Int(id), "name": id == main ? "Built-in Retina Display" : "Monitor \(id - 1000)",
+      return ["id": Int(id), "uuid": Cfg.displayKey(id), "name": id == main ? "Built-in Retina Display" : "Monitor \(id - 1000)",
               "x": f.minX, "y": f.minY, "w": f.width, "h": f.height, "theme": t,
               "own": Cfg.hasOwnTheme(id), "main": id == main, "world": world]
     }
@@ -192,10 +193,29 @@ extension AppWindow {
       app.updater.check(manual: false, fromWindow: true)
     case "installUpdate":
       app.updater.install()
+    case "addonSet":
+      if let id = o["id"] as? String, let key = o["key"] as? String { app.addons.set(id, key, o["value"]) }
+    case "addonAction":
+      if let id = o["id"] as? String, let action = o["action"] as? String { addonAction(id, action, app: app) }
     default:
       return false
     }
     return true
+  }
+
+  /// The add-on page's buttons: Tidewall's own work (get, start, uninstall, its homepage), or passed on (open, checkUpdate).
+  private func addonAction(_ id: String, _ action: String, app: App) {
+    switch action {
+    case "get": app.addons.get(id)
+    case "start": if let a = app.addons.addon(id) { a.error = nil; app.addons.launch(a) }
+    case "uninstall": app.addons.uninstall(id, window: window)
+    case "open", "checkUpdate": app.addons.action(id, action)
+    case "homepage":
+      if let s = app.addons.addon(id)?.manifest["homepage"] as? String, let url = URL(string: s), url.scheme == "https" {
+        NSWorkspace.shared.open(url)
+      }
+    default: log("[ui] unknown add-on action \(action)")
+    }
   }
 
   private func isTheme(_ id: String?) -> Bool { Cfg.themes.contains { $0.0 == id } }

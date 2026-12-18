@@ -8,8 +8,9 @@ final class App: NSObject, NSApplicationDelegate {
   let tracker = Tracker()
   let deskIcons = DeskIcons()
   let updater = Updater()
+  let addons = Addons()
   lazy var appWindow = AppWindow(app: self)
-  private(set) var statusMenu: StatusMenu?
+  var statusMenu: StatusMenu?
 
   var walls: [CGDirectDisplayID: Wallpaper] = [:]
   var stills: [CGDirectDisplayID: StillWall] = [:]
@@ -63,6 +64,9 @@ final class App: NSObject, NSApplicationDelegate {
   var memBaseline: [Int: Double] = [:]   // each wall page process's size once settled (App+Memory)
 
   func applicationDidFinishLaunching(_ n: Notification) {
+    #if TIDEWALL_DEV
+    if let shot = argValue("--menu-shot") { return MenuShot.run(self, to: shot) }   // (before anything is written anywhere)
+    #endif
     atLogin = LoginItem.launchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)   // (the launch event is current only now)
     if !benchMode { updater.launching() }
     startUsageMeter()
@@ -81,7 +85,10 @@ final class App: NSObject, NSApplicationDelegate {
     listenForAfterglow()
     #if TIDEWALL_DEV
     startDevHooks()
-    if benchMode { return Bench.start(self) }
+    if benchMode {
+      if AddonTest.on { startAddonTest() }
+      return Bench.start(self)
+    }
     #endif
     startAsApp()
   }
@@ -228,12 +235,12 @@ final class App: NSObject, NSApplicationDelegate {
     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.updater.cameUp() }
     if let from = argValue("--updated-from") { log("[update] updated from \(from) to \(Cfg.version)") }
     if !TestIsolation.on {
-      DistributedNotificationCenter.default().addObserver(forName: .init("app.tidewall.show"), object: nil, queue: .main) { [weak self] _ in
-        self?.appWindow.show()
-      }
+      DistributedNotificationCenter.default().addObserver(self, selector: #selector(showAsked(_:)), name: .init("app.tidewall.show"),
+                                                          object: nil, suspensionBehavior: .deliverImmediately)
     }
     statusMenu = StatusMenu(app: self)
     statusMenu?.rebuild()
+    startAddons()
     if Bundle.main.bundleIdentifier == nil, let i = NSImage(contentsOf: themesRoot.appendingPathComponent("ui/icon.png")) {
       NSApp.applicationIconImage = i
     }
@@ -244,6 +251,26 @@ final class App: NSObject, NSApplicationDelegate {
       Cfg.d.set(true, forKey: "welcomed")
       appWindow.show()
     }
+  }
+
+  /// `app.tidewall.show`: a second copy opened (no userInfo: the window as it was), or an add-on's own "Open in Tidewall"
+  /// (`page: "addons"`, and its `id`: its page; no id: the catalogue). Only pages and add-ons Tidewall knows.
+  @objc private func showAsked(_ n: Notification) {
+    let page = n.userInfo?["page"] as? String, id = n.userInfo?["id"] as? String
+    guard page == "addons" else { return appWindow.show() }
+    if let id, addons.addon(id) != nil { return appWindow.show(page: "addon:\(id)") }
+    appWindow.show(page: "addons")
+  }
+
+  /// Add-ons (docs/ADDONS.md): found, greeted, and the ones set to start with Tidewall started (a moment after the walls).
+  func startAddons() {
+    addons.anchor = { [weak self] in self?.statusMenu?.anchor }
+    addons.onChange = { [weak self] in
+      self?.statusMenu?.rebuild()
+      self?.appWindow.pushState()
+    }
+    addons.start()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.addons.startWithTidewall() }
   }
 
   private func handleTerminationSignals() {

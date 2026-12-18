@@ -13,6 +13,7 @@ extension App {
     }
     tracker.start()
     buildMainMenu { [weak self] in self?.appWindow.show(page: "about") }
+    startAddons()   // (quiet: what's installed and running is shown, nothing is posted)
     appWindow.show()
     after("--closetest") { $0.appWindow.window?.performClose(nil) }   // is everything freed?
     if args.contains("--demo") { after(2) { $0.appWindow.js("{\"t\":\"demo\"}") } }
@@ -55,6 +56,28 @@ extension App {
     deskIcons.fake = (0..<n).map { i in
       let c = CGPoint(x: main.maxX - 66 - CGFloat(i / rows) * 108, y: main.minY + 73 + CGFloat(i % rows) * step)
       return (DeskIcons.box(c, g), DeskIcons.image(c, g))
+    }
+  }
+
+  /// --addon-test MANIFEST (tools/addon-test.sh): add-ons run for real in a bench, with only the pretend one in the
+  /// catalogue. --addon-test-menu adds the menu-bar item (for the anchor), and --addon-menu-at T clicks its "<Name>…".
+  func startAddonTest() {
+    if args.contains("--addon-test-menu") {
+      statusMenu = StatusMenu(app: self)
+      statusMenu?.rebuild()
+    }
+    startAddons()
+    after("--addon-menu-at") { app in
+      guard let a = app.addons.addon(AddonTest.id), let m = app.statusMenu?.menu,
+            let i = m.items.firstIndex(where: { $0.title == "\(a.name)…" }) else { return log("addon-test: no \"…\" item in the menu") }
+      log("addon-test: menu \(m.items[i].title)")
+      m.performActionForItem(at: i)
+    }
+    after("--addon-toggle-at") { app in   // the first checkmark item of its section
+      guard let m = app.statusMenu?.menu, let i = m.items.firstIndex(where: { $0.action != nil && $0.state == .on && $0.title != "Quit Tidewall" })
+      else { return log("addon-test: no toggle in the menu") }
+      log("addon-test: menu toggle \(m.items[i].title)")
+      m.performActionForItem(at: i)
     }
   }
 
@@ -242,7 +265,8 @@ extension App {
       else if (r < .76) a = { t: 'set', key: 'margin', value: Math.round(80 + Math.random() * 120) };
       else if (r < .84) a = { t: 'variant', theme: Math.random() < .5 ? 'lava' : 'wind', id: Math.random() < .5 ? 'blue' : 'IND' };
       else if (r < .9) a = Math.random() < .5 ? { t: 'set', key: 'idleMinutes', value: [0, 1, 3, 10][Math.floor(Math.random() * 4)] } : { t: 'set', key: ['reactWindows', 'reactStage', 'reactWidgets', 'reactCursor'][Math.floor(Math.random() * 4)], value: Math.random() < .5 };
-      else if (r < .95) a = { t: 'reload' };
+      else if (r < .93) a = { t: 'reload' };
+      else if (r < .97) { const p = ['addons', 'addon:afterglow', 'settings'][Math.floor(Math.random() * 3)]; go(p); return 'go ' + p; }
       else a = { t: 'desktop', display: ids[0] };
       send(a); return JSON.stringify(a); })()
     """

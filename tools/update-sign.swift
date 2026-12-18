@@ -9,6 +9,10 @@
 //   TIDEWALL_UPDATE_KEY=<base64 private> swift tools/update-sign.swift sign-feed <releases.CHANNEL.json>   → prints the
 //                       Windows feed's signature (base64), for releases.CHANNEL.json.sig
 //   swift tools/update-sign.swift verify-feed <releases.CHANNEL.json> <its .sig> <base64 public>   → checks it
+//   TIDEWALL_ADDON_KEY=<base64 private> swift tools/update-sign.swift sign-addon <first-line> <zip> <version> <url> <notes-file> [<minOS>]
+//                       → prints an add-on's update.json (docs/ADDONS.md §5), signed with the add-on's own key over its
+//                       own first line (Afterglow's: afterglow-update-v1); tools/addon-test.sh signs its pretend add-on's
+//   swift tools/update-sign.swift verify-addon <first-line> <zip> <update.json> <base64 public>   → checks one
 //
 // With a cdhash (the release app's code-signature hash) a second signature (signature2) also covers it and the patch:
 // only the files that changed since the previous release, which the app lays over a clone of itself and accepts only
@@ -46,6 +50,14 @@ func feedMessage(_ path: String) -> Data {
   guard name.hasPrefix("releases."), name.hasSuffix(".json"), name.count > 14 else { die("\(name): not a releases.CHANNEL.json feed") }
   let channel = String(name.dropFirst(9).dropLast(5))
   return Data("tidewall-windows-feed-v1\n\(channel)\n\(sha256(path))".utf8)
+}
+// An add-on's release (docs/ADDONS.md §5): the v1 fields, signed over the v1 message with the add-on's own first line in
+// place of Tidewall's, so a Tidewall release's signature can't pass for an add-on's, nor one add-on's for another's
+// (Release.isSignedAddon).
+func addonMessage(_ line: String, _ version: String, _ sha: String, _ size: Int, _ minOS: String, _ notes: String) -> Data {
+  guard !line.isEmpty, !line.hasPrefix("tidewall-update"), !line.contains("\n") else { die("\(line): not an add-on's first line") }
+  let n = SHA256.hash(data: Data(notes.utf8)).map { String(format: "%02x", $0) }.joined()
+  return Data("\(line)\n\(version)\n\(sha.lowercased())\n\(size)\n\(minOS)\n\(n)".utf8)
 }
 let a = CommandLine.arguments
 switch a.count > 1 ? a[1] : "" {
@@ -114,5 +126,25 @@ case "verify-feed":
         let pubRaw = Data(base64Encoded: a[4]), let pub = try? Curve25519.Signing.PublicKey(rawRepresentation: pubRaw) else { die("usage: verify-feed <releases.CHANNEL.json> <its .sig> <public>") }
   guard pub.isValidSignature(sig, for: feedMessage(a[2])) else { die("BAD feed signature: \(a[2])") }
   print("ok: \((a[2] as NSString).lastPathComponent) \(sha256(a[2]))")
-default: die("usage: keygen | sign | verify | sign-feed | verify-feed")
+case "sign-addon":
+  guard a.count == 7 || a.count == 8 else { die("usage: sign-addon <first-line> <zip> <version> <url> <notes-file> [<minOS>]") }
+  guard let b64 = ProcessInfo.processInfo.environment["TIDEWALL_ADDON_KEY"], let raw = Data(base64Encoded: b64.trimmingCharacters(in: .whitespacesAndNewlines)),
+        let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: raw) else { die("TIDEWALL_ADDON_KEY missing or invalid") }
+  let (id, zip, version, url) = (a[2], a[3], a[4], a[5]), sha = sha256(zip), minOS = a.count == 8 ? a[7] : "14.0"
+  let size = (try? FileManager.default.attributesOfItem(atPath: zip)[.size] as? Int) ?? 0
+  let notes = ((try? String(contentsOfFile: a[6], encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+  let sig = try! key.signature(for: addonMessage(id, version, sha, size, minOS, notes)).base64EncodedString()
+  let o: [String: Any] = ["version": version, "url": url, "sha256": sha, "size": size, "signature": sig, "minimumSystemVersion": minOS,
+                          "notes": notes, "published": ISO8601DateFormatter().string(from: Date())]
+  print(String(data: try! JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys]), encoding: .utf8)!)
+case "verify-addon":
+  guard a.count == 6, let j = try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: a[4]))) as? [String: Any],
+        let version = j["version"] as? String, let sha = j["sha256"] as? String, let sig = (j["signature"] as? String).flatMap({ Data(base64Encoded: $0) }),
+        let size = (j["size"] as? NSNumber)?.intValue, let minOS = j["minimumSystemVersion"] as? String, let notes = j["notes"] as? String,
+        let pubRaw = Data(base64Encoded: a[5]), let pub = try? Curve25519.Signing.PublicKey(rawRepresentation: pubRaw) else { die("usage: verify-addon <first-line> <zip> <update.json> <public>") }
+  guard sha256(a[3]) == sha else { die("sha256 mismatch") }
+  guard (try? FileManager.default.attributesOfItem(atPath: a[3])[.size] as? Int) == size else { die("size mismatch") }
+  guard pub.isValidSignature(sig, for: addonMessage(a[2], version, sha, size, minOS, notes)) else { die("BAD signature (as \(a[2]))") }
+  print("ok: \(a[2]) \(version) \(sha)")
+default: die("usage: keygen | sign | verify | sign-feed | verify-feed | sign-addon | verify-addon")
 }

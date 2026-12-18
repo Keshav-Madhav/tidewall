@@ -319,6 +319,15 @@ enum Cfg {
     set { d.set(newValue, forKey: "battery") }
   }
 
+  // MARK: add-ons (docs/ADDONS.md): Tidewall's own settings for each
+
+  /// Start with Tidewall: opened at launch when it isn't running (default on).
+  static func addonStart(_ id: String) -> Bool { flag("addon.\(id).start") }
+  static func setAddonStart(_ id: String, _ on: Bool) { d.set(on, forKey: "addon.\(id).start") }
+
+  /// What the menu bar shows: "tidewall" (the default: its icon hides and Tidewall's menu has its section) or "both".
+  static func addonMenuBar(_ id: String) -> String { d.string(forKey: "addon.\(id).menuBar") == "both" ? "both" : "tidewall" }
+  static func setAddonMenuBar(_ id: String, _ mode: String) { d.set(mode == "both" ? "both" : "tidewall", forKey: "addon.\(id).menuBar") }
 
   private static func flag(_ k: String, _ def: Bool = true) -> Bool { d.object(forKey: k) as? Bool ?? def }
 

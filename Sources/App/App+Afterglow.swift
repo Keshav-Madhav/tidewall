@@ -18,7 +18,8 @@ import Cocoa
 /// it the covered-screen rules benches otherwise skip (a bench layout whose pretend windows cover a screen is let go too).
 extension App {
   static let afterglowBench = benchMode && args.contains("--afterglow")
-  private static let afterglowID = "local.afterglow"
+  /// Afterglow's bundle ids, its current one and the one before (the add-on catalogue's).
+  private static var afterglowIDs: [String] { Catalogue.afterglowBundleIds }
 
   func listenForAfterglow() {
     guard !benchMode || App.afterglowBench else { return }
@@ -62,14 +63,14 @@ extension App {
   /// anyone without it. Another Afterglow still running (a second copy) keeps the claim to its renewals and time limit.
   private func watchAfterglowStop() {
     guard afterglowStops.isEmpty else { return }
-    for a in NSRunningApplication.runningApplications(withBundleIdentifier: App.afterglowID) where !a.isTerminated {
+    for a in App.afterglowIDs.flatMap(NSRunningApplication.runningApplications(withBundleIdentifier:)) where !a.isTerminated {
       let pid = a.processIdentifier
       let s = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
       s.setEventHandler { [weak self, weak s] in
         guard let self else { return }
         s?.cancel()
         afterglowStops.removeAll { $0 === s }
-        let others = NSRunningApplication.runningApplications(withBundleIdentifier: App.afterglowID)
+        let others = App.afterglowIDs.flatMap(NSRunningApplication.runningApplications(withBundleIdentifier:))
           .contains { !$0.isTerminated && $0.processIdentifier != pid }
         guard afterglowUntil > 0, !others else { return }
         log("afterglow: stopped without a word")

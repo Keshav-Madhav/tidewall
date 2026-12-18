@@ -50,11 +50,24 @@ struct Release {
     return Self.trusted(sig, over: message)
   }
 
+  /// An add-on's release (docs/ADDONS.md §5, Get): the same fields, the signature over the same message but for its first
+  /// line, which is the add-on's own (Afterglow's "afterglow-update-v1"), checked with the add-on's key. Never one of
+  /// Tidewall's own lines: a Tidewall release's signature can't pass for an add-on's.
+  func isSignedAddon(as line: String, key: String) -> Bool {
+    guard !line.isEmpty, !line.hasPrefix("tidewall-update"), !line.contains("\n") else { return false }
+    let message = "\(line)\n\(version)\n\(sha.lowercased())\n\(size)\n\(minOS)\n\(notesDigest)"
+    return Self.verify(signature, over: message, keys: [key])
+  }
+
   private var notesDigest: String { SHA256.hash(data: Data(notes.utf8)).hex }
 
   private static func trusted(_ signature: Data, over message: String) -> Bool {
+    verify(signature, over: message, keys: Updater.trustedKeys)
+  }
+
+  private static func verify(_ signature: Data, over message: String, keys: [String]) -> Bool {
     let data = Data(message.utf8)
-    return Updater.trustedKeys.contains { key in
+    return keys.contains { key in
       let publicKey = Data(base64Encoded: key).flatMap { try? Curve25519.Signing.PublicKey(rawRepresentation: $0) }
       return publicKey?.isValidSignature(signature, for: data) ?? false
     }
