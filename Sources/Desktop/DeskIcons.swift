@@ -1,4 +1,5 @@
 import Cocoa
+import UniformTypeIdentifiers
 
 /// Where Finder shows the desktop icons (opt-in), so each theme can keep them clear. Finder answers one Apple event (macOS
 /// asks the user once) every 3 s and after a drag. Each icon is a box of image and label in global CG points; neighbours
@@ -17,7 +18,10 @@ final class DeskIcons {
   private(set) var artworks: [CGRect] = []
   private var artPoints: [CGPoint] = [], artFetching = false
   private var urlScript: NSAppleScript?
-  private static var artCache: [String: CGRect] = [:]   // file path → artwork as a fraction of its icon square
+  private static var artCache: [String: CGRect] = [:]   // file path → artwork as a fraction of its icon square (artQueue only)
+  /// Where the icons' files are looked at: never the main thread. Opening a file can wait on the network for minutes (a
+  /// Desktop in iCloud with the file offloaded, a stalled server); on the main thread that froze the whole app.
+  private static let artQueue = DispatchQueue(label: "tidewall.deskicons.artwork", qos: .utility)
   private(set) var state = State.off
   /// Icons have been read since launch (until then, the last launch's "iconsPresent" stands in).
   private(set) var known = false
@@ -148,26 +152,36 @@ final class DeskIcons {
       let d = urlScript?.executeAndReturnError(&err)
       var urls: [String] = []
       if err == nil, let d, d.numberOfItems > 0 { for i in 1...d.numberOfItems { urls.append(d.atIndex(i)?.stringValue ?? "") } }
-      DispatchQueue.main.async {
-        self.artFetching = false
-        guard urls.count == points.count else { return }   // (the desktop changed between the two questions: next time)
-        self.artPoints = points
+      guard urls.count == points.count else {   // (the desktop changed between the two questions: next time)
+        DispatchQueue.main.async { self.artFetching = false }
+        return
+      }
+      Self.artQueue.async {
         let arts = zip(points, urls).map { p, u -> CGRect in
           let img = Self.image(p, g), f = Self.artwork(u)
           return CGRect(x: img.minX + f.minX * img.width, y: img.minY + f.minY * img.height, width: f.width * img.width, height: f.height * img.height)
         }
-        if arts != self.artworks { self.artworks = arts; self.onChange() }
+        DispatchQueue.main.async {
+          self.artFetching = false
+          self.artPoints = points
+          if arts != self.artworks { self.artworks = arts; self.onChange() }
+        }
       }
     }
   }
 
-  /// A file's artwork as a fraction of its icon square (top-left origin).
+  /// A file's artwork as a fraction of its icon square (top-left origin). On artQueue only.
   private static func artwork(_ url: String) -> CGRect {
+    dispatchPrecondition(condition: .onQueue(artQueue))
     guard let u = URL(string: url), u.isFileURL else { return CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8) }
     if let c = artCache[u.path] { return c }
     var r = CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
-    // a picture: Finder shows its preview, fitted into the square with a small margin
-    if let src = CGImageSourceCreateWithURL(u as CFURL, nil), CGImageSourceGetType(src) != nil,
+    // a picture: Finder shows its preview, fitted into the square with a small margin. Only a file whose name says it's
+    // an image is opened, and never one offloaded to iCloud (opening it would download it, and wait for that)
+    var st = stat()
+    let offloaded = lstat(u.path, &st) == 0 && st.st_flags & 0x4000_0000 != 0   // (SF_DATALESS)
+    let image = UTType(filenameExtension: u.pathExtension)?.conforms(to: .image) ?? false
+    if image, !offloaded, let src = CGImageSourceCreateWithURL(u as CFURL, nil), CGImageSourceGetType(src) != nil,
        let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
        let w = (p[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue, let h = (p[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue, w > 0, h > 0 {
       let m = 0.06, fw = w >= h ? 1 - 2 * m : (1 - 2 * m) * w / h, fh = h >= w ? 1 - 2 * m : (1 - 2 * m) * h / w

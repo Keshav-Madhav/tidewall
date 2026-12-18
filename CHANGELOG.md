@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.8.1]
+
+### Fixes
+- Tidewall could freeze (no wallpaper movement, no menu, no quitting) when Finder shows a file on your desktop that
+  can't be opened at once: one offloaded to iCloud (Desktop & Documents in iCloud Drive) while the download stalls, or
+  one on a network drive that stopped answering. Tidewall looked at each desktop file to fit its icon's shape, and
+  waited. It now looks only at pictures, never at a file still in iCloud, and never in a way that can hold up the app.
+
 ## [1.8.0]
 
 ### Add-ons (Mac)
