@@ -292,8 +292,7 @@
   .ad-icon.sm { width: 16px; height: 16px; border-radius: 4px; box-shadow: inset 0 0 0 .5px rgba(255,255,255,.14), 0 0 0 .5px rgba(0,0,0,.25); }
   .ad-icon.sm.ph::before { box-shadow: 0 0 3px 0 var(--ta); border-radius: 1px; } .ad-icon.sm.ph::after { inset: calc(24% + 1px) calc(15% + 1px); border-radius: .5px; }
   nav .ad-nn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  nav a.stopped .ad-icon, nav a.stopped .ad-nn { opacity: .5; }
-  nav .sdot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); margin-left: auto; flex: none; }
+  nav .sdot { width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1.25px var(--muted); margin-left: auto; flex: none; }
   /* the catalogue: a tile per add-on */
   .ad-grid { display: grid; gap: 12px; max-width: 740px; }
   .ad-tile { display: flex; align-items: center; gap: 13px; padding: 14px 14px 14px 14px; border-radius: 12px; background: var(--card); box-shadow: var(--shadow);
@@ -315,7 +314,7 @@
   .btn.prog { background: linear-gradient(90deg, var(--accent-soft) var(--p, 0%), var(--card) var(--p, 0%)); color: var(--accent-text); font-weight: 600;
     font-variant-numeric: tabular-nums; box-shadow: 0 0 0 .5px var(--accent); }
   .btn.ad-get { width: 168px; }                                        /* Get, its progress and Try Again: one width */
-  .btn.ad-get.sm { width: 92px; height: 28px; }
+  .btn.ad-get.sm { width: 148px; height: 28px; }
   .ad-head .ad-sw { align-self: center; }
   .ad-head.noted { border-bottom: 0; padding-bottom: 6px; }
   .ad-note { padding: 0 16px 14px 98px; font-size: 12px; color: var(--muted); border-bottom: .5px solid var(--line); }
@@ -1014,20 +1013,13 @@ const adTint = m => `--ta:${esc((m.tint || [])[0] || '#2cb3a8')};--tb:${esc((m.t
 /* its icon: the app's own, else a placeholder in its tint; the same picture in the sidebar (sm), the tiles and the cards (big) */
 const adIcon = (a, size) => a.icon ? `<span class="ad-icon${size ? ' ' + size : ''}" aria-hidden="true"><img src="${esc(a.icon)}" alt=""></span>`
   : `<span class="ad-icon ph${size ? ' ' + size : ''}" style="${adTint(a.manifest)}" aria-hidden="true"></span>`;
-/* a row whose label only repeats its group's title ("Lyrics" in Lyrics): a switch reads "Show lyrics", else its key's name */
-function adLabel(it, group) {
-  const l = it.label || it.key; if (!group || l.toLowerCase() !== String(group).toLowerCase()) return l;
-  if (it.type === 'toggle') return 'Show ' + l.toLowerCase();
-  const k = String(it.key).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase(); return k[0].toUpperCase() + k.slice(1);
-}
 const adSwitch = (id, key, on, dim, aria, d) => `<div class="sw${on ? ' on' : ''}" id="${id}" role="switch" tabindex="${dim ? -1 : 0}" aria-checked="${on}"${dim ? ' aria-disabled="true"' : ''} data-ak="${esc(key)}"${d !== undefined ? ` data-d="${esc(d)}"` : ''} ${aria}></div>`;
 const adTx = (id, label, help) => `<div class="tx"><b id="${id}-t">${esc(label)}</b>${help ? `<span id="${id}-d">${esc(help)}</span>` : ''}</div>`;
 const adDisp = d => d.uuid || String(d.id);                             // a display as an add-on knows it (its UUID)
 const INFO = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.3"/><path d="M8 7.2v4M8 4.8v.1" stroke-linecap="round"/></svg>';
 const CHEV = '<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5l4.5 4.5L6 12.5"/></svg>';
 /* one setting's row (a displays item: a row per display); off: greyed whatever its dependsOn says (the add-on isn't running) */
-function adRow(a, it, off, group) {
-  it = Object.assign({}, it, { label: adLabel(it, group) });
+function adRow(a, it, off) {
   const id = `ad-${a.manifest.id}-${it.key}`, v = adGet(a, it.key), dim = off || !adHolds(a, it.dependsOn), dis = dim ? ' disabled' : '';
   const aria = `aria-labelledby="${id}-t"${it.help ? ` aria-describedby="${id}-d"` : ''}`, row = (tx, ctl) => `<div class="rowx${dim ? ' dim' : ''}">${tx}<div class="ctl">${ctl}</div></div>`;
   if (it.type === 'displays') {
@@ -1061,7 +1053,7 @@ function adCard(a, st) {
   const power = m.power ? `<div class="ad-sw">${adSwitch(id + '-power', m.power.key, !!adGet(a, m.power.key), !live, `aria-label="${name}${m.power.help ? ': ' + esc(m.power.help) : ''}"`)}</div>` : '';
   const head = run ? (old ? '' : power) : a.busy === 'start' ? `<button class="btn primary" aria-disabled="true" id="${id}-start">Starting…</button>`
     : `<button class="btn primary" data-act="start" id="${id}-start">Start ${name}</button>`;
-  const status = run ? (m.power && !old && a.talk !== 'waiting' ? (adGet(a, m.power.key) ? 'On' : 'Off') : 'Running') : 'Not running';
+  const status = run ? 'Running' : 'Not running';
   return `<div class="group">
     <div class="ad-head">${adIcon(a)}<div class="tx"><h2>${name}</h2><p>${esc(m.tagline || '')}</p>
       <div class="ad-meta"><span class="dot${run ? '' : ' off'}"></span>${status} · Version ${esc(a.version)}</div></div>${head}</div>
@@ -1071,7 +1063,7 @@ function adCard(a, st) {
     <div class="rowx">${adTx(id + '-mb', 'Menu bar', `Tidewall only: ${m.name}’s icon hides, and Tidewall’s menu gets its ${menu || 'controls'}. Both icons: each app keeps its own.`)}
       <div class="ctl"><div class="col"><div class="seg${old ? ' off' : ''}" role="group" id="${id}-mb" data-ak="tidewall.menuBar" aria-labelledby="${id}-mb-t" aria-describedby="${id}-mb-d${old ? ` ${id}-mb-n` : ''}">${[['tidewall', 'Tidewall only'], ['both', 'Both icons']].map(([v, l]) =>
         `<button data-v="${v}" class="${mb === v ? 'on' : ''}" aria-pressed="${mb === v}"${old ? ' disabled' : ''}>${l}</button>`).join('')}</div>${old ? `<div class="ad-mbnote" id="${id}-mb-n">Update ${name} to choose this.</div>` : ''}</div></div></div>
-    <div class="ad-acts">${live ? `<button class="btn" data-act="open">Open ${name}…</button>` : ''}<button class="btn" data-act="checkUpdate"${run && a.talk !== 'waiting' ? (old ? ` title="Opens ${name}’s download page"` : '') : ` disabled title="${name} checks for its own updates while it’s running"`}>Check for updates</button>${
+    <div class="ad-acts">${live ? `<button class="btn" data-act="open">Open ${name}</button>` : ''}<button class="btn" data-act="checkUpdate"${run && a.talk !== 'waiting' ? (old ? ` title="Opens ${name}’s download page"` : '') : ` disabled title="${name} checks for its own updates while it’s running"`}>Check for updates</button>${
       a.busy === 'uninstall' ? '<button class="btn end" aria-disabled="true">Uninstalling…</button>' : '<button class="btn end" data-act="uninstall">Uninstall…</button>'}</div>
   </div>`;
 }
@@ -1083,7 +1075,10 @@ function adSettings(a, st) {
     : a.talk === 'waiting' ? `<span class="dot off"></span>Waiting for ${name}…` : `<span class="dot off"></span>Update ${name} to change these here.`;
   // (an older version never said what its settings are: defaults shown greyed would only mislead)
   return `<div class="ad-sh"><h3>${name} settings</h3><span>${say}</span></div>` + (st === 'running' && a.talk === 'no' ? '' :
-    (m.sections || []).map(s => { const rows = s.items.map(it => adRow(a, it, !live, s.title)).join(''); return rows ? `<div class="group-t">${esc(s.title)}</div><div class="group">${rows}</div>` : ''; }).join(''));
+    (m.sections || []).map(s => { const rows = s.items.map(it => adRow(a, it, !live)).join('');
+      // (a group whose first row is called what the group is: the row says it, the title isn't printed again)
+      const same = s.items[0] && s.items[0].type !== 'displays' && String(s.items[0].label || '').toLowerCase() === String(s.title || '').toLowerCase();
+      return rows ? `${same ? '' : `<div class="group-t">${esc(s.title)}</div>`}<div class="group">${rows}</div>` : ''; }).join(''));
 }
 /* not installed: its Get button, or how far getting it has got, or Try Again. One width throughout, one id (the focus
    stays on it), never `disabled` (that would drop the focus): busy, it's aria-disabled and its clicks are ignored */
@@ -1129,12 +1124,20 @@ function adTile(a) {
     : `Needs ${esc(adNeeds(m.requires || {}))}`;
   return `<div class="ad-tile${st === 'unsupported' ? ' no' : ''}" data-ad="${id}" data-open="${id}">${adIcon(a)}
     <div class="tx"><button class="ad-tl" data-open="${id}" aria-describedby="ad-tile-${id}">${name}</button><p>${esc(m.tagline || '')}</p><div class="ad-meta" id="ad-tile-${id}">${meta}</div></div>
-    ${st === 'absent' ? `<button class="btn primary ad-get sm" data-open="${id}" aria-label="Get ${name}…">Get…</button>` : ''}${CHEV}</div>`;
+    ${st === 'absent' ? adTileGet(a) : ''}${CHEV}</div>`;
 }
-/* the sidebar's entries, one per installed add-on, below Add-ons: running says nothing; stopped is dimmed, with a grey mark */
+/* the tile's button: Get… (its page, where Get says what it does), or, once Get has started there, its progress and then
+   Try Again, as on the page (the same id: the focus stays on it) */
+function adTileGet(a) {
+  const id = esc(a.manifest.id), name = esc(a.manifest.name);
+  if (a.busy === 'get' || a.error) return adGetBtn(a, 'Get…', false).replace('class="btn ad-get', 'class="btn ad-get sm').replace(`id="ad-get-${id}"`, `id="ad-tget-${id}"`)
+    .replace(`aria-describedby="ad-get-${id}-err ad-get-${id}-d"`, `aria-describedby="ad-tile-${id}"`);
+  return `<button class="btn primary ad-get sm" id="ad-tget-${id}" data-open="${id}" aria-label="Get ${name}…">Get…</button>`;
+}
+/* the sidebar's entries, one per installed add-on, below Add-ons: running says nothing; not running, a hollow grey ring */
 function drawAdNav() {
   setHTML(adNav, (S.addons || []).filter(a => a.version).map(a => { const m = a.manifest, run = !!a.running;
-    return `<a href="#" data-p="addon:${esc(m.id)}" class="${run ? '' : 'stopped'}" aria-label="${esc(m.name)}${run ? '' : ', not running'}">${adIcon(a, 'sm')}<span class="ad-nn">${esc(m.name)}</span>${
+    return `<a href="#" data-p="addon:${esc(m.id)}" aria-label="${esc(m.name)}${run ? '' : ', not running'}">${adIcon(a, 'sm')}<span class="ad-nn">${esc(m.name)}</span>${
       run ? '' : '<span class="sdot" title="Not running"></span>'}</a>`; }).join(''));
   markNav();
 }
@@ -1286,7 +1289,7 @@ if (!window.webkit || !webkit.messageHandlers || !webkit.messageHandlers.ui) {
   let MAN = null;
   window.twPretend = (st, extra) => {
     const a = Object.assign({ manifest: MAN, version: '1.0', running: true, talk: 'yes', start: true, menuBar: 'tidewall', from: 'GitHub',
-      values: { lyricsStyle: 'Path', lyricsSize: 1.2, lyricsSpeed: -0.3, lyricsLead: 0.4, motion: 'Flow', ownColors: true } }, {
+      values: { lyricsStyle: 'Shuffle', lyricsSize: 1.2, lyricsSpeed: -0.3, lyricsLead: 0.4, motion: 'Flow', ownColors: true, glow: 0.25 } }, {
       stopped: { running: false, talk: '' }, waiting: { talk: 'waiting' }, old: { talk: 'no' },
       absent: { version: null, running: false, talk: '', values: {} }, unsupported: { version: null, running: false, talk: '', values: {} },
       getting: { version: null, running: false, talk: '', values: {}, busy: 'get', progress: 0.42 },

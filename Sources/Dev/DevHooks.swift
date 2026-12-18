@@ -60,7 +60,7 @@ extension App {
   }
 
   /// --addon-test MANIFEST (tools/addon-test.sh): add-ons run for real in a bench, with only the pretend one in the
-  /// catalogue. --addon-test-menu adds the menu-bar item (for the anchor); --addon-menu-at T chooses its "Open <Name>…",
+  /// catalogue. --addon-test-menu adds the menu-bar item (for the anchor); --addon-menu-at T chooses its "Open <Name>",
   /// --addon-header-at T its header row (as Return does), --addon-toggle-at T its first checkmark.
   func startAddonTest() {
     if args.contains("--addon-test-menu") {
@@ -70,7 +70,7 @@ extension App {
     startAddons()
     after("--addon-menu-at") { app in
       guard let a = app.addons.addon(AddonTest.id), let m = app.statusMenu?.menu,
-            let i = m.items.firstIndex(where: { $0.title == "Open \(a.name)…" }) else { return log("addon-test: no \"Open …\" item in the menu") }
+            let i = m.items.firstIndex(where: { $0.title == "Open \(a.name)" }) else { return log("addon-test: no \"Open …\" item in the menu") }
       log("addon-test: menu \(m.items[i].title)")
       m.performActionForItem(at: i)
     }

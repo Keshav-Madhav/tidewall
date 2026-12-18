@@ -293,7 +293,7 @@ final class Addons: NSObject {
   }
 
   /// request `openPanel`: the add-on was opened again (Finder, Spotlight) while its icon is hidden. Its panel drops from
-  /// Tidewall's button, as from the menu's "Open <Name>…". Only for a catalogue add-on that's running.
+  /// Tidewall's button, as from the menu’s "Open <Name>". Only for a catalogue add-on that's running.
   @objc private func requested(_ n: Notification) {
     guard let id = n.userInfo?["id"] as? String, let a = addon(id), a.isRunning,
           n.userInfo?["request"] as? String == "openPanel" else { return }

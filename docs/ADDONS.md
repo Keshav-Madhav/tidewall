@@ -82,7 +82,7 @@ are almost always inactive). `userInfo` holds property-list values only.
   strings; a `displays` value is the list of display UUID strings it's switched **off** on. Tidewall takes a state only
   from a running process whose bundle id is one of the entry's `bundleIds`.
 - **request** `openPanel`: the add-on was opened again (Finder, Spotlight) while its icon is hidden. Tidewall answers
-  with `open`, with its menu-bar button's rect as `anchor`, exactly as its menu's "Open <Name>…" does. Honoured only for a
+  with `open`, with its menu-bar button's rect as `anchor`, exactly as its menu's "Open <Name>" does. Honoured only for a
   catalogue add-on that's running.
 - **show** (`app.tidewall.show`): an add-on's own "Open in Tidewall". `page: "addons"` with its `id` opens Tidewall's
   Settings window on that add-on's page; without an id, on the catalogue. (Posted with no userInfo, as a second copy of
@@ -94,15 +94,15 @@ are almost always inactive). `userInfo` holds property-list values only.
 `menuBar` (Tidewall's setting, per add-on; default `"tidewall"`):
 
 - `"tidewall"`: while Tidewall runs, the add-on hides its own menu-bar icon (`menuHidden: true` in its state), and
-  Tidewall's menu has the add-on's section: a header row with its name (which opens its panel) and an on/off switch (its
-  `power` key; the rest of the row, and Return, flip it), the controls its manifest's `menu` names (toggles as
-  checkmarks, choices as submenus with the current option's label on the right), "Open <Name>…" (sends `open` with the
+  Tidewall's menu has the add-on's section: a header row with its name and an on/off switch (its `power` key; the whole
+  row, and Return, flip it), the controls its manifest's `menu` names (toggles as checkmarks, choices as submenus with
+  the current option's label as their subtitle), "Open <Name>" (sends `open` with the
   anchor: Tidewall never shows what's playing), "<Name> Settings…" (Tidewall's Settings window on the add-on's page),
   and "Show <Name> Icon in Menu Bar", the way back to its own icon (it sets `"both"`).
-- `"both"`: each app keeps its own icon; Tidewall's menu has "Open <Name>…", "<Name> Settings…" and "Show <Name> Icon in
+- `"both"`: each app keeps its own icon; Tidewall's menu has "Open <Name>", "<Name> Settings…" and "Show <Name> Icon in
   Menu Bar" (ticked: unticking hides it again), inline.
 - An add-on that's installed but stopped ("Start <Name>", with a "Not running" badge), or running but not answering (a
-  version from before this contract: "Open <Name>…" opens the app again), has those two items inline. Nothing
+  version from before this contract: "Open <Name>" opens the app again), has those two items inline. Nothing
   installed: one quiet "Add-ons…" item.
 
 The add-on watches Tidewall's `pid` (a kernel process source: macOS posts no "terminated" notice for menu-bar apps) and
@@ -136,8 +136,10 @@ Tidewall) behaves exactly as if this document didn't exist.
   to the Trash (its settings stay, so a reinstall finds them).
 - **Updates**: each add-on updates itself (its own signed feed). Tidewall shows its version and can ask it to check.
 - **The Settings window** (`themes/ui/index.html`): under a quiet divider, Add-ons (the catalogue: a tile each;
-  installed, its page; available, Get…; can't run here, what it needs) and below it an entry per installed add-on (its
-  icon; dimmed, with a grey mark, while it isn't running). An add-on's page (`show` with page `addon:<id>`) is its card
+  installed, its page; available, Get…, then Get's progress or Try Again; can't run here, what it needs) and below it an
+  entry per installed add-on (its icon; a hollow grey ring while it isn't running). Status words: Running / Not
+  running for the app; On / Off only for its power switch. Row labels are the manifest's own; a group whose first row
+  is called what the group is doesn't print its title again. An add-on's page (`show` with page `addon:<id>`) is its card
   (its on/off in the title row, Start with Tidewall, Menu bar, Open, Check for updates, Uninstall) and all its settings;
   not installed, what it does, its preview, what Get does, and Get. An older version that doesn't answer: Check for
   updates opens its download page, and the Menu bar choice waits for an update.

@@ -6,14 +6,16 @@ import ServiceManagement
 ///   an update ready (Restart to Install), What's New
 ///   the wall (one row per display only when they show different walls), Pause Wallpaper
 ///   each installed add-on (docs/ADDONS.md §4). Running, answering and "Tidewall only": its section, a header row with its
-///     name and on/off switch (the name opens its panel; the rest of the row, or Return, flips it), the controls its
-///     manifest's `menu` names (toggles as checkmarks, choices as submenus), "Open <Name>…" (its own panel, dropped from
+///     name and on/off switch (the whole row, or Return, flips it), the controls its
+///     manifest's `menu` names (toggles as checkmarks, choices as submenus), "Open <Name>" (its own panel, dropped from
 ///     Tidewall's button), "<Name> Settings…" (its page in the Settings window) and "Show <Name> Icon in Menu Bar" (the
 ///     way back to its own icon). "Both icons", stopped, or an older version that doesn't answer: those few items inline.
 ///   Tidewall Settings…, Add-ons… (only while none is installed), Options (rest when idle, open at login, the usage
 ///     readout), Check for Updates… (not while one waits), Quit Tidewall
 ///
-/// A row's current value (a wall, a choice) is quiet text on the right; a badge is kept for status only ("Not running").
+/// A row's current value (a wall, a choice) is its subtitle, quiet under its name (macOS 15; on 14 the submenu's tick says
+/// it). On the right, against the arrow, it floated in narrow menus: a menu reserves its key-equivalent and badge columns
+/// after the titles, so no tab stop reached the arrow. A badge is kept for status only ("Not running").
 final class StatusMenu: NSObject, NSMenuDelegate {
   private unowned let app: App
   private let item: NSStatusItem?
@@ -28,14 +30,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
   private var wallMenus: [NSMenu] = []
   /// The rows of the menu being built that show a value, and the column the values end at.
   private var valueRows: [(item: NSMenuItem, title: String, value: () -> String?)] = []
-  private var valueColumn: CGFloat = 0
 
   /// The menu as it would show now (the status item's; --menu-shot builds it without one).
   private(set) var menu: NSMenu?
   /// --menu-shot: an update ready and unread notes (true), or neither (false), whatever the real state.
   var pretendNotices: Bool?
-  /// --menu-shot --menu-values subtitle: values as a second line under the title (macOS 15) instead of on the right.
-  var valuesAsSubtitles = false
 
   init(app: App, inMenuBar: Bool = true) {
     self.app = app
@@ -253,7 +252,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     guard a.isRunning, a.linked else {
       // stopped, or an older version that doesn't answer (opening it again is all it understands)
       let first = a.isRunning
-        ? ClosureItem("Open \(a.name)…", image: app.addons.icon(a)?.menu) { if let url = a.url { NSWorkspace.shared.open(url) } }
+        ? ClosureItem("Open \(a.name)", image: app.addons.icon(a)?.menu) { if let url = a.url { NSWorkspace.shared.open(url) } }
         : ClosureItem(a.busy == "start" ? "Starting \(a.name)…" : "Start \(a.name)", image: app.addons.icon(a)?.menu) { [weak self] in
             self?.app.addons.launch(a)
           }
@@ -274,7 +273,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
   }
 
   private func openItem(_ a: Addons.Addon) -> NSMenuItem {
-    ClosureItem("Open \(a.name)…", image: app.addons.icon(a)?.menu) { [weak self] in self?.app.addons.action(a.id, "open") }
+    ClosureItem("Open \(a.name)", image: app.addons.icon(a)?.menu) { [weak self] in self?.app.addons.action(a.id, "open") }
   }
 
   /// The way back to its own icon (and, in "Both icons", to hiding it again).
@@ -286,11 +285,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     return i
   }
 
-  /// The section's header: its name (opens its panel) and its own on/off switch (the rest of the row, and Return).
+  /// The section's header: its name and its own on/off switch; the whole row is the switch (and Return flips it).
   private func addonHeader(_ a: Addons.Addon, _ power: String) -> NSMenuItem {
     let flip: () -> Void = { [weak self] in self?.app.addons.set(a.id, power, !truthy(a.value(power))) }
     let i = ClosureItem(a.name, flip)
-    let view = SwitchRow(title: a.name, flip: flip) { [weak self] in self?.app.addons.action(a.id, "open") }
+    let view = SwitchRow(title: a.name, flip: flip)
     view.isOn = truthy(a.value(power))
     live.append { [weak view] in view?.isOn = truthy(a.value(power)) }
     i.view = view
@@ -407,33 +406,15 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     return m
   }
 
-  // MARK: values on the right
+  // MARK: values
 
-  /// Each row with a value: the values end in one column, just short of the submenu arrows (or as subtitles).
   private func layOutValues(in m: NSMenu) {
-    let font = NSFont.menuFont(ofSize: 0)
-    let width = { (s: String) in (s as NSString).size(withAttributes: [.font: font]).width }
-    let others = m.items.filter { i in i.view == nil && !i.isSeparatorItem && !valueRows.contains { $0.item === i } }
-      .map { width($0.title) + ($0.keyEquivalent.isEmpty ? 0 : 36) }
-    let rows = valueRows.map { width($0.title) + 28 + width($0.value() ?? "") }
-    valueColumn = ceil(max(rows.max() ?? 0, others.max() ?? 0))
     for r in valueRows { showValue(r.item, r.title, r.value()) }
   }
 
   private func showValue(_ i: NSMenuItem, _ title: String, _ value: String?) {
-    if valuesAsSubtitles {
-      i.attributedTitle = nil
-      i.title = title
-      if #available(macOS 14.4, *) { i.subtitle = value }
-      return
-    }
-    let style = NSMutableParagraphStyle()
-    style.tabStops = [NSTextTab(textAlignment: .right, location: valueColumn)]
-    let font = NSFont.menuFont(ofSize: 0)
-    let t = NSMutableAttributedString(string: title, attributes: [.font: font, .paragraphStyle: style])
-    if let value { t.append(NSAttributedString(string: "\t" + value, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor,
-                                                                               .paragraphStyle: style])) }
-    i.attributedTitle = t
+    i.title = title
+    if #available(macOS 15, *) { i.subtitle = value }
     i.setAccessibilityLabel(value.map { "\(title), \($0)" } ?? title)
   }
 
@@ -539,13 +520,12 @@ extension NSMenuItem {
 }
 
 /// An add-on section's header row, like the first row of a Control Center module (and of the add-on's own panel): its
-/// name in bold, which opens its panel, and an on/off switch, which the rest of the row flips too (the menu stays open).
+/// name in bold and an on/off switch. The whole row is the switch (the menu stays open while it's flipped).
 /// It highlights like any menu item, and its item's action (Return, from the keyboard) flips it. The switch is drawn
 /// here: NSSwitch draws itself as in an inactive window inside a menu-bar app's menu, so "on" looked off.
 final class SwitchRow: NSView {
   private let title: String
   private let flip: () -> Void
-  private let open: () -> Void
   private let font = NSFont.menuFont(ofSize: 0).withWeight(.semibold)
 
   var isOn = false {
@@ -556,26 +536,20 @@ final class SwitchRow: NSView {
     }
   }
 
-  init(title: String, flip: @escaping () -> Void, open: @escaping () -> Void) {
+  init(title: String, flip: @escaping () -> Void) {
     self.title = title
     self.flip = flip
-    self.open = open
     super.init(frame: NSRect(x: 0, y: 0, width: 230, height: 30))
     autoresizingMask = [.width]
     setAccessibilityElement(true)
     setAccessibilityRole(.checkBox)
     setAccessibilitySubrole(.switch)
     setAccessibilityLabel(title)
-    setAccessibilityHelp("Its name opens \(title); the switch turns it on or off.")
   }
 
   required init?(coder: NSCoder) { fatalError() }
 
   private var highlighted: Bool { enclosingMenuItem?.isHighlighted ?? false }
-  private var nameFrame: NSRect {
-    let w = (title as NSString).size(withAttributes: [.font: font]).width
-    return NSRect(x: 8, y: 0, width: w + 12, height: bounds.height)
-  }
   private var switchFrame: NSRect { NSRect(x: bounds.maxX - 14 - 30, y: (bounds.height - 17) / 2, width: 30, height: 17) }
 
   override func draw(_ r: NSRect) {
@@ -610,11 +584,6 @@ final class SwitchRow: NSView {
   override func mouseUp(with e: NSEvent) {
     let p = convert(e.locationInWindow, from: nil)
     guard bounds.contains(p) else { return }
-    if nameFrame.contains(p) {
-      enclosingMenuItem?.menu?.cancelTracking()
-      DispatchQueue.main.async(execute: open)
-      return
-    }
     isOn.toggle()
     flip()
   }

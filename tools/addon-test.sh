@@ -84,7 +84,7 @@ check "set from the page: a number"               "$LOG" "^SET glow 0.25 Number"
 check "set from the page: a colour, lower-cased"  "$LOG" "^SET tint #12ab34 String"
 refute "a key it doesn't have isn't passed on"    "$LOG" "^SET nope"
 refute "a value of the wrong type isn't passed on" "$LOG" "^SET glow x"
-check "the menu's \"Open Test Add-on…\": anchor" "$LOG" "^ACTION open anchor=\[[-0-9.]+,[-0-9.]+,[0-9.]+,[0-9.]+\] Array"
+check "the menu's \"Open Test Add-on\": anchor" "$LOG" "^ACTION open anchor=\[[-0-9.]+,[-0-9.]+,[0-9.]+,[0-9.]+\] Array"
 [ "$(grep -c '^ACTION open anchor=\[' "$LOG")" -ge 2 ] && echo "  ok   its request for its panel: open + anchor" \
   || { echo "  FAIL its request for its panel: no second open with an anchor"; FAILS=$((FAILS + 1)); }
 check "the menu's header row (Return): its on/off" "$LOG" "^SET enabled false Bool"
