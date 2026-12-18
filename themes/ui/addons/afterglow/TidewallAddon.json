@@ -8,13 +8,13 @@
   "size": 560000,
   "license": "GPL-3.0",
   "tint": ["#b63cff", "#2439ff"],
+  "preview": "Preview.jpg",
+  "disclosure": "Afterglow asks once to hear your Mac’s sound (for the light), and looks up covers and lyrics at Apple and lrclib.net.",
   "features": [
     { "title": "Cover", "text": "The cover of what’s playing fills your desktop and lock screen, and drifts slowly." },
     { "title": "Lyrics", "text": "Each line lands on the cover as it’s sung, in nine styles." },
     { "title": "Light", "text": "A light in the cover’s colours runs round the screen edge, to the beat." }
   ],
-  "preview": "Preview.jpg",
-  "disclosure": "Afterglow asks once to hear your Mac’s sound (for the light), and looks up covers and lyrics at Apple and lrclib.net.",
   "power": { "key": "enabled", "default": true, "help": "The cover, lyrics and light, whenever music plays. Off: nothing is drawn." },
   "menu": ["enabled", "showCover", "lyrics", "lyricsStyle", "motion"],
   "sections": [
@@ -33,9 +33,9 @@
       { "key": "lyricsSize", "type": "slider", "label": "Text size", "help": "Makes the lyrics larger or smaller in every style.", "min": 0.6, "max": 1.5, "step": 0.05, "default": 1,
         "format": { "times": 100, "unit": "%", "mid": 1, "near": 0.03, "midText": "Normal" }, "dependsOn": ["showCover", "lyrics"] },
       { "key": "lyricsWeight", "type": "choice", "label": "Weight", "help": "How heavy the letters are. Bold is each style as designed.", "options": ["Bold", "Regular", "Light"], "default": "Bold", "dependsOn": ["showCover", "lyrics"] },
-      { "key": "lyricsMotion", "type": "choice", "label": "Word motion", "help": "How much each word moves as it lands: Lively as each style is designed, Calm softer, Still only fades in.",
+      { "key": "lyricsMotion", "type": "choice", "label": "Animation", "help": "How much each word moves as it lands: Lively as each style is designed, Calm softer, Still only fades in.",
         "options": ["Lively", "Calm", "Still"], "default": "Lively", "dependsOn": ["showCover", "lyrics"] },
-      { "key": "lyricsSpeed", "type": "slider", "label": "Word speed", "help": "How quickly the words of a line appear one after another. Each line still starts on time.", "min": -1, "max": 1, "step": 0.01, "default": 0,
+      { "key": "lyricsSpeed", "type": "slider", "label": "Pace", "help": "How quickly the words of a line follow each other. Each line still starts on time.", "min": -1, "max": 1, "step": 0.01, "default": 0,
         "format": { "mid": 0, "near": 0.06, "midText": "Normal", "less": "Slower", "more": "Quicker", "number": false }, "dependsOn": ["showCover", "lyrics"] },
       { "key": "lyricsLead", "type": "slider", "label": "Sync", "help": "Moves all lyrics earlier or later, for when they run ahead of the singing or behind it.", "min": -1, "max": 1, "step": 0.05, "default": 0,
         "format": { "decimals": 1, "unit": " s", "mid": 0, "near": 0.03, "midText": "Normal", "less": "late", "more": "early" }, "dependsOn": ["showCover", "lyrics"] }
