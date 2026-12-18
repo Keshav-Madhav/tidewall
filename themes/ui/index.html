@@ -265,12 +265,12 @@
   .ad-feat b { display: block; font-weight: 600; margin-bottom: 3px; } .ad-feat span { font-size: 12px; color: var(--muted); }
   .ad-warn { display: flex; gap: 10px; align-items: flex-start; padding: 12px 16px; border-bottom: .5px solid var(--line); background: var(--hover); font-size: 12.5px; }
   .ad-warn svg { width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--muted); }
+  .ad-warn a { color: var(--accent); text-decoration: none; }
   .ad-sh { margin: 30px 0 14px; max-width: 740px; }
   .ad-sh h3 { margin: 0; font-size: 15px; font-weight: 650; }
   .ad-sh span { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 7px; margin-top: 2px; }
   #adList > div + div { margin-top: 44px; }
-  .ad-more { font-size: 12px; color: var(--faint); margin: 30px 0 0 4px; }
-  .foot-note a, .ad-more a { color: var(--accent); text-decoration: none; }
+  .foot-note a { color: var(--accent); text-decoration: none; }
   .rowx .ctl { display: flex; align-items: center; gap: 10px; flex: none; }
   .rowx .ctl .col { display: flex; flex-direction: column; gap: 1px; }
   .rowx.dim .tx, .rowx.dim .ctl, .rowx.dim + .foot-note { opacity: .42; } .rowx.dim .ctl { pointer-events: none; }
@@ -282,6 +282,33 @@
   .ends { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--faint); }
   .colr { -webkit-appearance: none; appearance: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: none; box-shadow: 0 0 0 .5px rgba(0,0,0,.25), 0 1px 2px rgba(0,0,0,.12); }
   .colr::-webkit-color-swatch-wrapper { padding: 0; } .colr::-webkit-color-swatch { border: 0; border-radius: 50%; }
+  /* the sidebar's add-ons: each installed one under a quiet divider (its icon, a status dot), then the catalogue */
+  .nav-div { height: .5px; background: var(--line); margin: 9px 9px 8px; }
+  nav .ad-ni { width: 16px; height: 16px; border-radius: 4px; flex: none; overflow: hidden; position: relative; display: block; }
+  nav .ad-ni img { width: 100%; height: 100%; display: block; }
+  nav .ad-ni.ph { background: linear-gradient(135deg, var(--ta), var(--tb)); }
+  nav .ad-nn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  nav .sdot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); margin-left: auto; flex: none; }
+  nav .sdot.off { background: none; box-shadow: inset 0 0 0 1px var(--faint); }
+  /* the catalogue: a tile per add-on */
+  .ad-grid { display: grid; gap: 12px; max-width: 740px; }
+  .ad-tile { display: flex; align-items: center; gap: 13px; padding: 14px 14px 14px 14px; border-radius: 12px; background: var(--card); box-shadow: var(--shadow);
+    text-align: left; border: 0; font: inherit; color: var(--text); min-width: 0; transition: transform .15s ease, box-shadow .15s ease; }
+  .ad-tile:hover { transform: translateY(-1px); box-shadow: var(--shadow), 0 10px 24px rgba(0,0,0,.08); }
+  .ad-tile .ad-icon { width: 48px; height: 48px; border-radius: 11px; }
+  .ad-tile .tx { flex: 1; min-width: 0; }
+  .ad-tile b { display: block; font-size: 14px; font-weight: 650; }
+  .ad-tile p { margin: 1px 0 0; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ad-tile .ad-meta { margin-top: 5px; }
+  .ad-tile .chev { width: 14px; height: 14px; color: var(--faint); flex: none; }
+  .ad-tile.no .ad-icon { filter: grayscale(.85); opacity: .7; }
+  .ad-tile.more { background: none; box-shadow: inset 0 0 0 1px var(--line); justify-content: center; color: var(--faint); font-size: 12px; padding: 13px; }
+  .ad-tile.more:hover { transform: none; }
+  .ad-err { color: #c2410c; } @media (prefers-color-scheme: dark) { .ad-err { color: #fb923c; } }
+  .ad-back { display: inline-flex; align-items: center; gap: 3px; color: var(--accent); text-decoration: none; font-size: 12.5px; margin: 0 0 12px; }
+  .ad-back svg { width: 12px; height: 12px; }
+  .btn.prog { background: linear-gradient(90deg, var(--accent-soft) var(--p, 0%), var(--card) var(--p, 0%)); color: var(--accent); font-weight: 600;
+    font-variant-numeric: tabular-nums; opacity: 1; box-shadow: 0 0 0 .5px var(--accent); }
 
   /* about */
   .about { display: flex; flex-direction: column; align-items: center; text-align: center; padding-top: 40px; }
@@ -308,9 +335,10 @@
     <a href="#themes" data-p="themes" class="on" aria-current="page"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="2.5" width="13" height="11" rx="2.2"/><path d="M1.8 10.5c2-1.6 3.7-1.6 5.3 0s3.4 1.6 5.4 0 2 .1 2 .1"/></svg>Walls</a>
     <a href="#displays" data-p="displays"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="2.5" width="9" height="6.5" rx="1.4"/><rect x="7" y="7" width="8" height="6.5" rx="1.4"/></svg>Displays</a>
     <a href="#settings" data-p="settings"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7"/><circle cx="10.5" cy="4.5" r="1.6"/><circle cx="5.5" cy="11.5" r="1.6"/></svg>Settings</a>
-    <a href="#addons" data-p="addons" class="mac-only"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="1.5" width="5.2" height="5.2" rx="1.3"/><rect x="9.3" y="1.5" width="5.2" height="5.2" rx="1.3"/><rect x="1.5" y="9.3" width="5.2" height="5.2" rx="1.3"/><path d="M11.9 9.1v5.6M9.1 11.9h5.6" stroke-linecap="round"/></svg>Add-ons</a>
     <a href="#whatsnew" data-p="whatsnew"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.8l1.6 3.9 3.9 1.6-3.9 1.6L8 12.8l-1.6-3.9-3.9-1.6 3.9-1.6z"/><path d="M13 11.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" stroke-width="1.1"/></svg>What’s New<span class="newdot" id="newDot" hidden></span></a>
     <a href="#about" data-p="about"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.3"/><path d="M8 7.2v4M8 4.8v.1" stroke-linecap="round"/></svg>About</a>
+    <div class="mac-only"><div class="nav-div" role="separator"></div><div id="adNav"></div>
+    <a href="#addons" data-p="addons"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="1.5" width="5.2" height="5.2" rx="1.3"/><rect x="9.3" y="1.5" width="5.2" height="5.2" rx="1.3"/><rect x="1.5" y="9.3" width="5.2" height="5.2" rx="1.3"/><path d="M11.9 9.1v5.6M9.1 11.9h5.6" stroke-linecap="round"/></svg>Add-ons</a></div>
   </nav>
   <div class="side-foot">
     <div class="now" id="nowCard" title="Show this wall">
@@ -404,9 +432,12 @@
   </section>
 
   <section id="addons" class="mac-only">
-    <div class="head"><div><h1>Add-ons</h1><div class="sub">Apps that work alongside Tidewall. Get them, set them up and start them from here.</div></div></div>
+    <div class="head"><div><h1>Add-ons</h1><div class="sub">Apps that work alongside Tidewall, and on their own too. Each one you install gets a page of its own in the sidebar.</div></div></div>
+    <div class="ad-grid" id="adCat"></div>
+  </section>
+
+  <section id="addon" class="mac-only">
     <div id="adList"></div>
-    <div class="ad-more">More add-ons to come.</div>
   </section>
 
   <section id="whatsnew">
@@ -482,11 +513,19 @@ const WIN = () => S.platform === 'windows';
 let S = { current: 'inkmap', displays: [], settings: {}, variants: {}, seed: 1, version: '1.0' }, VARS = {}, sel = null, selDisp = null, filter = 'all';
 
 /* ======================= navigation ======================= */
-function go(p) { $$('nav a').forEach(a => { a.classList.toggle('on', a.dataset.p === p); if (a.dataset.p === p) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); $$('section').forEach(s => s.classList.toggle('on', s.id === p));
+/* a page: themes, displays, settings, whatsnew, about, addons (the catalogue), or addon:<id> (one add-on's own page) */
+let page = 'themes', curAd = null;
+function go(p) {
+  const ad = /^addon:(.+)$/.exec(p || ''); page = p; curAd = ad ? ad[1] : null;
+  markNav(); $$('section').forEach(s => s.classList.toggle('on', s.id === (ad ? 'addon' : p)));
   $('#main').scrollTop = 0;
   if (p === 'themes') { loadPreview(); askDesk(); } else unloadPreview(); if (p === 'displays') drawDesk();
-  if (p === 'whatsnew') { drawNotes(); setTimeout(markNotesSeen, 1200); } }
-$$('nav a').forEach(a => a.addEventListener('click', e => { e.preventDefault(); go(a.dataset.p); }));
+  if (p === 'whatsnew') { drawNotes(); setTimeout(markNotesSeen, 1200); }
+  if (ad || p === 'addons') drawAddons(); }
+/* the sidebar's entry for the page shown (an add-on that isn't installed has no entry: its page is the catalogue's) */
+function markNav() { const a0 = curAd && AD[curAd], navP = curAd && !(a0 && a0.version) ? 'addons' : page;
+  $$('nav a').forEach(a => { const on = a.dataset.p === navP; a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); }
+$('nav').addEventListener('click', e => { const a = e.target.closest('a[data-p]'); if (a) { e.preventDefault(); go(a.dataset.p); } });
 $$('[data-url]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); send({ t: 'open', url: a.dataset.url }); }));
 const showNow = () => { go('themes'); select(mainTheme()); };
 $('#nowCard').addEventListener('click', showNow);
@@ -870,25 +909,35 @@ $('#wnReady').addEventListener('click', e => { if (e.target.closest('#wnInstall'
 function markNotesSeen() { if (S.newNotes) { S.newNotes = false; S.notesSeen = S.version; send({ t: 'notesSeen' }); $('#newDot').hidden = true; } }
 
 /* ======================= add-ons (Mac only) ======================= */
-/* An add-on is another app that works with Tidewall; Afterglow is the first. The host finds each by its bundle id and
-   sends what it knows in state.addons, one entry each:
-     { manifest, version, running, icon, values, start, menuBar }
-   version is null while it isn't installed; icon is the app's own icon as a data: URL (none: a placeholder in its
-   tint); values are its settings now (a key left out reads as its default); start and menuBar are Tidewall's own
-   settings for it: Start with Tidewall, and what the menu bar shows ('tidewall': its icon hides and the controls named
-   in `menu` join Tidewall's menu; 'both': each app keeps its own icon). state.mac = { os: '15.2', arch: 'arm64' } says
-   whether this Mac can run one that isn't installed.
+/* An add-on is another app that works with Tidewall; Afterglow is the first (docs/ADDONS.md). The host finds each one in
+   its catalogue by bundle id and sends what it knows in state.addons, one entry each:
+     { manifest, version, running, talk, icon, values, start, menuBar, busy, progress, error }
+   version is there only while it's installed; talk says whether the running add-on answers ('yes'; 'waiting' just after
+   it started; 'no': an older version that can't be set up from here); icon is the app's own icon as a data: URL (none:
+   a placeholder in its tint); values are its settings now (a key left out reads as its default); start and menuBar are
+   Tidewall's own settings for it: Start with Tidewall, and what the menu bar shows ('tidewall': its icon hides and the
+   controls named in `menu` join Tidewall's menu; 'both': each app keeps its own icon); busy is Tidewall's work on it
+   ('get', with progress 0…1, 'start' or 'uninstall') and error what went wrong last. state.mac = { os: '15.2', arch:
+   'arm64' } says whether this Mac can run one that isn't installed.
 
-   The manifest is a JSON file each add-on ships, so this page draws any add-on without knowing it:
+   The sidebar has an entry for each installed add-on (its icon, a status dot), under a quiet divider, then Add-ons, the
+   catalogue: a tile each (installed: its page; available: Get; can't run here: why) and "more to come". Each add-on's
+   page (addon:<id>, which the host's `show` and Tidewall's menu open too) is its card and all its settings, or, not
+   installed, what it does and Get.
+
+   The manifest is a JSON file each add-on ships (Contents/Resources/TidewallAddon.json; the catalogue's copies are in
+   ui/addons/), so this page draws any add-on without knowing it:
    {
-     "id": "afterglow", "name": "Afterglow", "tagline": "…", "bundleId": "local.afterglow",
+     "id": "afterglow", "name": "Afterglow", "tagline": "…", "bundleId": "app.afterglow",
      "requires": { "macOS": "15.0", "arch": ["arm64"] },          // arch "arm64" / "x86_64"; left out: any
      "homepage": "https://…", "size": 1900000,                     // size: bytes, the download
      "license": "GPL-3.0",                                         // any licence reads "Free · open source"
      "tint": ["#b63cff", "#2439ff"],                               // the icon placeholder's colours
      "features": [{ "title": "Cover", "text": "…" }, …],          // what it does, before it's installed (three read best)
-     "power": { "key": "enabled", "default": true, "help": "…" },  // its own on/off: the first row of its card
-     "menu": ["enabled", "lyrics", …],                             // the controls Tidewall's menu shows for it
+     "power": { "key": "enabled", "default": true, "help": "…" },  // its own on/off: the first row of its card, and the
+                                                                   // switch in its header in Tidewall's menu
+     "menu": ["enabled", "lyrics", …],                             // the controls Tidewall's menu shows for it (toggles
+                                                                   // and choices; anything else is left out)
      "sections": [{ "title": "Cover", "items": [item, …] }, …]
    }
    item: { "key", "type", "label", "help", "default", "dependsOn" }, and by type:
@@ -901,14 +950,15 @@ function markNotesSeen() { if (S.newNotes) { S.newNotes = false; S.notesSeen = S
                  "mid": 0, "near": 0.03, "midText": "normal"     within `near` of `mid`: that word instead
                  "less": "later", "more": "earlier"               the distance from mid, and which way: "0.4 s later"
                  "number": false                                  the word alone: "slower"
-     color     "#rrggbb" (sRGB: the host converts it to what the add-on stores)
-     displays  a switch per display, shown only with two or more; the value is the ids of the displays it's off on
+     color     "#rrggbb" (sRGB, on the wire too)
+     displays  a switch per display, shown only with two or more; the value is the list of the displays it's off on, as
+               display UUID strings (CGDisplayCreateUUIDFromDisplayID; state.displays[].uuid), never display ids
    dependsOn: a key (holds while that key is on), { "key", "is" } or { "key", "not" }, or a list of them (all must
    hold). While it doesn't, the row is greyed out.
 
    To the host: { t: 'addonSet', id, key, value } (one of the add-on's keys, or tidewall.start / tidewall.menuBar, which
    are Tidewall's own) and { t: 'addonAction', id, action } (get, start, open, checkUpdate, uninstall, homepage). */
-const AD = {}, adList = $('#adList');
+const AD = {}, adList = $('#adList'), adCat = $('#adCat'), adNav = $('#adNav');
 const adItems = m => [m.power, ...(m.sections || []).flatMap(s => s.items)].filter(Boolean);
 const adItem = (a, k) => adItems(a.manifest).find(x => x.key === k) || {};
 function adGet(a, k) { const v = (a.values || {})[k]; return v !== undefined ? v : adItem(a, k).default; }
@@ -924,19 +974,26 @@ function adFmt(it, v) {                                                // a slid
   if (f.midText && Math.abs(v - mid) < (f.near || 0)) return f.midText;
   const sided = !!(f.less || f.more), way = sided ? (v < mid ? f.less : f.more) || '' : '';
   if (f.number === false) return way;
-  return ((sided ? Math.abs(v - mid) : v) * (f.times || 1)).toFixed(f.decimals || 0) + (f.unit || '') + (way ? ' ' + way : '');
+  // (no decimals given: as many as the step has, unless it's scaled, as a percentage is)
+  const dec = f.decimals != null ? f.decimals : f.times ? 0 : it.step ? clamp(Math.ceil(-Math.log10(it.step) - 1e-9), 0, 3) : 0;
+  return ((sided ? Math.abs(v - mid) : v) * (f.times || 1)).toFixed(dec) + (f.unit || '') + (way ? ' ' + way : '');
 }
 const ARCH = { arm64: 'Apple silicon', x86_64: 'Intel' };
 const adOS = v => 'macOS ' + String(v).replace(/\.0$/, '');
 function adFits(m) { const r = m.requires || {}, mac = S.mac || {};
   return (!r.macOS || !mac.os || cmpVer(mac.os, r.macOS) >= 0) && (!r.arch || !mac.arch || r.arch.includes(mac.arch)); }
 const adState = a => a.version ? (a.running ? 'running' : 'stopped') : adFits(a.manifest) ? 'absent' : 'unsupported';
+const adLive = a => a.running && a.talk === 'yes';                     // running and answering: its settings can change
 const adSize = b => b >= 1e6 ? +(b / 1e6).toFixed(b < 1e7 ? 1 : 0) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
 const adAnd = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1] : l[0] || '';
+const adTint = m => `--ta:${esc((m.tint || [])[0] || '#2cb3a8')};--tb:${esc((m.tint || [])[1] || '#1e72ff')}`;
 const adIcon = (a, big) => a.icon ? `<span class="ad-icon${big ? ' big' : ''}"><img src="${esc(a.icon)}" alt=""></span>`
-  : `<span class="ad-icon ph${big ? ' big' : ''}" style="--ta:${esc((a.manifest.tint || [])[0] || '#2cb3a8')};--tb:${esc((a.manifest.tint || [])[1] || '#1e72ff')}" aria-hidden="true"></span>`;
+  : `<span class="ad-icon ph${big ? ' big' : ''}" style="${adTint(a.manifest)}" aria-hidden="true"></span>`;
 const adSwitch = (id, key, on, dim, aria, d) => `<div class="sw${on ? ' on' : ''}" id="${id}" role="switch" tabindex="${dim ? -1 : 0}" aria-checked="${on}"${dim ? ' aria-disabled="true"' : ''} data-ak="${esc(key)}"${d !== undefined ? ` data-d="${esc(d)}"` : ''} ${aria}></div>`;
 const adTx = (id, label, help) => `<div class="tx"><b id="${id}-t">${esc(label)}</b>${help ? `<span id="${id}-d">${esc(help)}</span>` : ''}</div>`;
+const adDisp = d => d.uuid || String(d.id);                             // a display as an add-on knows it (its UUID)
+const INFO = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.3"/><path d="M8 7.2v4M8 4.8v.1" stroke-linecap="round"/></svg>';
+const CHEV = '<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5l4.5 4.5L6 12.5"/></svg>';
 /* one setting's row (a displays item: a row per display); off: greyed whatever its dependsOn says (the add-on isn't running) */
 function adRow(a, it, off) {
   const id = `ad-${a.manifest.id}-${it.key}`, v = adGet(a, it.key), dim = off || !adHolds(a, it.dependsOn), dis = dim ? ' disabled' : '';
@@ -944,8 +1001,8 @@ function adRow(a, it, off) {
   if (it.type === 'displays') {
     if (S.displays.length < 2) return '';
     const hid = (v || []).map(String), ds = S.displays.slice().sort((x, y) => (!!y.main - !!x.main) || x.x - y.x);
-    return ds.map(d => row(adTx(`${id}-${d.id}`, dname(d), `${d.main ? 'Main display · ' : ''}${Math.round(d.w)}×${Math.round(d.h)}`),
-      adSwitch(`${id}-${d.id}`, it.key, !hid.includes(String(d.id)), dim, `aria-labelledby="${id}-${d.id}-t"`, d.id))).join('') + (it.help ? `<div class="foot-note">${esc(it.help)}</div>` : '');
+    return ds.map((d, k) => row(adTx(`${id}-${k}`, dname(d), `${d.main ? 'Main display · ' : ''}${Math.round(d.w)}×${Math.round(d.h)}`),
+      adSwitch(`${id}-${k}`, it.key, !hid.includes(adDisp(d)), dim, `aria-labelledby="${id}-${k}-t"`, adDisp(d)))).join('') + (it.help ? `<div class="foot-note">${esc(it.help)}</div>` : '');
   }
   if (it.type === 'toggle') return row(adTx(id, it.label, it.help), adSwitch(id, it.key, !!v, dim, aria));
   if (it.type === 'choice') {
@@ -963,28 +1020,43 @@ function adRow(a, it, off) {
   if (it.type === 'color') return row(adTx(id, it.label, it.help), `<input type="color" class="colr" id="${id}" data-ak="${esc(it.key)}" value="${esc(v || '#ffffff')}" ${aria}${dis}>`);
   return '';
 }
+const adWarn = (html, err) => `<div class="ad-warn${err ? ' ad-err' : ''}">${INFO}<div>${html}</div></div>`;
 /* installed: what it is, whether it runs, its on/off and Tidewall's own settings for it, and what you can do with it */
 function adCard(a, st) {
-  const m = a.manifest, run = st === 'running', id = `ad-${m.id}`, name = esc(m.name), mb = a.menuBar === 'both' ? 'both' : 'tidewall';
+  const m = a.manifest, run = st === 'running', live = adLive(a), id = `ad-${m.id}`, name = esc(m.name), mb = a.menuBar === 'both' ? 'both' : 'tidewall';
   const menu = adAnd((m.menu || []).map(k => m.power && k === m.power.key ? 'on/off switch' : (adItem(a, k).label || k).toLowerCase()));
+  const head = run ? '' : a.busy === 'start' ? `<button class="btn primary" disabled>Starting…</button>` : `<button class="btn primary" data-act="start">Start ${name}</button>`;
   return `<div class="group">
     <div class="ad-head">${adIcon(a)}<div class="tx"><h2>${name}</h2><p>${esc(m.tagline || '')}</p>
-      <div class="ad-meta"><span class="dot${run ? '' : ' off'}"></span>${run ? 'Running' : 'Not running'} · Version ${esc(a.version)}</div></div>
-      ${run ? '' : `<button class="btn primary" data-act="start">Start ${name}</button>`}</div>
-    ${m.power ? adRow(a, Object.assign({ label: m.name }, m.power, { type: 'toggle' }), !run) : ''}
+      <div class="ad-meta"><span class="dot${run ? '' : ' off'}"></span>${run ? 'Running' : 'Not running'} · Version ${esc(a.version)}</div></div>${head}</div>
+    ${run && a.talk === 'no' ? adWarn(`<b>This version of ${name} can’t be set up from Tidewall.</b> Update ${name} to its newest version, and its settings and menu controls show up here.${m.homepage ? ` <a href="#" data-act="homepage">Get the newest…</a>` : ''}`) : ''}
+    ${a.error ? adWarn(esc(a.error), true) : ''}
+    ${m.power ? adRow(a, Object.assign({ label: m.name }, m.power, { type: 'toggle' }), !live) : ''}
     <div class="rowx">${adTx(id + '-start', 'Start with Tidewall', `${m.name} opens whenever Tidewall does, so one login item starts both.`)}<div class="ctl">${adSwitch(id + '-start', 'tidewall.start', a.start !== false, false, `aria-labelledby="${id}-start-t" aria-describedby="${id}-start-d"`)}</div></div>
     <div class="rowx">${adTx(id + '-mb', 'Menu bar', `Tidewall only: ${m.name}’s icon hides, and Tidewall’s menu gets its ${menu || 'controls'}. Both icons: each app keeps its own.`)}
       <div class="ctl"><div class="seg" role="group" id="${id}-mb" data-ak="tidewall.menuBar" aria-labelledby="${id}-mb-t" aria-describedby="${id}-mb-d">${[['tidewall', 'Tidewall only'], ['both', 'Both icons']].map(([v, l]) =>
         `<button data-v="${v}" class="${mb === v ? 'on' : ''}" aria-pressed="${mb === v}">${l}</button>`).join('')}</div></div></div>
-    <div class="ad-acts">${run ? `<button class="btn" data-act="open">Open ${name}</button>` : ''}<button class="btn" data-act="checkUpdate">Check for updates</button><button class="btn end" data-act="uninstall">Uninstall…</button></div>
+    <div class="ad-acts">${live ? `<button class="btn" data-act="open">Open ${name}</button>` : ''}<button class="btn" data-act="checkUpdate"${live ? '' : ` disabled title="${name} checks for its own updates while it’s running"`}>Check for updates</button>${
+      a.busy === 'uninstall' ? '<button class="btn end" disabled>Uninstalling…</button>' : '<button class="btn end" data-act="uninstall">Uninstall…</button>'}</div>
   </div>`;
 }
-/* installed: all its settings, in its own groups (greyed while it isn't running: there's nothing to apply them to) */
+/* installed: all its settings, in its own groups (greyed while it isn't running, or doesn't answer: nothing to apply them to) */
 function adSettings(a, st) {
-  const m = a.manifest, off = st !== 'running';
-  return `<div class="ad-sh"><h3>${esc(m.name)} settings</h3><span>${off ? `<span class="dot off"></span>${esc(m.name)} isn’t running. Start it to change these.` : `The same settings as in ${esc(m.name)}’s own panel: a change shows in both.`}</span></div>` +
-    (m.sections || []).map(s => { const rows = s.items.map(it => adRow(a, it, off)).join(''); return rows ? `<div class="group-t">${esc(s.title)}</div><div class="group">${rows}</div>` : ''; }).join('');
+  const m = a.manifest, name = esc(m.name), live = adLive(a);
+  const say = live ? `The same settings as in ${name}’s own panel: a change shows in both.`
+    : st !== 'running' ? `<span class="dot off"></span>${name} isn’t running. Start it to change these.`
+    : a.talk === 'waiting' ? `<span class="dot off"></span>Waiting for ${name}…` : `<span class="dot off"></span>Update ${name} to change these here.`;
+  // (an older version never said what its settings are: defaults shown greyed would only mislead)
+  return `<div class="ad-sh"><h3>${name} settings</h3><span>${say}</span></div>` + (st === 'running' && a.talk === 'no' ? '' :
+    (m.sections || []).map(s => { const rows = s.items.map(it => adRow(a, it, !live)).join(''); return rows ? `<div class="group-t">${esc(s.title)}</div><div class="group">${rows}</div>` : ''; }).join(''));
 }
+/* not installed: its Get button, or how far getting it has got */
+function adGetBtn(a, label, big) {
+  if (a.busy !== 'get') return `<button class="btn primary${big ? ' big' : ''}" data-act="get">${label}</button>`;
+  const p = a.progress, pct = p == null ? 0 : Math.round(p * 100);
+  return `<button class="btn prog${big ? ' big' : ''}" disabled style="--p:${pct}%" aria-label="Getting ${esc(a.manifest.name)}">${p == null ? 'Connecting…' : p >= .99 ? 'Installing…' : `Downloading ${pct}%`}</button>`;
+}
+const adNeeds = r => adAnd([r.macOS && adOS(r.macOS) + ' or later', r.arch && r.arch.length === 1 && 'a Mac with ' + (ARCH[r.arch[0]] || r.arch[0])].filter(Boolean));
 /* not installed: what it does and what it needs; Get, or (this Mac can't run it) why not */
 function adGetCard(a, st) {
   const m = a.manifest, r = m.requires || {}, mac = S.mac || {}, can = st === 'absent', name = esc(m.name);
@@ -994,19 +1066,45 @@ function adGetCard(a, st) {
   const home = m.homepage ? `<a href="#" data-act="homepage">${/github\.com/.test(m.homepage) ? 'Source on GitHub' : 'Website'}</a>` : '';
   return `<div class="group">
     <div class="ad-head">${adIcon(a, true)}<div class="tx"><h2>${name}</h2><p>${esc(m.tagline || '')}</p><div class="tags">${tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div></div>
-      ${can ? `<button class="btn primary big" data-act="get">Get ${name}</button>` : ''}</div>
-    ${can ? '' : `<div class="ad-warn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.3"/><path d="M8 7.2v4M8 4.8v.1" stroke-linecap="round"/></svg>
-      <div><b>${name} can’t run on this Mac.</b> It needs ${esc(adAnd([r.macOS && adOS(r.macOS) + ' or later', r.arch && r.arch.length === 1 && 'a Mac with ' + (ARCH[r.arch[0]] || r.arch[0])].filter(Boolean)))}${has.length ? `; this one has ${esc(adAnd(has))}` : ''}.</div></div>`}
+      ${can ? adGetBtn(a, `Get ${name}`, true) : ''}</div>
+    ${can ? '' : adWarn(`<b>${name} can’t run on this Mac.</b> It needs ${esc(adNeeds(r))}${has.length ? `; this one has ${esc(adAnd(has))}` : ''}.`)}
+    ${a.error ? adWarn(esc(a.error), true) : ''}
     ${(m.features || []).length ? `<div class="ad-feat">${m.features.map(f => `<div><b>${esc(f.title)}</b><span>${esc(f.text)}</span></div>`).join('')}</div>` : ''}
     <div class="foot-note">${can ? `${name} goes in your Applications folder, and starts with Tidewall. ` : ''}${home}</div>
   </div>`;
 }
+/* the catalogue's tile: installed, its state (the tile opens its page); available, what it is and Get; can't run, why */
+function adTile(a) {
+  const m = a.manifest, st = adState(a), name = esc(m.name), id = esc(m.id);
+  const meta = a.error ? `<span class="ad-err">${esc(a.error)}</span>`
+    : st === 'running' || st === 'stopped' ? `<span class="dot${st === 'running' ? '' : ' off'}"></span>${st === 'running' ? 'Running' : 'Not running'} · Version ${esc(a.version)}`
+    : st === 'absent' ? esc([m.license ? 'Free · open source' : 'Free', m.size ? adSize(m.size) : ''].filter(Boolean).join(' · '))
+    : `Needs ${esc(adNeeds(m.requires || {}))}`;
+  return `<div class="ad-tile${st === 'unsupported' ? ' no' : ''}" data-ad="${id}" data-open="${id}" role="link" tabindex="0" aria-label="${name}${st === 'running' ? ', running' : st === 'stopped' ? ', not running' : ''}">${adIcon(a)}
+    <div class="tx"><b>${name}</b><p>${esc(m.tagline || '')}</p><div class="ad-meta">${meta}</div></div>${st === 'absent' ? adGetBtn(a, 'Get') : CHEV}</div>`;
+}
+/* the sidebar's entries, one per installed add-on */
+function drawAdNav() {
+  setHTML(adNav, (S.addons || []).filter(a => a.version).map(a => { const m = a.manifest, run = !!a.running;
+    return `<a href="#" data-p="addon:${esc(m.id)}" aria-label="${esc(m.name)}, ${run ? 'running' : 'not running'}">${a.icon ? `<span class="ad-ni"><img src="${esc(a.icon)}" alt=""></span>`
+      : `<span class="ad-ni ph" style="${adTint(m)}"></span>`}<span class="ad-nn">${esc(m.name)}</span><span class="sdot${run ? '' : ' off'}" title="${run ? 'Running' : 'Not running'}"></span></a>`; }).join(''));
+  markNav();
+}
 let adDown = false, adLater = false;                                    // (a slider held: a state push waits for its release)
+let adWas = {};                                                         // each add-on's state at the last draw (installed just now: its page)
 function drawAddons() {
   if (adDown) { adLater = true; return; }
   const list = S.addons || []; list.forEach(a => { AD[a.manifest.id] = a; });
-  setHTML(adList, list.map(a => { const st = adState(a);
-    return `<div data-ad="${esc(a.manifest.id)}">${st === 'running' || st === 'stopped' ? adCard(a, st) + adSettings(a, st) : adGetCard(a, st)}</div>`; }).join(''));
+  drawAdNav();
+  setHTML(adCat, list.map(adTile).join('') + '<div class="ad-tile more" aria-hidden="true">More add-ons to come.</div>');
+  // got just now, from its catalogue tile or its page: on to its own page
+  list.forEach(a => { const id = a.manifest.id, was = adWas[id];
+    if (was === 'get' && a.version && (page === 'addons' || curAd === id)) setTimeout(() => go('addon:' + id)); adWas[id] = a.busy || (a.version ? 'in' : ''); });
+  if (!curAd) return;
+  const a = AD[curAd]; if (!a) { if (list.length) go('addons'); return; }
+  const st = adState(a);
+  setHTML(adList, `<div data-ad="${esc(a.manifest.id)}">${st === 'running' || st === 'stopped' ? adCard(a, st) + adSettings(a, st)
+    : `<a href="#" class="ad-back" data-back><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg>Add-ons</a>` + adGetCard(a, st)}</div>`);
 }
 function adSet(a, key, value) {
   if (key === 'tidewall.start') a.start = value; else if (key === 'tidewall.menuBar') a.menuBar = value; else (a.values = a.values || {})[key] = value;
@@ -1016,18 +1114,24 @@ function adToggle(a, sw) {
   if (sw.getAttribute('aria-disabled') === 'true') return;
   const k = sw.dataset.ak, on = sw.classList.contains('on');
   if (sw.dataset.d === undefined) return adSet(a, k, !on);
-  const d = S.displays.find(x => String(x.id) === sw.dataset.d), hid = (adGet(a, k) || []).filter(x => String(x) !== sw.dataset.d);
-  adSet(a, k, on && d ? hid.concat(d.id) : hid);                         // (switched off: it's hidden there)
+  const hid = (adGet(a, k) || []).filter(x => String(x) !== sw.dataset.d);
+  adSet(a, k, on ? hid.concat(sw.dataset.d) : hid);                      // (switched off: it's hidden there; displays it doesn't see now stay as they were)
 }
 const adOf = el => AD[((el.closest && el.closest('[data-ad]')) || { dataset: {} }).dataset.ad];
-adList.addEventListener('click', e => {
+function adClick(e) {
+  if (e.target.closest('[data-back]')) { e.preventDefault(); return go('addons'); }
   const a = adOf(e.target); if (!a) return;
   const act = e.target.closest('[data-act]');
-  if (act) { e.preventDefault(); send({ t: 'addonAction', id: a.manifest.id, action: act.dataset.act }); return; }
+  if (act) { e.preventDefault(); e.stopPropagation(); send({ t: 'addonAction', id: a.manifest.id, action: act.dataset.act }); if (act.dataset.act === 'get') { a.busy = 'get'; a.progress = null; a.error = null; drawAddons(); } return; }
+  const tile = e.target.closest('[data-open]'); if (tile) return go('addon:' + tile.dataset.open);
   const sw = e.target.closest('.sw[data-ak]'); if (sw) return adToggle(a, sw);
   const b = e.target.closest('.seg[data-ak] button'); if (!b) return;
   const k = b.parentNode.dataset.ak; adSet(a, k, b.dataset.v !== undefined ? b.dataset.v : adOpts(adItem(a, k))[+b.dataset.i].value);
-});
+}
+adList.addEventListener('click', adClick);
+adCat.addEventListener('click', adClick);
+adCat.addEventListener('keydown', e => { const t = e.target.closest && e.target.closest('[data-open]');
+  if (t && e.target === t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); go('addon:' + t.dataset.open); } });
 adList.addEventListener('keydown', e => { const sw = e.target.closest && e.target.closest('.sw[data-ak]');
   if (sw && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); adToggle(adOf(sw), sw); } });
 adList.addEventListener('input', e => {                                // a slider as it moves: its fill and its value (sent on release)
@@ -1113,68 +1217,27 @@ function demo() {
 fetch('../variants.json').then(r => r.json()).then(j => { VARS = j; if (sel) drawVariants(); }).catch(() => {});
 send({ t: 'hello' });
 setTimeout(() => { if (!DESK) { wins = layoutFor('sample'); sizeScreen(); drawWins(); loadPreview(); } }, 600);   // no desktop info (a browser): a sample
-/* Afterglow's manifest, as its bundle would ship it (keys, defaults and ranges from its Settings.swift, words from its
-   Panel.swift), for the browser's pretend state until the host sends the real one */
-const AFTERGLOW = {
-  id: 'afterglow', name: 'Afterglow', tagline: 'A live wallpaper that follows your music.', bundleId: 'local.afterglow',
-  requires: { macOS: '15.0', arch: ['arm64'] }, homepage: 'https://github.com/Keshav-Madhav/afterglow', size: 1900000, license: 'GPL-3.0',
-  tint: ['#b63cff', '#2439ff'],
-  features: [{ title: 'Cover', text: 'The cover of what’s playing fills your desktop and lock screen, and drifts slowly.' },
-             { title: 'Lyrics', text: 'Each line lands on the cover as it’s sung, in nine styles.' },
-             { title: 'Light', text: 'A light in the cover’s colours runs round the screen edge, to the beat.' }],
-  power: { key: 'enabled', default: true, help: 'The cover, lyrics and light, whenever music plays. Off: nothing is drawn.' },
-  menu: ['enabled', 'lyrics', 'lyricsStyle', 'motion'],
-  sections: [
-    { title: 'Cover', items: [
-      { key: 'showCover', type: 'toggle', label: 'Cover as wallpaper', help: 'The cover of what’s playing fills your desktop.', default: true },
-      { key: 'onlineCovers', type: 'toggle', label: 'Sharp covers from Apple', help: 'Looks up each song’s cover by its title and artist at Apple. Off: nothing leaves this Mac.', default: true, dependsOn: 'showCover' },
-      { key: 'brightness', type: 'slider', label: 'Cover brightness', min: 0.2, max: 1, step: 0.01, default: 0.85, format: { times: 100, unit: '%' }, dependsOn: 'showCover' },
-      { key: 'showTitle', type: 'toggle', label: 'Song name', help: 'The title and artist, on the cover.', default: true, dependsOn: 'showCover' },
-      { key: 'keepCover', type: 'toggle', label: 'Keep cover when music stops', help: 'Off: your own wallpaper is back a few seconds after the music stops.', default: false, dependsOn: 'showCover' }] },
-    { title: 'Lyrics', items: [
-      { key: 'lyrics', type: 'toggle', label: 'Lyrics', help: 'Looks up each song’s lyrics at lrclib.net by its title, artist, album and length.', default: true, dependsOn: 'showCover' },
-      { key: 'lyricsStyle', type: 'choice', label: 'Lyrics style', help: 'Shuffle gives each song a style of its own, the same every time.', default: 'Words',
-        options: ['Words', 'Lines', 'Path', 'Stars', 'Web', 'Wall', 'Stack', 'Code', 'Chat', 'Shuffle'], dependsOn: ['showCover', 'lyrics'] },
-      { key: 'lyricsSize', type: 'slider', label: 'Text size', help: 'Makes the lyrics larger or smaller in every style.', min: 0.6, max: 1.5, step: 0.05, default: 1,
-        format: { times: 100, unit: '%', mid: 1, near: 0.03, midText: 'normal' }, dependsOn: ['showCover', 'lyrics'] },
-      { key: 'lyricsWeight', type: 'choice', label: 'Lettering', help: 'How heavy the words are. Bold is each style as designed.', options: ['Bold', 'Regular', 'Light'], default: 'Bold', dependsOn: ['showCover', 'lyrics'] },
-      { key: 'lyricsMotion', type: 'choice', label: 'Word motion', help: 'How much the words move as they arrive. Lively is each style as designed; Still lets them simply fade in.',
-        options: ['Lively', 'Calm', 'Still'], default: 'Lively', dependsOn: ['showCover', 'lyrics'] },
-      { key: 'lyricsSpeed', type: 'slider', label: 'Word speed', help: 'How quickly the words of a line follow each other. The start of each line stays where it is.', min: -1, max: 1, step: 0.01, default: 0,
-        format: { mid: 0, near: 0.06, midText: 'normal', less: 'slower', more: 'quicker', number: false }, dependsOn: ['showCover', 'lyrics'] },
-      { key: 'lyricsLead', type: 'slider', label: 'Lyrics timing', help: 'Moves all lyrics earlier or later.', min: -1, max: 1, step: 0.05, default: 0,
-        format: { decimals: 1, unit: ' s', mid: 0, near: 0.03, midText: 'normal', less: 'later', more: 'earlier' }, dependsOn: ['showCover', 'lyrics'] }] },
-    { title: 'Light', items: [
-      { key: 'motion', type: 'choice', label: 'Motion', help: 'Music follows the beat. Flow moves at its own pace, without listening. Still is a steady glow.', options: ['Music', 'Flow', 'Still'], default: 'Music' },
-      { key: 'travel', type: 'slider', label: 'Travel', help: 'Left: an even glow all round. Right: one patch of light going round.', min: 0, max: 1, step: 0.01, default: 0.5,
-        ends: ['Even glow', 'One patch'], dependsOn: { key: 'motion', not: 'Still' } },
-      { key: 'thickness', type: 'slider', label: 'Thickness', min: 4, max: 60, step: 1, default: 26 },
-      { key: 'glow', type: 'slider', label: 'Glow', min: 0, max: 1, step: 0.01, default: 0.6, format: { times: 100, unit: '%' } },
-      { key: 'reactivity', type: 'slider', label: 'Beat strength', help: 'How much the light swells on the beat.', min: 0, max: 1, step: 0.01, default: 0.6,
-        format: { times: 100, unit: '%' }, dependsOn: { key: 'motion', is: 'Music' } },
-      { key: 'ownColors', type: 'choice', label: 'Colours', help: 'The cover’s own colours, or two of yours.', options: [{ value: false, label: 'From cover' }, { value: true, label: 'My own' }], default: false },
-      { key: 'colorA', type: 'color', label: 'First colour', default: '#b63cff', dependsOn: 'ownColors' },
-      { key: 'colorB', type: 'color', label: 'Second colour', default: '#2439ff', dependsOn: 'ownColors' }] },
-    { title: 'More', items: [
-      { key: 'aboveWindows', type: 'toggle', label: 'Light above windows', help: 'The light runs round the screen edge over your windows. Off: behind them, on the desktop.', default: false },
-      { key: 'lockScreen', type: 'toggle', label: 'Player on lock screen', help: 'While your Mac is locked: the cover, lyrics, a clock and a small player.', default: true },
-      { key: 'keepAwake', type: 'toggle', label: 'Keep screen awake while playing', help: 'Your display doesn’t dim or sleep while music plays.', default: false }] },
-    { title: 'Displays', items: [
-      { key: 'hiddenDisplays', type: 'displays', label: 'Displays', help: 'Afterglow draws only on the displays switched on here.', default: [] }] }] };
-/* LOOK PROTOTYPE, remove with the host wiring: ?addon=installed|stopped|absent|unsupported picks Afterglow's state, and
-   opens on Add-ons */
-const PROTO = new URLSearchParams(location.search).get('addon');
-function pretendAddons(st) {
-  const a = { manifest: AFTERGLOW, version: '1.0', running: st !== 'stopped', start: true, menuBar: 'tidewall',
-    values: { lyricsStyle: 'Path', lyricsSize: 1.2, lyricsSpeed: -0.3, lyricsLead: 0.4, motion: 'Flow', ownColors: true } };
-  if (st === 'absent' || st === 'unsupported') Object.assign(a, { version: null, running: false, values: {} });
-  return { addons: [a], mac: st === 'unsupported' ? { os: '14.7', arch: 'x86_64' } : { os: '15.2', arch: 'arm64' } };
-}
+/* A browser (no host): pretend state, for working on the page and for screenshots. twPretend(name, extra) puts the add-on
+   in a state: running (the default), stopped, waiting, old (an older version that doesn't answer), absent, getting,
+   failed, unsupported, or none (nothing in the catalogue); `extra` is merged into its entry (an icon, values). Afterglow's
+   manifest is the catalogue's copy (ui/addons/afterglow.json). */
 if (!window.webkit || !webkit.messageHandlers || !webkit.messageHandlers.ui) {
-  window.tw.receive(Object.assign({ t: 'state', current: 'railway', seed: 7, version: '1.0', settings: { restWhenIdle: true, fps: 0, margin: 140 }, variants: {},
-    displays: [{ id: 1, name: 'Built-in Retina Display', x: 0, y: 1080, w: 1512, h: 982, theme: 'railway', own: false, main: true }, { id: 2, name: 'BenQ', x: -500, y: 0, w: 1920, h: 1080, theme: 'celestial', own: true }] },
-    pretendAddons(PROTO || 'installed')));
-  if (PROTO) go('addons');
+  const base = { t: 'state', current: 'railway', seed: 7, version: '1.7.1', settings: { restWhenIdle: true, fps: 0, margin: 140, reactWindows: true, reactCursor: true }, variants: {},
+    displays: [{ id: 1, uuid: '37D8832A-2D66-02CA-B9F7-8F30A301B230', name: 'Built-in Retina Display', x: 0, y: 1080, w: 1512, h: 982, theme: 'railway', own: false, main: true },
+               { id: 2, uuid: 'E1A5B6C2-4F0D-4B7A-9A61-2C9E5D3F7B10', name: 'BenQ', x: -500, y: 0, w: 1920, h: 1080, theme: 'celestial', own: true }], mac: { os: '15.2', arch: 'arm64' }, addons: [] };
+  let MAN = null;
+  window.twPretend = (st, extra) => {
+    const a = Object.assign({ manifest: MAN, version: '1.0', running: true, talk: 'yes', start: true, menuBar: 'tidewall',
+      values: { lyricsStyle: 'Path', lyricsSize: 1.2, lyricsSpeed: -0.3, lyricsLead: 0.4, motion: 'Flow', ownColors: true } }, {
+      stopped: { running: false, talk: '' }, waiting: { talk: 'waiting' }, old: { talk: 'no' },
+      absent: { version: null, running: false, talk: '', values: {} }, unsupported: { version: null, running: false, talk: '', values: {} },
+      getting: { version: null, running: false, talk: '', values: {}, busy: 'get', progress: 0.42 },
+      failed: { version: null, running: false, talk: '', values: {}, error: 'Afterglow’s download isn’t published yet.' } }[st] || {}, extra || {});
+    window.tw.receive(Object.assign({}, base, { addons: st === 'none' || !MAN ? [] : [a],
+      mac: st === 'unsupported' ? { os: '14.7', arch: 'x86_64' } : base.mac }));
+  };
+  window.tw.receive(base);
+  fetch('addons/afterglow.json').then(r => r.json()).then(m => { MAN = m; twPretend('running'); }).catch(() => {});
 }
 </script>
 </body>
