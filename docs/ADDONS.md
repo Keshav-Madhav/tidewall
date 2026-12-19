@@ -138,6 +138,12 @@ Tidewall) behaves exactly as if this document didn't exist.
   ~/Applications; else the newest version; never one in the Trash; Launch Services doesn't list apps in temporary
   folders). Running: `NSRunningApplication`, then that process by its pid, with a kernel exit watch. Checked again
   every minute, and whenever any app starts or quits.
+- **Updated in place**: an add-on updates itself (§5, Updates) by renaming the new copy into the old one's path and
+  opening it, so neither the path nor a new process says it's new. Tidewall reads the bundle again (its version and
+  manifest: new `menu` controls, `actions`, settings) whenever it adopts a process, whenever a state says a version it
+  hasn't read from the bundle, and every minute, whenever the bundle's stamp changed (the version it says, and the file
+  number, size and date of the bundle folder, its Info.plist and its manifest). So an update's new menu items show at
+  once. tools/addon-test.sh §4 does exactly this with the pretend add-on.
 - **Start with Tidewall** (per add-on, default on): Tidewall opens the add-on at launch if it isn't running (through
   Launch Services, not brought forward). Tidewall is the one login item; the add-on's own start-at-login is for when
   it's used alone.

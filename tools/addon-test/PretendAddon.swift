@@ -5,6 +5,8 @@ import Cocoa
 
 let id = "testaddon"
 let logPath = Bundle.main.object(forInfoDictionaryKey: "TestLog") as? String ?? "/dev/null"
+/// Its bundle's own version (a copy updated in place says the new one).
+let myVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0"
 func log(_ s: String) {
   guard let h = FileHandle(forWritingAtPath: logPath) ?? {
     FileManager.default.createFile(atPath: logPath, contents: nil)
@@ -35,7 +37,7 @@ final class Pretend: NSObject {
                         ("app.tidewall.addon.action", #selector(action(_:)))] {
       dnc.addObserver(self, selector: sel, name: .init(name), object: nil, suspensionBehavior: .deliverImmediately)
     }
-    log("LAUNCHED pid=\(getpid())")
+    log("LAUNCHED pid=\(getpid()) version=\(myVersion)")
     state()
     // opened again from Finder while its icon is hidden, as it were: it asks Tidewall for its panel
     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [self] in
@@ -53,7 +55,7 @@ final class Pretend: NSObject {
 
   func state() {
     dnc.postNotificationName(.init("app.tidewall.addon.state"), object: nil,
-                             userInfo: ["id": id, "pid": Int(getpid()), "version": "2.0", "values": values, "menuHidden": menuHidden],
+                             userInfo: ["id": id, "pid": Int(getpid()), "version": myVersion, "values": values, "menuHidden": menuHidden],
                              deliverImmediately: true)
   }
 

@@ -13,6 +13,8 @@ final class Addons: NSObject {
     var id: String { entry.id }
     /// The installed app (nil: not installed), and its version.
     var url: URL?
+    /// The installed bundle as last read (Addons.stamp): an update put in its place at the same path changes it.
+    var stamp: String?
     /// The installed bundle's version, and the one the running add-on says it is (what's shown once it has said).
     var bundleVersion: String?
     var stateVersion: String?
@@ -175,16 +177,36 @@ final class Addons: NSObject {
   /// Which add-ons are installed (Launch Services), where, which version, and with which manifest.
   func scan() {
     var changed = refreshRunning(notify: false)
-    for a in list {
-      let url = locate(a)
-      let version = url.flatMap { Self.info($0)?["CFBundleShortVersionString"] as? String }
-      guard url != a.url || version != a.bundleVersion else { continue }
-      a.url = url
-      a.bundleVersion = version
-      a.manifest = url.flatMap { ownManifest($0, id: a.id) } ?? a.entry.manifest
-      changed = true
-    }
+    for a in list where reread(a, at: locate(a)) { changed = true }
     if changed { self.changed() }
+  }
+
+  /// Reads an add-on's bundle again (its version and its manifest) if it isn't the one last read: another path, or a
+  /// new bundle at the same path. An add-on that updates itself keeps its path (its updater renames the new copy into
+  /// place and opens it, as Afterglow 1.1.0 → 1.2.0 did), so only the bundle itself says it changed. True if it did.
+  @discardableResult
+  func reread(_ a: Addon, at url: URL?) -> Bool {
+    let stamp = url.map(Self.stamp)
+    guard url != a.url || stamp != a.stamp else { return false }
+    let was = a.bundleVersion, samePath = url != nil && url == a.url
+    a.url = url
+    a.stamp = stamp
+    a.bundleVersion = url.flatMap { Self.info($0)?["CFBundleShortVersionString"] as? String }
+    a.manifest = url.flatMap { ownManifest($0, id: a.id) } ?? a.entry.manifest
+    if samePath { log("[addons] \(a.id): a new bundle in its place (\(was ?? "?") → \(a.bundleVersion ?? "?")), its manifest read again") }
+    return true
+  }
+
+  /// What tells one copy of a bundle from another at the same path: the version it says, and the file number, size and
+  /// date of the bundle folder (a copy renamed into place is another folder), its Info.plist and its manifest.
+  static func stamp(_ app: URL) -> String {
+    let files = [app, app.appendingPathComponent("Contents/Info.plist"), app.appendingPathComponent("Contents/Resources/TidewallAddon.json")]
+    let marks = files.map { f -> String in
+      guard let at = try? FileManager.default.attributesOfItem(atPath: f.path) else { return "-" }
+      let date = (at[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+      return "\((at[.systemFileNumber] as? NSNumber)?.int64Value ?? 0):\((at[.size] as? NSNumber)?.int64Value ?? 0):\(date)"
+    }
+    return ([info(app)?["CFBundleShortVersionString"] as? String ?? "?"] + marks).joined(separator: " ")
   }
 
   /// Where an add-on is installed: the copy that's running, else the best copy Launch Services knows (never one in the
@@ -253,11 +275,8 @@ final class Addons: NSObject {
     a.menuHidden = false
     a.runningSince = ProcessInfo.processInfo.systemUptime
     log("[addons] \(a.id) is running (pid \(pid))")
-    if let u = app.bundleURL, u != a.url, !u.path.contains("/.Trash/") {
-      a.url = u
-      a.bundleVersion = Self.info(u)?["CFBundleShortVersionString"] as? String
-      a.manifest = ownManifest(u, id: a.id) ?? a.entry.manifest
-    }
+    // its bundle, read again: a new process may be a new version at the same path (it updated itself)
+    if let u = app.bundleURL, !u.path.contains("/.Trash/"), reread(a, at: u) { changed() }
     if a.busy == "start" { a.busy = nil }
     a.exitWatch?.cancel()
     let watch = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
@@ -305,7 +324,12 @@ final class Addons: NSObject {
       if !fresh { hello() }
     }
     if a.busy == "start" { a.busy = nil; changed = true }
-    if let v = info["version"] as? String, v != a.stateVersion { a.stateVersion = v; changed = true }
+    if let v = info["version"] as? String, v != a.stateVersion {
+      a.stateVersion = v
+      changed = true
+      // a version that isn't the bundle's Tidewall read: it updated itself, and its bundle (its manifest) may be new
+      if v != a.bundleVersion, let u = app.bundleURL ?? a.url, !u.path.contains("/.Trash/") { reread(a, at: u) }
+    }
     let hidden = info["menuHidden"] as? Bool ?? false
     if hidden != a.menuHidden { a.menuHidden = hidden; changed = true }
     if let raw = info["values"] as? [String: Any] {

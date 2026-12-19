@@ -153,10 +153,7 @@ extension Addons {
     a.busy = nil
     a.progress = nil
     a.watch = nil
-    a.url = target
-    a.bundleVersion = Self.info(target)?["CFBundleShortVersionString"] as? String
-    a.manifest = Catalogue.readManifest(target.appendingPathComponent("Contents/Resources/TidewallAddon.json"))
-      .flatMap { $0["id"] as? String == a.id ? $0 : nil } ?? a.entry.manifest
+    reread(a, at: target)
     launch(a)
     changed()
   }
@@ -210,8 +207,7 @@ extension Addons {
           }
           log("[addons] \(a.id) moved to the Trash")
           a.busy = nil
-          a.url = nil
-          a.bundleVersion = nil
+          self.reread(a, at: nil)   // (the catalogue's manifest again: what the page shows before it's installed)
           a.stateVersion = nil
           self.scan()
           self.changed()

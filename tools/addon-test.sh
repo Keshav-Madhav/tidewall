@@ -11,6 +11,9 @@
 #   2. Get: a feed signed with a throwaway key, served on 127.0.0.1; the app is checked, installed (into a test
 #      folder, never Applications), opened, and answers; then removed again
 #   3. Get from a feed signed with another key: refused, nothing installed
+#   4. it updates itself in place, as an add-on's own updater does (Afterglow 1.1.0 → 1.2.0 while Tidewall ran): the
+#      running copy's manifest has no action; it quits, a newer copy is renamed into the same path and opened, and
+#      within seconds the menu and the page offer the new copy's action
 # Usage: tools/addon-test.sh   (KEEP=1 keeps the work folder). It adds a Tidewall icon to the menu bar for a few seconds.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -28,7 +31,7 @@ HTTP=""
 cleanup() {
   [ -n "$HTTP" ] && kill "$HTTP" 2>/dev/null
   pkill -f "$NAME.app/Contents/MacOS/PretendAddon" 2>/dev/null
-  for d in "$APP" "$T/apps/$NAME.app"; do "$LSREG" -u "$d" 2>/dev/null; done
+  for d in "$APP" "$T/apps/$NAME.app" "$T/inplace/$NAME.app" "$T/inplace/.update/"*.app; do "$LSREG" -u "$d" 2>/dev/null; done
   rm -rf "$HOME/.Trash/$NAME"*.app   # (what Uninstall moved there: this test's own apps only)
   [ "${KEEP:-}" = 1 ] && echo "kept $T" || rm -rf "$T"
 }
@@ -41,10 +44,13 @@ refute() {  # refute NAME FILE PATTERN
 }
 
 echo "== building the pretend add-on"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$T/feed" "$T/apps"
-swiftc -O tools/addon-test/PretendAddon.swift -o "$APP/Contents/MacOS/PretendAddon" -target arm64-apple-macos14 || exit 1
-cp tools/addon-test/TidewallAddon.json "$APP/Contents/Resources/TidewallAddon.json"
-cat > "$APP/Contents/Info.plist" <<PL
+mkdir -p "$T/feed" "$T/apps"
+swiftc -O tools/addon-test/PretendAddon.swift -o "$T/PretendAddon" -target arm64-apple-macos14 || exit 1
+make_app() {   # make_app APP VERSION MANIFEST: the pretend add-on's bundle
+  mkdir -p "$1/Contents/MacOS" "$1/Contents/Resources"
+  cp "$T/PretendAddon" "$1/Contents/MacOS/PretendAddon"
+  cp "$3" "$1/Contents/Resources/TidewallAddon.json"
+  cat > "$1/Contents/Info.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -52,12 +58,14 @@ cat > "$APP/Contents/Info.plist" <<PL
   <key>CFBundleName</key><string>$NAME</string>
   <key>CFBundleExecutable</key><string>PretendAddon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>2.0</string>
+  <key>CFBundleShortVersionString</key><string>$2</string>
   <key>LSUIElement</key><true/>
   <key>TestLog</key><string>$LOG</string>
 </dict></plist>
 PL
-codesign --force --sign - "$APP" >/dev/null 2>&1 || exit 1
+  codesign --force --sign - "$1" >/dev/null 2>&1
+}
+make_app "$APP" 2.0 tools/addon-test/TidewallAddon.json || exit 1
 (cd "$T/build" && ditto -c -k --keepParent "$NAME.app" "$T/feed/addon.zip")
 "$LSREG" -f "$APP"
 MANIFEST="$PWD/tools/addon-test/TidewallAddon.json"
@@ -92,8 +100,8 @@ check "the menu's \"Open Test Add-on\": anchor" "$LOG" "^ACTION open anchor=\[[-
   || { echo "  FAIL its request for its panel: no second open with an anchor"; FAILS=$((FAILS + 1)); }
 check "the menu's header row (Return): its on/off" "$LOG" "^SET enabled false Bool"
 check "the menu's checkmark: a Bool"              "$LOG" "^SET lyrics false Bool"
-check "its action in the menu (Tidewall only), after Open" "$T/run1.log" "addon-test: menu \(tidewall\) items: .*\[Test Add-on\] .*\| Open Test Add-on \| Full Screen \| Test Add-on Settings…"
-check "…and in Both icons"                        "$T/run1.log" "addon-test: menu \(both\) items: .*\| Open Test Add-on \| Full Screen \| Test Add-on Settings…"
+check "its action in the menu (Tidewall only), after Open" "$T/run1.log" "addon-test: menu \(tidewall, [^)]*\) items: .*\[Test Add-on\] .*\| Open Test Add-on \| Full Screen \| Test Add-on Settings…"
+check "…and in Both icons"                        "$T/run1.log" "addon-test: menu \(both, [^)]*\) items: .*\| Open Test Add-on \| Full Screen \| Test Add-on Settings…"
 refute "built-in, repeated or malformed actions: no item" "$T/run1.log" "addon-test: menu .*items: .*(Quit It|Bad|Again|Nolabel)"
 # (both menus and the page: each time, Tidewall yields activation to the add-on's process, then posts the action)
 YIELDS=$(grep -cE "\[addons\] testaddon fullscreen: yielded activation to pid [0-9]+" "$T/run1.log")
@@ -149,5 +157,30 @@ TIDEWALL_ADDON_FEED="http://127.0.0.1:$PORT/update.json" TIDEWALL_ADDON_TESTKEY=
   "${RUN[@]}" --secs 9 --uisteps "$T/steps3.json" > "$T/run3.log" 2>&1
 check "refused, and says why"                     "$T/run3.log" "PAGE-ERR \[\[null,\"This download of Test Add-on didn’t pass Tidewall’s safety check"
 [ -e "$T/apps/$NAME.app" ] && { echo "  FAIL it was installed anyway"; FAILS=$((FAILS + 1)); }
+
+echo "== 4. it updates itself in place"
+UPD="$T/inplace/$NAME.app"
+python3 -c 'import json, sys; m = json.load(sys.stdin); m.pop("actions"); print(json.dumps(m))' < "$MANIFEST" > "$T/manifest-old.json"
+make_app "$UPD" 2.0 "$T/manifest-old.json" || exit 1           # what runs: its manifest has no action
+make_app "$T/staged/$NAME.app" 2.1 "$MANIFEST" || exit 1         # the update, downloaded and unpacked: it has one
+"$LSREG" -f "$UPD"
+: > "$LOG"
+cat > "$T/steps4.json" <<'J'
+[{"at": 6.5, "ui": "'PAGE-OLD ' + JSON.stringify(S.addons.map(a => [a.version, a.running, adActs(a.manifest).map(x => x.label)]))"},
+ {"at": 14.5, "ui": "'PAGE-NEW ' + JSON.stringify(S.addons.map(a => [a.version, a.running, adActs(a.manifest).map(x => x.label)]))"}]
+J
+"${RUN[@]}" --secs 15.5 --addon-test-menu --addon-menu-list-at 6,14 --uisteps "$T/steps4.json" > "$T/run4.log" 2>&1 &
+TW=$!
+sleep 8.5
+# as Afterglow's updater does: it quits, the new copy is renamed into its place (the old one beside it), and it's opened
+pkill -f "$UPD/Contents/MacOS/PretendAddon"
+for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$UPD/Contents/MacOS/PretendAddon" >/dev/null || break; sleep 0.2; done
+mkdir -p "$T/inplace/.update" && mv "$UPD" "$T/inplace/.update/previous.app" && mv "$T/staged/$NAME.app" "$UPD" && open -g "$UPD"
+wait $TW
+check "the running copy: its own manifest, no action" "$T/run4.log" "addon-test: menu \(tidewall, version 2.0\) items: .*\| Open Test Add-on \| Test Add-on Settings…"
+check "…on the page too"                          "$T/run4.log" 'PAGE-OLD \[\["2.0",true,\[\]\]\]'
+check "the new copy started (the same path)"      "$LOG" "^LAUNCHED pid=[0-9]+ version=2.1"
+check "within seconds the menu has its action"    "$T/run4.log" "addon-test: menu \(tidewall, version 2.1\) items: .*\| Open Test Add-on \| Full Screen \| Test Add-on Settings…"
+check "…and the page"                             "$T/run4.log" 'PAGE-NEW \[\["2.1",true,\["Full screen"\]\]\]'
 
 if [ $FAILS = 0 ]; then echo "add-on contract: all passed"; else echo "add-on contract: $FAILS failed (KEEP=1 keeps the logs)"; exit 1; fi
