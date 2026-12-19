@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.3]
+
+### Fixes
+- After an add-on updates itself, its new menu items now appear straight away. When Afterglow updated itself to 1.2.0
+  while Tidewall was running, Full Screen could be missing from Afterglow's part of Tidewall's menu and from its page
+  in Settings until Tidewall was restarted. Tidewall now notices the new version the moment it starts.
+
 ## [1.8.2]
 
 ### Add-ons (Mac)
