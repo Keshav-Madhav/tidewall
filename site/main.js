@@ -84,7 +84,7 @@ function setDraggable(on) {
     })];
     // the panels below are windows too: moved by their grip (so the film's controls and the walls' strip still work as
     // they look); a double-click on the grip puts one back
-    for (const id of ['film', 'walls', 'perf', 'end']) {
+    for (const id of ['film', 'walls', 'perf', 'addons', 'end']) {
       const el = document.getElementById(id), grip = el.querySelector('.grip');
       const d = TW.draggable(el, { within: document.body, handle: '.grip', onMove: () => wall.update(true), onDrop: () => wall.update(false) });
       el.style.touchAction = '';                                     // (only the grip takes the pointer: the page still scrolls)

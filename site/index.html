@@ -22,8 +22,8 @@
 <script>window.tide = TW.mount(document.getElementById("sea"), { wall: "inkmap", title: "The live Ink Map wall", seed: 11, margin: () => matchMedia("(max-width: 760px)").matches ? 16 : 30, windows: () => [...document.querySelectorAll(".win")], followScroll: !matchMedia("(prefers-reduced-motion: reduce)").matches });</script>
 
 <nav class="top" aria-label="Site">
-  <a class="mark pane" href="#top"><img src="img/icon-64.png" alt="">Tidewall</a>
-  <a class="get pane" id="get" href="https://github.com/Keshav-Madhav/tidewall/releases/latest/download/Tidewall.dmg">Download</a>
+  <a class="mark pane" href="#top"><img src="img/icon-64.png" width="26" height="26" alt="">Tidewall</a>
+  <span class="top-r"><a class="get pane" href="#addons">Add-ons</a><a class="get pane" id="get" href="https://github.com/Keshav-Madhav/tidewall/releases/latest/download/Tidewall.dmg">Download</a></span>
 </nav>
 
 <div class="page" id="top">
@@ -79,10 +79,37 @@
         <div><b>0</b><span class="unit">fps</span><p>when it's covered, or you're away</p></div>
       </div>
       <div class="facts">
-        <div><b>Keeps to itself</b><span>No account, no telemetry. It asks once for your location, for the real sun and sky, and keeps it on your computer. Online only for updates, the weather and your town's name.</span></div>
+        <div><b>Keeps to itself</b><span>No account, no telemetry. It asks once for your location, for the real sun and sky, and keeps it on your computer. Online only for updates, the weather, your town's name, and an add-on when you choose to get one.</span></div>
         <div><b>Kind to batteries</b><span>On battery it carries on, goes calmer or pauses, as you choose.</span></div>
       </div>
       <p class="fine measured">Measured on Ink Map with Tidewall's own smoothness test, on a MacBook Pro with a 120 Hz display.</p>
+    </div>
+  </section>
+
+  <section id="addons-sec" aria-labelledby="addons-h">
+    <div class="pane win block left" id="addons">
+      <div class="grip" title="Drag to move" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <h2 id="addons-h">Add-ons. Small apps that join in.</h2>
+      <p>An add-on is an app of its own that also works as part of Tidewall on a Mac. Get it from Tidewall's Add-ons page, or on its own: Tidewall starts it with itself, shows its settings in Tidewall's Settings, and can carry its controls in Tidewall's menu.</p>
+      <!-- a guest in its own look: Afterglow in Ember -->
+      <article class="guest" aria-labelledby="ag-h">
+        <div class="guest-pic">
+          <img src="img/afterglow-preview-1200.webp" srcset="img/afterglow-preview-800.webp 800w, img/afterglow-preview-1200.webp 1200w" sizes="(max-width: 760px) calc(100vw - 86px), 460px" width="1200" height="750" loading="lazy" decoding="async" alt="Afterglow on a Mac desktop: a song's cover, a low sun over a dark sea, fills the screen, with lyrics across it and a warm light along the edge">
+          <i class="guest-edge" aria-hidden="true"></i>
+        </div>
+        <div class="guest-in">
+          <p class="guest-who"><img src="img/afterglow-icon-128.png" width="40" height="40" alt="" loading="lazy" decoding="async">The first add-on</p>
+          <h3 id="ag-h">Afterglow</h3>
+          <p>A live wallpaper that follows your music. The cover of what's playing fills your desktop and lock screen, its lyrics land on it in nine styles, and a light runs round the screen's edge to the beat. Without music, the wall shows as usual.</p>
+          <div class="guest-cta">
+            <a class="ag-btn" href="https://github.com/Keshav-Madhav/afterglow/releases/latest">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2v8.5M4.2 7 8 10.8 11.8 7M3 13.5h10"/></svg>
+              Download Afterglow</a>
+            <a class="ag-link" href="https://afterglow.keshav-madhav.com">afterglow.keshav-madhav.com</a>
+          </div>
+          <p class="ag-fine">Free and open source · macOS 15+ · Apple silicon</p>
+        </div>
+      </article>
     </div>
   </section>
 </div>
@@ -103,6 +130,7 @@
     <div class="links fine">
       <a href="https://github.com/Keshav-Madhav/tidewall">Source on GitHub</a>
       <a href="https://github.com/Keshav-Madhav/tidewall/releases">All releases</a>
+      <a href="#addons">Add-ons</a>
       <span>GPL-3.0</span>
     </div>
   </div>
