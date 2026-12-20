@@ -121,3 +121,25 @@ if (!reduce) new IntersectionObserver(([e]) => { if (e.isIntersecting) video.pla
     if (ua && ua.getHighEntropyValues) ua.getHighEntropyValues(['architecture']).then(v => { if (v.architecture === 'arm') get.href = base + 'Tidewall-win-arm64-Setup.exe'; }).catch(() => {});
   }
 }
+
+// Afterglow's trailer, in its guest card: our button over the poster until it's clicked, then the browser's own
+// controls, with sound. Nothing plays by itself. When it ends it goes back to the poster and the button.
+{
+  const film = document.getElementById('ag-video'), play = document.querySelector('.ag-play');
+  if (film && play) {
+    const box = film.parentElement;
+    const rest = () => { box.classList.remove('is-on'); play.inert = false; film.controls = false; };
+    rest(); play.hidden = false;
+    play.addEventListener('click', () => {
+      box.classList.add('is-on'); play.inert = true; film.controls = true; film.muted = false;
+      film.play().catch(() => {});                                     // (if it can't start, the controls are there to try again)
+      film.focus({ preventScroll: true });                             // the keyboard now drives the video
+    });
+    film.addEventListener('ended', () => {
+      const had = box.contains(document.activeElement);
+      if (document.fullscreenElement === film) document.exitFullscreen().catch(() => {});
+      film.load(); rest();                                             // back to the poster
+      if (had) play.focus({ preventScroll: true });
+    });
+  }
+}
