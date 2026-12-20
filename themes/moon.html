@@ -9,8 +9,10 @@
   Perf model: the plate is drawn once (moon-worker.js, off the main thread, at the display's own device resolution)
   and only again when the size, the displays or the sun's side (twice a month) change; the new one cross-fades in.
   The night is its own picture, drawn again only when the terminator has moved a device pixel (minutes apart). Each
-  window's plateau is four small strips (canvases) that the compositor moves with the window: a drag is a few
-  transforms, nothing redrawn. At rest nothing runs: no animation loop, except while a meteor falls.
+  window's plateau is four small strips (canvases) that the compositor moves with the window, and over them four more
+  of the land's own dark (its night and shadows) where the rim lies on it, drawn again from a mask each frame the
+  plateau stands somewhere else, so the dark stays with the land. At rest nothing runs: no animation loop, except while
+  a meteor falls.
 -->
 <html>
 <head>
@@ -23,6 +25,11 @@
   .moving { will-change: transform; }
   .fade { transition: opacity .9s cubic-bezier(.4, 0, .2, 1); }
   .fast { transition: opacity .35s ease; }
+  /* a plateau: its sheet under the window, its rim's strips, and over them the land's own dark where the rim lies on it */
+  .plat, .plat > div { position: absolute; left: 0; top: 0; }
+  .plat canvas, .name canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; display: block; }
+  .sheet { transition: background-color .3s ease; }
+  .name { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 </style>
 <script src="span.js"></script>
 </head>
@@ -320,7 +327,7 @@ function onWorker(e) {
   if (d.plate) {
     if (d.gen !== plateGen) { d.bitmap.close(); pump(); return; }    // superseded: a newer one is on its way
     workerFails = 0; fieldMs = d.ms; ST.plateMs = d.ms; ST.split = d.split; ST.plates++;
-    plateL = plateLReq; NIGHT = d.nightMask ? { m: d.nightMask, w: d.MW2, h: d.MH2, gen: d.gen } : null; showPlate(d.bitmap, d.K); CRATERS = d.craters || []; if (wins.length) layoutWindows(false);   // (names keep off the craters now under them)
+    plateL = plateLReq; NIGHT = d.nightMask ? { m: d.nightMask, w: d.MW2, h: d.MH2, gen: d.gen } : null; darkMask(); showPlate(d.bitmap, d.K); CRATERS = d.craters || []; if (wins.length) layoutWindows(false);   // (names keep off the craters now under them)
     if (d.side !== plateSide) { plateSide = d.side; sunTurned(); }   // (the side it was drawn for, not the clock's)
     pump();
   }
@@ -408,15 +415,11 @@ const PAD = 7, SCARP = 9;   // the rim's band of paper, and how far its scarp's 
 // is in the night (a plateau stands high: just past the terminator its rim still has the first light)
 function winLight(w) {
   const l = plateL || lightAt(phaseNow()), cy = OY + (w.yd + w.hd / 2) / K, cx = OX + (w.xd + w.wd / 2) / K, dT = dTland(l, cx, cy);
-  const night = dT < -30;
-  // any of it in the night (as the plate has the terminator, ragged): its rim takes the night's lines there
-  const pad = SCARP + PAD + 4, xs = [OX + w.xd / K - pad, cx, OX + (w.xd + w.wd) / K + pad], ys = [OY + w.yd / K - pad, cy, OY + (w.yd + w.hd) / K + pad];
-  let dusk = l.A < .95 && xs.some(x => ys.some(y => dTland(l, x, y) < 0));
-  if (NIGHT) { dusk = false; const x0 = w.xd - pad * K, y0 = w.yd - pad * K, x1 = w.xd + w.wd + pad * K, y1 = w.yd + w.hd + pad * K;   // (the plate's own night, where it has drawn one)
-    for (let y = y0; y <= y1 && !dusk; y += 8) for (let x = x0; x <= x1; x += (y === y0 || y + 8 > y1) ? 8 : Math.max(8, x1 - x0)) if (darkPx(x, y)) { dusk = true; break; } }
-  return { night, dusk, L: 0, l, tk: dusk ? 'g' + (NIGHT ? NIGHT.gen : 0) : '' };
+  // (where its rim lies on the plate's night or shadows, the land's own dark shows over the rim: drawDarks, every frame
+  // it moves, so it stays with the land; the rim itself is drawn for the light alone)
+  return { night: dT < -30, L: 0, l };
 }
-const lightKey = g => g ? (g.night ? 'n' : 'd') + g.L + g.tk : '-';
+const lightKey = g => g ? (g.night ? 'n' : 'd') + g.L : '-';
 function geom(w, h, side, L = 0) {
   const s = clamp(Math.min(w, h) / 140, .5, 1), foot = PAD + 1.5 + SCARP * s + .5, sc = foot + 1;   // foot: the plateau's footprint beyond the window
   const ox = side * Math.cos(SUN_A) * L, oy = Math.sin(SUN_A) * L, shx = sc + Math.abs(ox) + 1, shy = sc + oy + 1;
@@ -429,53 +432,63 @@ function lens(p, ax, ay, bx, by, w) {
   const m1x = ax + dx * .3, m1y = ay + dy * .3, m2x = ax + dx * .62, m2y = ay + dy * .62;
   p.moveTo(ax, ay); p.lineTo(m1x + nx, m1y + ny); p.lineTo(m2x + nx * .7, m2y + ny * .7); p.lineTo(bx, by); p.lineTo(m2x - nx * .7, m2y - ny * .7); p.lineTo(m1x - nx, m1y - ny); p.closePath();
 }
-// the plate's dark in a box (window points): its very lines (the worker's family: running down to the right at DARK_A,
-// 4.6 device px apart, 5.2 on a 1x screen, each with its own offset), at the night's weight. DORG is where the window's
-// point (0, 0) lies in the plate's device pixels, so they run on into the plate's night without a seam
-let DORG = null, WORG = null;
+// the plate's dark: its very lines (the worker's family: running down to the right at DARK_A, 4.6 device px apart, 5.2 on
+// a 1x screen, each with its own offset), at the night's weight, through a box of this display's device pixels (gx, gy:
+// the box's corner, which the context's own (0, 0) stands for), so they run on into the plate's dark without a seam
 const DARK_A = .49;
-function nightBox(x, b) {
+function darkLines(x, gx, gy, bw, bh) {
   const PD = K >= 1.5 ? 4.6 : 5.2, dx = Math.cos(DARK_A), dy = Math.sin(DARK_A), nx = dy, ny = -dx, sd = (seed >>> 0) + 727;
-  const [Ox, Oy] = DORG || [0, 0], c0 = Ox * nx + Oy * ny - .5 * (nx + ny);   // (a plate pixel's line test is at its corner)
-  const us = [b[0] * nx + b[1] * ny, b[2] * nx + b[1] * ny, b[0] * nx + b[3] * ny, b[2] * nx + b[3] * ny], u0 = Math.min(...us), u1 = Math.max(...us), L = Math.hypot(b[2] - b[0], b[3] - b[1]) + 4;
-  const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, ct = cx * dx + cy * dy;
+  const c0 = Math.round(OX * K) * nx + Math.round(OY * K) * ny - .5 * (nx + ny);   // (a plate pixel's line test is at its corner)
+  const us = [gx * nx + gy * ny, (gx + bw) * nx + gy * ny, gx * nx + (gy + bh) * ny, (gx + bw) * nx + (gy + bh) * ny], u0 = Math.min(...us), u1 = Math.max(...us), L = Math.hypot(bw, bh) + 4;
+  const ct = (gx + bw / 2) * dx + (gy + bh / 2) * dy;
   x.beginPath();
-  for (let k = Math.floor((u0 * K + c0) / PD) - 1; k <= Math.ceil((u1 * K + c0) / PD) + 1; k++) {
-    const u = (k * PD + (whash(k, 1, sd) - .5) * .2 * PD - c0) / K, px = nx * u + dx * ct, py = ny * u + dy * ct;
+  for (let k = Math.floor((u0 + c0) / PD) - 1; k <= Math.ceil((u1 + c0) / PD) + 1; k++) {
+    const u = k * PD + (whash(k, 1, sd) - .5) * .2 * PD - c0, px = nx * u + dx * ct - gx, py = ny * u + dy * ct - gy;
     x.moveTo(px - dx * L, py - dy * L); x.lineTo(px + dx * L, py + dy * L); }
-  x.strokeStyle = `rgba(${INK},.96)`; x.lineWidth = PD * .53 / K; x.lineCap = 'butt'; x.stroke();
+  x.strokeStyle = `rgba(${INK},.96)`; x.lineWidth = PD * .53; x.lineCap = 'butt'; x.stroke();
 }
-function drawPlateau(x, w, h, side, g, b, part, light) {
+// where the plate is dark (its night or a shadow) under a strip: the night map's cells (two device pixels each) for just
+// that box, put into the strip's own small canvas at the map's size (no picture of the whole plate is kept; and each
+// strip has its own, as WebKit may draw from a canvas after it has been written again)
+let DGEN = 0;
+const DIMG = [null, null];   // (the cells are written through one ImageData for the level strips and one for the upright ones)
+function darkMask() { DGEN++; }
+function darkCells(c, gx, gy, w, h) {
+  const mx0 = Math.max(0, Math.floor(gx / 2)), my0 = Math.max(0, Math.floor(gy / 2)), mx1 = Math.min(NIGHT.w, Math.ceil((gx + w) / 2)), my1 = Math.min(NIGHT.h, Math.ceil((gy + h) / 2)), cw = mx1 - mx0, ch = my1 - my0;
+  if (cw <= 0 || ch <= 0) return null;
+  let hc = c.__hc; if (!hc) hc = c.__hc = document.createElement('canvas');
+  if (hc.width < cw || hc.height < ch) { hc.width = Math.max(hc.width, cw); hc.height = Math.max(hc.height, ch); }
+  const hx = hc.getContext('2d'), o = c.__i < 2 ? 0 : 1; let im = DIMG[o];
+  if (!im || im.width < cw || im.height < ch) im = DIMG[o] = hx.createImageData(Math.max(cw, im ? im.width : 0), Math.max(ch, im ? im.height : 0));
+  const d = im.data, m = NIGHT.m, IW = im.width, NW = NIGHT.w;
+  for (let j = 0; j < ch; j++) { const r = (my0 + j) * NW + mx0, q = j * IW * 4 + 3; for (let i = 0; i < cw; i++) d[q + i * 4] = (m[r + i] & 2) ? 255 : 0; }
+  hx.putImageData(im, 0, 0, 0, 0, cw, ch);
+  return [hc, cw, ch, mx0 * 2 - gx, my0 * 2 - gy];
+}
+// the scarp's hachures are laid from an anchor (hx, hy: window points) every HSP points, each with its own hand: a window
+// that's dragged carries them along, one that's resized keeps them where they lie on the land (the edges grow and
+// shrink past them; they never crawl along it)
+const HSP = 2.1;
+function drawPlateau(x, w, h, side, g, b, light, anc) {
   const { s } = g, kx = 1 / K, SUN = [-side * Math.cos(SUN_A), -Math.sin(SUN_A)];
-  if (part === 'shade') return;   // (a plateau casts no slab: its scarp's hachures are its wall)
-  // the rim and the scarp beyond it: paper (the land's lines stop at the plateau's foot); where the plate's night reaches
-  // it (past its ragged terminator), the night's own lines, running on from the plate's
+  // the rim and the scarp beyond it: paper (the land's lines stop at the plateau's foot; its night and shadows are laid
+  // over it apart, from the land as it lies under the rim now: drawDarks)
   const SC = g.foot;
   x.fillStyle = `rgb(${PAPER})`; x.beginPath(); x.roundRect(-SC, -SC, w + 2 * SC, h + 2 * SC, 3); if (w > 40 && h > 40) x.rect(14, 14, w - 28, h - 28); x.fill('evenodd');
-  if (light && light.dusk && NIGHT && DORG) {
-    // (row by row, two device pixels a row: the runs of the plate's own night under the rim)
-    const xa = Math.max(b[0], -SC), xb = Math.min(b[2], w + SC), ya = Math.max(b[1], -SC), yb = Math.min(b[3], h + SC), wxd = DORG[0] - Math.round(OX * K), wyd = DORG[1] - Math.round(OY * K);
-    const night = new Path2D(); let any = false; const c0 = Math.floor((wxd + xa * K) / 2), c1 = Math.ceil((wxd + xb * K) / 2);
-    for (let j = Math.floor((wyd + ya * K) / 2); j * 2 < wyd + yb * K; j++) {
-      if (j < 0 || j >= NIGHT.h) continue; let start = -1; const row = j * NIGHT.w, y = (j * 2 - wyd) / K;
-      for (let i = c0; i <= c1; i++) { const v = i >= 0 && i < NIGHT.w && i < c1 && (NIGHT.m[row + i] & 2) === 2;
-        if (v && start < 0) start = i; else if (!v && start >= 0) { night.rect((start * 2 - wxd) / K, y, (i - start) * 2 / K, 2 / K); any = true; start = -1; } }
-    }
-    if (any) { x.save(); x.beginPath(); x.roundRect(-SC, -SC, w + 2 * SC, h + 2 * SC, 3); x.clip(); x.clip(night); nightBox(x, [xa, ya, xb, yb]); x.restore(); }
-  }
   const lw = Math.max(1, Math.round(.8 * K)), off = (lw & 1) ? .5 * kx : 0;
   x.strokeStyle = `rgba(${INK},.88)`; x.lineWidth = lw * kx; x.strokeRect(-PAD + off, -PAD + off, w + 2 * PAD - 2 * off, h + 2 * PAD - 2 * off);
   x.lineWidth = kx; x.strokeStyle = `rgba(${INK},.5)`; x.strokeRect(-2 + .5 * kx, -2 + .5 * kx, w + 4 - kx, h + 4 - kx);
   // the scarp, hachured all round at right angles to the edge: tapered strokes, heaviest on the side turned from the sun
   const heavy = new Path2D(), light2 = new Path2D(), o = PAD + 1.5;
   const edge = (x0, y0, x1, y1, nx, ny) => {
-    const wgt = .25 + .75 * Math.max(0, -(nx * SUN[0] + ny * SUN[1])), n = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / 2.1)), sd = nx * 3 + ny * 7 + 60;
-    const L = Math.hypot(x1 - x0, y1 - y0);
-    for (let j = 0; j <= n; j++) {
+    const wgt = .25 + .75 * Math.max(0, -(nx * SUN[0] + ny * SUN[1])), sd = nx * 3 + ny * 7 + 60, hor = ny !== 0;
+    const a0 = hor ? x0 : y0, a1 = hor ? x1 : y1, an = anc[hor ? 0 : 1];
+    for (let j = Math.ceil((a0 - an) / HSP) - 1; j <= Math.floor((a1 - an) / HSP) + 1; j++) {
       // (laid in loose groups, not a ruler's ticks: and the scarps facing the sun only a stroke here and there)
-      const v = (j + (hash(j, sd, 61) - .5) * .9) / n, gap = .5 + .5 * Math.sin(v * L / 23 + sd) * Math.sin(v * L / 9.7 + 2 * sd);
+      const q = (j + (hash(j, sd, 61) - .5) * .9) * HSP, at = an + q; if (at < a0 || at > a1) continue;
+      const gap = .5 + .5 * Math.sin(q / 23 + sd) * Math.sin(q / 9.7 + 2 * sd);
       if (hash(j, sd, 59) > (wgt < .5 ? .3 : .8) * (.35 + gap)) continue;
-      const px = x0 + (x1 - x0) * v, py = y0 + (y1 - y0) * v, len = (1.5 + 8.5 * Math.pow(hash(j, sd, 53), 1.7)) * s * (.55 + .45 * wgt) * (.6 + .5 * gap);
+      const px = hor ? at : x0, py = hor ? y0 : at, len = (1.5 + 8.5 * Math.pow(hash(j, sd, 53), 1.7)) * s * (.55 + .45 * wgt) * (.6 + .5 * gap);
       const tw = (hash(j, sd, 67) - .5) * .5, ex = nx - ny * tw, ey = ny + nx * tw, el = Math.hypot(ex, ey);   // (each a little askew, as a hand lays them)
       const ax = px + nx * o, ay = py + ny * o, bx = ax + ex / el * len, by = ay + ey / el * len;
       if (Math.max(ax, bx) < b[0] - 1 || Math.min(ax, bx) > b[2] + 1 || Math.max(ay, by) < b[1] - 1 || Math.min(ay, by) > b[3] + 1) continue;
@@ -484,8 +497,6 @@ function drawPlateau(x, w, h, side, g, b, part, light) {
   const na = light && light.night ? .7 : 1;   // (a mid-tone: a wall of short strokes, not a slab)
   x.fillStyle = `rgb(${INK})`; x.globalAlpha = .34 * na; x.fill(light2); x.globalAlpha = .56 * na; x.fill(heavy); x.globalAlpha = 1;
 }
-// draw a window's strips again (its size, the sun's side or the pixel ratio changed): four for its rim, above the
-// night, and up to three for its cast shadow, beneath it
 // the four strips' boxes (window-local device pixels), clipped to the part of the window this display can show
 // (with room to move: a big window mostly off the screen is drawn only where it can be seen, and again as it comes in)
 function stripRects(win, side) {
@@ -500,54 +511,117 @@ function clipFor(win) {   // the window-local range this display shows (± 60 pt
   if (c && c[0] <= v[0] && c[1] <= v[1] && c[2] >= v[2] && c[3] >= v[3]) return c;
   const E = 400 * K; return [v[0] - E, v[1] - E, v[2] + E, v[3] + E];
 }
-function renderStrips(win, fadeSwap) {
-  const side = plateSide || lightAt(phaseNow()).side, w = win.wd / K, h = win.hd / K, g = geomW(win, side);
-  const R = stripRects(win, side);
-  for (const part of ['rim', 'shade']) {
-    const key = part === 'rim' ? 'strips' : 'shades', parent = $(part === 'rim' ? 'plats' : 'shades'), old = win[key] || [], fresh = [];
-    for (let i = 0; i < 4; i++) {
-      const [x0, y0, x1, y1] = R[i];
-      if (x1 - x0 < 1 || y1 - y0 < 1 || (part === 'shade' && (!g.L || (i === 2 ? g.ox >= 0 : i === 3 ? g.ox <= 0 : false)))) { fresh.push(null); continue; }
-      let c = !fadeSwap && old[i];
-      if (c && (c.__k !== K || c.width < x1 - x0 || c.height < y1 - y0 || c.width > (x1 - x0) + 256 || c.height > (y1 - y0) + 256)) c = null;
-      if (!c) { const wd = (x1 - x0) + (win.live ? 64 : 0), hd = (y1 - y0) + (win.live ? 64 : 0); c = devCanvas(parent, wd, hd, 'moving'); c.__k = K; c.style.opacity = 0; c.__new = true; }
-      const x = c.getContext('2d');
-      if (!x) { c.remove(); fresh.push(null); continue; }
-      x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height);
-      x.setTransform(K, 0, 0, K, -x0, -y0);
-      DORG = [Math.round(OX * K) + win.xd, Math.round(OY * K) + win.yd]; WORG = [OX + win.xd / K, OY + win.yd / K];
-      drawPlateau(x, w, h, side, g, [x0 / K, y0 / K, x1 / K, y1 / K], part, win.light);
-      c.__ox = x0; c.__oy = y0; fresh.push(c);
-    }
-    for (let i = 0; i < 4; i++) if (old[i] && old[i] !== fresh[i]) { const o = old[i]; o.classList.add('fast'); fadeOut(o); }
-    for (const c of fresh) if (c && c.__new) { c.__new = false; c.style.zIndex = win.z; fadeIn(c, 'fast'); }
-    win[key] = fresh;
+// A plateau is a box of its own (its window's place among the others: its z) holding the sheet under the window, the
+// rim's four strips (paper, the rules and the scarp's hachures: drawn again only when its size or its light changes,
+// carried by the compositor as the window moves) and, over them, four strips of the land's own dark where the rim lies
+// on it, drawn again whenever the plateau stands on another part of the plate (a drag: each frame it moves), so the
+// night and the shadows stay with the land and the rim slides over them. A plateau rises out from under its window
+// (or sinks back under it): its strips slide out as the box comes in.
+const RISE_MS = 450;
+function plateBox(win) {
+  if (win.box) return win.box;
+  const b = win.box = document.createElement('div'); b.className = 'plat'; b.style.zIndex = win.z; b.style.opacity = 0;
+  const sh = win.inner = document.createElement('div'); sh.className = 'moving sheet';
+  win.rimBox = document.createElement('div'); win.darkBox = document.createElement('div');
+  b.append(sh, win.rimBox, win.darkBox); $('plats').appendChild(b);
+  win.rise = { a: 0, to: 1, at: performance.now() };
+  return b;
+}
+// a canvas with room for a strip (device pixels): the strip's own while it will do; a drag or a resize grows it in
+// place (with room to spare while a window is in hand), never a new one fading in over the old
+function stripCanvas(c, parent, nw, nh, live) {
+  if (c && c.__k === K && c.width >= nw && c.height >= nh && c.width <= nw + 384 && c.height <= nh + 384) return c;
+  if (!c) { c = document.createElement('canvas'); c.className = 'moving'; parent.appendChild(c); }
+  const head = live ? 96 : 0; c.width = Math.max(1, nw + head); c.height = Math.max(1, nh + head);
+  c.style.width = c.width / K + 'px'; c.style.height = c.height / K + 'px'; c.__k = K; c.__key = ''; return c;
+}
+// draw a window's rim again (its size, the sun's side, its light or the pixel ratio changed). swap: the light changed,
+// so the new rim comes in over the old one, which stays under it till then (never a see-through rim); otherwise it's
+// drawn again where it is
+function renderStrips(win, swap) {
+  const side = plateSide || lightAt(phaseNow()).side, w = win.wd / K, h = win.hd / K, g = geomW(win, side), R = stripRects(win, side);
+  plateBox(win);
+  const old = win.strips || [], fresh = [], anc = [win.hx != null ? win.hx : -PAD, win.hy != null ? win.hy : -PAD];
+  for (let i = 0; i < 4; i++) {
+    const [x0, y0, x1, y1] = R[i];
+    if (x1 - x0 < 1 || y1 - y0 < 1) { fresh.push(null); continue; }
+    const c = stripCanvas(swap ? null : old[i], win.rimBox, x1 - x0, y1 - y0, win.live), x = c.getContext('2d');
+    if (!x) { c.remove(); fresh.push(null); continue; }
+    x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height);
+    x.setTransform(K, 0, 0, K, -x0, -y0);
+    drawPlateau(x, w, h, side, g, [x0 / K, y0 / K, x1 / K, y1 / K], win.light, anc);
+    c.__ox = x0; c.__oy = y0; c.__i = i; fresh.push(c);
+    if (swap) { c.style.opacity = 0; c.classList.add('fast'); void c.offsetWidth; c.style.opacity = 1; }
   }
-  innerFor(win);
+  for (let i = 0; i < 4; i++) if (old[i] && !fresh.includes(old[i])) {
+    const o = old[i]; if (!swap) { free(o); continue; }
+    (win.under = win.under || []).push(o); setTimeout(() => { free(o); if (win.under) win.under = win.under.filter(q => q !== o); }, 420); }
+  win.strips = fresh; win.foot = g.foot;
+  const od = win.darks || [], darks = [];
+  for (let i = 0; i < 4; i++) {
+    const r = R[i]; if (!fresh[i]) { if (od[i]) free(od[i]); darks.push(null); continue; }
+    const c = stripCanvas(od[i], win.darkBox, r[2] - r[0], r[3] - r[1], win.live);
+    c.__ox = r[0]; c.__oy = r[1]; c.__rw = r[2] - r[0]; c.__rh = r[3] - r[1]; c.__i = i; c.__key = ''; darks.push(c);
+  }
+  win.darks = darks;
   win.rk = rkOf(win, side);
 }
-const hatchPh = w => { const PD = K >= 1.5 ? 4.6 : 5.2, v = w.xd * Math.sin(DARK_A) - w.yd * Math.cos(DARK_A); return Math.round(((v % PD) + PD) % PD * 4); };   // (the night's lines under it)
-const rkOf = (w, side) => [w.wd, w.hd, side, K, lightKey(w.light), stripRects(w, side).join(':'), w.live && w.ph != null ? w.ph : (w.ph = hatchPh(w))].join(',');
-function placeStrips(win, dx = 0, dy = 0) { for (const set of [win.strips, win.shades]) if (set) for (const c of set) if (c) { place(c, win.xd + c.__ox + dx, win.yd + c.__oy + dy); if (c.style.zIndex != win.z) c.style.zIndex = win.z; }
-  if (win.inner) { place(win.inner, win.xd + dx, win.yd + dy); if (win.inner.style.zIndex != win.z) win.inner.style.zIndex = win.z; } }
+const rkOf = (w, side) => [w.wd, w.hd, side, K, lightKey(w.light), stripRects(w, side).join(':')].join(',');
+// how far up a plateau has risen (0: under its window, 1: out), eased; and how far in a strip still is for it
+const riseE = w => { const a = w.rise ? w.rise.a : 1; return a * a * (3 - 2 * a); };
+const RISE_DIR = [[0, 1], [0, -1], [1, 0], [-1, 0]];
+const riseOff = (w, i) => { const e = riseE(w); return e >= 1 ? 0 : Math.round((1 - e) * (w.foot || 18) * K); };
+// where the plateau stands: its window's place and, while it moves, ahead by its lead; on whole device pixels, so the
+// land's dark laid over the rim meets the plate's own
+function placeStrips(win, dx = 0, dy = 0) {
+  if (!win.box) return;
+  if (win.box.style.zIndex != win.z) win.box.style.zIndex = win.z;
+  const bx = Math.round(win.xd + dx), by = Math.round(win.yd + dy); win.bx = bx; win.by = by;
+  for (const set of [win.strips, win.under]) if (set) for (const c of set) if (c) { const r = riseOff(win, c.__i), u = RISE_DIR[c.__i]; place(c, bx + c.__ox + u[0] * r, by + c.__oy + u[1] * r); }
+  if (win.inner) place(win.inner, bx, by);
+}
+// the land's dark over the rim: the plate's own lines where the plate is dark, through the rim's paper as it lies on
+// the plate now; drawn again only when that has changed
+function drawDarks(win) {
+  if (!win.darks || win.bx == null) return;
+  for (const c of win.darks) {
+    if (!c) continue;
+    const r = riseOff(win, c.__i), u = RISE_DIR[c.__i], ox = win.bx + u[0] * r, oy = win.by + u[1] * r, gx = ox + c.__ox, gy = oy + c.__oy;
+    place(c, gx, gy);
+    const key = gx + ',' + gy + ',' + ox + ',' + oy + ',' + DGEN + ',' + win.wd + ',' + win.hd + ',' + c.__rw + ',' + c.__rh;
+    if (c.__key === key) continue; c.__key = key;
+    const x = c.getContext('2d'); if (!x) continue;
+    x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, c.width, c.height);
+    if (!NIGHT) continue;
+    const SCd = (win.foot || 18) * K;
+    const cells = darkCells(c, gx, gy, c.__rw, c.__rh); if (!cells) continue;
+    x.save(); x.beginPath(); x.rect(0, 0, c.__rw, c.__rh); x.clip();
+    x.beginPath(); x.roundRect(ox - SCd - gx, oy - SCd - gy, win.wd + 2 * SCd, win.hd + 2 * SCd, 3 * K); x.clip();
+    // where the plate is dark, scaled up whole by a plain draw (WebKit smooths a mask scaled within destination-in), then
+    // the plate's own lines laid in it (source-in: everything between them cleared)
+    x.imageSmoothingEnabled = false; const [hc, cw, ch, dx0, dy0] = cells; x.drawImage(hc, 0, 0, cw, ch, dx0, dy0, cw * 2, ch * 2);
+    x.globalCompositeOperation = 'source-in'; darkLines(x, gx, gy, c.__rw, c.__rh); x.restore();
+    x.globalCompositeOperation = 'source-over';
+  }
+  innerFor(win);
+}
 // the plateau's top under the window itself: one plain sheet of the rim's tone, moved with the strips, so a rim that
 // runs a few points behind a fast drag shows a wider band of rim on the trailing side, never the land through it
-// (the night's lines, averaged: what a hatched rim reads as, at the cover nightBox draws, .53 of the pitch at .96 ink)
+// (the night's lines, averaged: what a hatched rim reads as, at the cover darkLines draws, .53 of the pitch at .96 ink)
 const NIGHT_TONE = (() => { const a = .53 * .96, p = PAPER.split(',').map(Number), i = INK.split(',').map(Number); return `rgb(${p.map((v, k) => Math.round(v + (i[k] - v) * a)).join(',')})`; })();
-// does the rim's inner edge, where a trailing rim leaves this sheet showing, lie mostly in the hatched dark?
+// does the rim's inner edge, where a trailing rim leaves this sheet showing, lie mostly in the plate's dark?
 function innerDark(win) {
-  if (!(win.light && win.light.dusk && NIGHT)) return false;   // (the rim is hatched only there: else it is all paper)
-  const e = 16 * K, x0 = win.xd + e, y0 = win.yd + e, x1 = win.xd + win.wd - e, y1 = win.yd + win.hd - e; if (x1 <= x0 || y1 <= y0) return false;
+  if (!NIGHT) return false;
+  const ox = win.bx != null ? win.bx : win.xd, oy = win.by != null ? win.by : win.yd, e = 16 * K, x0 = ox + e, y0 = oy + e, x1 = ox + win.wd - e, y1 = oy + win.hd - e; if (x1 <= x0 || y1 <= y0) return false;
   let n = 0, t = 0; const S = 8 * K, at = (x, y) => { const v = darkPx(x, y); if (v === null) return; t++; if (v) n++; };
   for (let x = x0; x <= x1; x += S) { at(x, y0); at(x, y1); } for (let y = y0; y <= y1; y += S) { at(x0, y); at(x1, y); }
   return t > 0 && n / t > .5;
 }
 function innerFor(win) {
-  let el = win.inner;
-  if (!el) { el = win.inner = document.createElement('div'); el.className = 'moving'; el.style.cssText = 'position:absolute;left:0;top:0;transform-origin:0 0'; const p = $('plats'); p.insertBefore(el, p.firstChild); el.style.zIndex = win.z; fadeIn(el, 'fast'); }
+  const el = win.inner; if (!el) return;
   const w = win.wd / K + 'px', h = win.hd / K + 'px'; if (el.style.width !== w) el.style.width = w; if (el.style.height !== h) el.style.height = h;
   const bg = innerDark(win) ? NIGHT_TONE : `rgb(${PAPER})`;
-  if (el.__bg !== bg) { el.__bg = bg; el.style.background = bg; }
+  if (el.__bg !== bg) { el.__bg = bg; el.style.backgroundColor = bg; }
 }
 // which old window each new rect is (by app, place and size): so a drag moves the same plateau, not a new one
 function match(rects) {
@@ -557,16 +631,29 @@ function match(rects) {
     for (const w of wins) { if (used.has(w) || w.kind !== r.kind) continue;
       const c = Math.abs(w.xd + w.wd / 2 - r.xd - r.wd / 2) + Math.abs(w.yd + w.hd / 2 - r.yd - r.hd / 2) + 2 * (Math.abs(w.wd - r.wd) + Math.abs(w.hd - r.hd)) + (w.app === r.app ? 0 : 1e5);
       if (c < bc) { bc = c; best = w; } }
-    if (best && bc < 1e5 + 600 * K && (best.app === r.app || bc < 1e5 + 200 * K)) { used.add(best); best.moved = best.xd !== r.xd || best.yd !== r.yd || best.wd !== r.wd || best.hd !== r.hd; best.resized = best.wd !== r.wd || best.hd !== r.hd; best.pxd = best.xd; best.pyd = best.yd; out.push(Object.assign(best, r)); }
-    else out.push(Object.assign({ strips: null, shades: null, rk: '', lab: null, dying: [] }, r));
+    if (best && bc < 1e5 + 600 * K && (best.app === r.app || bc < 1e5 + 200 * K)) { used.add(best); best.moved = best.xd !== r.xd || best.yd !== r.yd || best.wd !== r.wd || best.hd !== r.hd; best.resized = best.wd !== r.wd || best.hd !== r.hd;
+      // (resized: its hachures keep their places on the land as its edges move past them)
+      if (best.resized) { best.hx = (best.hx != null ? best.hx : -PAD) + (best.xd - r.xd) / K; best.hy = (best.hy != null ? best.hy : -PAD) + (best.yd - r.yd) / K; }
+      best.pxd = best.xd; best.pyd = best.yd; out.push(Object.assign(best, r)); }
+    else out.push(Object.assign({ strips: null, rk: '', lab: null, dying: [] }, r));
   }
   for (const w of wins) if (!used.has(w)) dropWin(w);
   return out;
 }
-function dropStrips(w) { for (const c of (w.strips || []).concat(w.shades || [], [w.inner])) if (c) { c.classList.add('fast'); fadeOut(c); } w.strips = w.shades = w.inner = null; w.rk = ''; }
+// a plateau let go of: its box fades (its window closed, or went off this display)
+function dropStrips(w) {
+  const b = w.box;
+  if (b) { const cs = [...b.querySelectorAll('canvas')]; b.classList.add('fast'); b.style.opacity = 0; setTimeout(() => { for (const c of cs) free(c); b.remove(); }, 420); }
+  w.box = w.strips = w.darks = w.under = w.inner = w.rimBox = w.darkBox = w.rise = null; w.rk = '';
+}
+// a plateau sunk under its window: let go of at once (nothing of it shows)
+function freeStrips(w) {
+  const b = w.box; if (b) { for (const c of b.querySelectorAll('canvas')) free(c); b.remove(); }
+  w.box = w.strips = w.darks = w.under = w.inner = w.rimBox = w.darkBox = w.rise = null; w.rk = '';
+}
 function dropWin(w) {
   dropStrips(w);
-  if (w.lab) { w.lab.el.classList.add('fast'); fadeOut(w.lab.el); }   // (names already fading finish on their own)
+  if (w.lab) { retireName(w, w.lab); w.lab = null; }   // (names already fading finish on their own)
 }
 let lastWinMsg = null;
 function onWindows(m) {
@@ -587,7 +674,7 @@ function onWindows(m) {
   // step alone, the messages' arrival being uneven); between messages its plateau carries on at it, and ahead
   const now = performance.now();
   for (const w of wins) { const dt = now - (w.mt || -1e9);
-    if (live && w.moved && w.pxd != null && dt < 150) {
+    if (live && w.moved && !w.resized && w.pxd != null && dt < 150) {   // (a window being resized isn't led: one of its edges stands still)
       const h = w.hist = (w.hist || []).filter(q => now - q[0] < 90); h.push([now, w.xd, w.yd]); if (h.length > ((w.dtm || 0) > 20 ? 3 : 4)) h.shift();   // (fewer when they come slowly: it follows a slowing window sooner)
       if (dt > 1) w.dtm = w.dtm ? w.dtm * .7 + Math.min(dt, 60) * .3 : Math.min(dt, 60);
       if (h.length >= 2) { let st = 0, sx = 0, sy = 0; for (const q of h) { st += q[0]; sx += q[1]; sy += q[2]; } st /= h.length; sx /= h.length; sy /= h.length;
@@ -601,46 +688,74 @@ function onWindows(m) {
     w.mt = now; }
   layoutWindows(live);
   if (!live && !PLwins && started && isMain()) { PLwins = true; placeLand(); requestPlate(); keyMoonCheck(); layoutKeys(false); }
-  if (live) { clearTimeout(liveTimer); liveTimer = setTimeout(() => layoutWindows(false), 300); if (!glideRAF && !paused) glideRAF = requestAnimationFrame(glide); }
+  if (live) { clearTimeout(liveTimer); liveTimer = setTimeout(() => layoutWindows(false), 300); kick(); }
 }
 // while a window is dragged, its plateau rides with it every frame: the host says where it is a few dozen times a
 // second, the screen shows it at the display's rate (the rim stepped behind the window, a little each message). Between
 // messages it carries on at the speed it had, until the next one is due; past that it eases back to where the host last
-// saw it (a window that stopped: a few points' overshoot, slid back over 90 ms, never a jump)
-let glideRAF = 0;
+// saw it (a window that stopped: a few points' overshoot, slid back over 90 ms, never a jump).
 // The host's places come late (it reads them from macOS, which says where a window was): the plateau is set ahead of
 // the last one by its speed times the time since, and by a lead of a frame and a half more, so it sits where the window is
 // on the screen. When the messages stop coming (the window has stopped) the lead eases out within 60 ms
-function glide(now) {
-  glideRAF = 0; if (paused) return; let any = false;
+function leadOf(w, now) {
+  if (!w.vx && !w.vy) return [0, 0];
   // (a frame and a half: one for the frame now being drawn to reach the screen, half for the age of macOS's report of
   // where the window is, which the host reads up to 120 times a second; measured against the bench's known sweep)
   const LEAD = 1500 / (window.__twMaxRate ? Math.max(30, Math.min(240, __twMaxRate())) : 60);
+  const since = Math.max(0, now - w.mt), d = (w.dtm || 33) * 1.15;
+  let k; if (since <= d) k = since + LEAD; else if (since < d + 60) { const e = (since - d) / 60; k = (d + LEAD) * (1 - e * e * (3 - 2 * e)); } else { k = 0; w.vx = w.vy = 0; }
+  return [(w.vx || 0) * k, (w.vy || 0) * k];
+}
+// a plateau rising out from under its window, or sinking back under it (a sunk one is let go of)
+function riseTo(w, to) { if (w.rise && w.rise.to !== to) { w.rise.to = to; w.rise.at = performance.now(); kick(); } }
+function stepRise(w, now) {
+  const r = w.rise; if (!r) return false;
+  const dt = Math.min(100, Math.max(0, now - r.at)); r.at = now;
+  if (r.a !== r.to) r.a = r.to > r.a ? Math.min(r.to, r.a + dt / RISE_MS) : Math.max(r.to, r.a - dt / RISE_MS);
+  const op = riseE(w).toFixed(3); if (w.box.__op !== op) { w.box.__op = op; w.box.style.opacity = op; }
+  if (r.a === 0 && r.to === 0) { freeStrips(w); return false; }
+  return r.a !== r.to;
+}
+// one loop for everything that moves between the host's messages: each plateau's lead, rising and sinking, the land's
+// dark under a rim that moved, names gliding to another place; it runs only while something does
+let tickRAF = 0;
+function kick() { if (!tickRAF && !paused) tickRAF = requestAnimationFrame(onFrame); }
+function onFrame(now) {
+  tickRAF = 0; if (paused) return; let more = false; const pn = performance.now();
   for (const w of wins) {
-    if (!w.vx && !w.vy) continue;
-    const since = now - w.mt, d = (w.dtm || 33) * 1.15;
-    let k; if (since <= d) k = since + LEAD; else if (since < d + 60) { const e = (since - d) / 60; k = (d + LEAD) * (1 - e * e * (3 - 2 * e)); } else { k = 0; w.vx = w.vy = 0; }
-    const dx = (w.vx || 0) * k, dy = (w.vy || 0) * k;
-    placeStrips(w, dx, dy); if (w.lab) placeName(w, w.lab, dx, dy);
-    if (w.vx || w.vy) any = true;
+    let dx = 0, dy = 0;
+    if (w.vx || w.vy) { [dx, dy] = leadOf(w, now); if (w.vx || w.vy) more = true; }
+    w.ldx = dx; w.ldy = dy;
+    if (w.rise && stepRise(w, pn)) more = true;
+    if (w.box) { placeStrips(w, dx, dy); drawDarks(w); }
+    if (w.lab) { if (nameMoving(w.lab, pn)) more = true; placeName(w, w.lab, dx, dy); }
+    for (const d of w.dying) placeName(w, d, dx, dy);
   }
-  if (any) { if (window.__twSettle) window.__twSettle(150); glideRAF = requestAnimationFrame(glide); }
+  if (more) { if (window.__twSettle) window.__twSettle(150); tickRAF = requestAnimationFrame(onFrame); }
 }
 // on this display at all (with its plateau's reach)?
 const shows = w => w.xd + w.wd > -60 * K && w.yd + w.hd > -60 * K && w.xd < SW * K + 60 * K && w.yd < SH * K + 60 * K;
 function layoutWindows(live, swap) {
+  const now = performance.now();
   for (const w of wins) {
-    if (w.kind === 'card' || w.kind === 'icons' || w.unnamed || !shows(w) || w.wd < 4 || w.hd < 4) { if (w.strips || w.shades || w.inner) dropStrips(w); continue; }
-    w.live = live; w.clip = clipFor(w); if (!live || !w.light) w.light = winLight(w);
+    if (w.kind === 'card' || w.kind === 'icons' || !shows(w) || w.wd < 4 || w.hd < 4) { if (w.box) dropStrips(w); continue; }
+    w.live = live; w.clip = clipFor(w); w.light = winLight(w);
+    const [dx, dy] = leadOf(w, now); w.ldx = dx; w.ldy = dy;
+    // a plateau with no name (no room for one round it, or its window mostly on another display or off the screen)
+    // isn't drawn: it sinks back under its window, and rises out again once it has one (mid-drag too)
+    if (w.unnamed) { if (w.box) { riseTo(w, 0); placeStrips(w, dx, dy); if (!tickRAF) drawDarks(w); } continue; }
     const side = plateSide || lightAt(phaseNow()).side, rk = rkOf(w, side);
     if (rk !== w.rk) { const a = w.rk ? w.rk.split(',') : null, b = rk.split(',');
-      renderStrips(w, swap || (a && (a.slice(2, 5).join(',') !== b.slice(2, 5).join(',') || a[a.length - 1] !== b[b.length - 1]))); }
-    placeStrips(w);
+      renderStrips(w, !!w.strips && !!(swap || (a && a.slice(2, 5).join(',') !== b.slice(2, 5).join(',')))); }
+    riseTo(w, 1);
+    placeStrips(w, dx, dy); if (!tickRAF) drawDarks(w);
   }
-  // the names keep to their places at once; which place each takes, and the keys, are worked out once a frame
-  for (const w of wins) if (w.lab) { const cs = nameCands(w, w.lab.el.__w); if (cs[w.lab.slot]) w.lab.off = cs[w.lab.slot].off; placeName(w, w.lab); for (const d of w.dying) placeName(w, d); }
+  // the names keep to their places at once (a place's offset follows its window's size); which place each takes, and
+  // the keys, are worked out once a frame
+  for (const w of wins) if (w.lab) { keepSlot(w, w.lab); placeName(w, w.lab, w.ldx || 0, w.ldy || 0); for (const d of w.dying) placeName(w, d, w.ldx || 0, w.ldy || 0); }
   layoutLive = layoutLive || live;
   if (!layoutRAF) layoutRAF = requestAnimationFrame(() => { layoutRAF = 0; const lv = layoutLive; layoutLive = false; layoutNames(lv); layoutKeys(lv); });
+  kick();
 }
 let layoutRAF = 0, layoutLive = false;
 
@@ -684,6 +799,8 @@ function layoutNames(live) {
   const texts = new Map(), groups = new Map();
   for (const w of named) { const g = genitive(w.app), t = g ? feature(w.wd / K, w.hd / K) + ' ' + g : 'TERRA INCOGNITA'; texts.set(w, t); if (!groups.has(t)) groups.set(t, []); groups.get(t).push(w); }
   for (const [t, ws] of groups) if (ws.length > 1) { ws.sort((a, b) => b.wd * b.hd - a.wd * a.hd || a.xd - b.xd); ws.forEach((w, i) => texts.set(w, t + (GREEK[i] || ''))); }
+  // (a window in hand keeps its name: one being resized past a promontory's size becomes a land once it's let go)
+  if (live) for (const w of named) if (w.lab && texts.get(w) && texts.get(w) !== w.lab.text) texts.set(w, w.lab.text);
   // (another window and its plateau's rim: a name never runs over either)
   const side = plateSide || 1, blocks = wins.filter(w => shows(w)).map(w => { const g = w.kind === 'card' ? { padL: 6, padR: 6, padT: 6, padB: 6 } : geomW(w, side), m = v => Math.min(v, 14);
     return [w.xd / K - m(g.padL), w.yd / K - m(g.padT), (w.xd + w.wd) / K + m(g.padR), (w.yd + w.hd) / K + m(g.padB), w]; });
@@ -692,38 +809,51 @@ function layoutNames(live) {
     const t = texts.get(w) || '';
     let want = null;
     const cxl = (w.xd + w.wd / 2) / K, cyl = (w.yd + w.hd / 2) / K;   // (named by the display its middle is on: never twice across a seam)
-    if (t && w.wd / K >= 40 && w.hd / K >= 40 && cxl >= 0 && cyl >= 0 && cxl < SW && cyl < SH) {
-      if (!w.lab || w.lab.text !== t) { if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d'); measureCtx.font = NAME_FONT; }
-      const lw = w.lab && w.lab.text === t ? w.lab.el.__w : nameWidth(t);
+    const here = !!t && w.wd / K >= 40 && w.hd / K >= 40 && cxl >= 0 && cyl >= 0 && cxl < SW && cyl < SH;
+    if (here) {
+      const lab = w.lab, lw = lab && lab.text === t ? lab.lw : nameWidth(t);
       const x = w.xd / K, y = w.yd / K, cands = nameCands(w, lw);
       const box = c => c.vert ? [x + c.off[0], y + c.off[1], x + c.off[0] + NAME_H, y + c.off[1] + lw] : [x + c.off[0], y + c.off[1], x + c.off[0] + lw, y + c.off[1] + NAME_H];
       // a slot: inside the neatline, clear of other plateaus (an upright name by a margin, so it can't be taken for a
-      // neighbour's), of other names, of the keys and of the craters (the small ones given up first, if it must)
-      const ok = (c, tier = 0) => { if (!c.fits) return false; const bx = box(c), pad = c.vert ? 12 : 0;
-        if (bx[0] < 28 || bx[1] < 32 || bx[2] > SW - 28 || bx[3] > SH - 28) return false;
+      // neighbour's), of other names and of the keys (m: a margin more, for a place taken mid-drag, so it holds a while)
+      const hard = (c, m = 0) => { if (!c || !c.fits) return false; const bx = box(c), pad = (c.vert ? 12 : 0) + m;
+        if (bx[0] < 28 + m || bx[1] < 32 + m || bx[2] > SW - 28 - m || bx[3] > SH - 28 - m) return false;
         for (const b of blocks) if (b[4] !== w && overlap([bx[0] - pad, bx[1] - pad, bx[2] + pad, bx[3] + pad], b)) return false;
         for (const b of taken) if (overlap(bx, b)) return false;
         for (const k of KEYS) if (k.shown && k.box && overlap(bx, k.box)) return false;
+        return true; };
+      // ... and, where it can, clear of the terminator and of the craters (the small ones given up first, if it must)
+      const ok = (c, tier = 0, m = 0) => { if (!hard(c, m)) return false; const bx = box(c);
         if (tier < 3) { const ns = nightShare(bx); if (ns > .03 && ns < .97) return false; }   // (wholly on the paper or wholly in the night: never across the terminator)
         const rmin = [3, 12, 28, 1e9][tier];
         for (const [cx, cy, r] of CRATERS) { if (r < rmin) continue; const qx = Math.max(bx[0], Math.min(cx, bx[2])), qy = Math.max(bx[1], Math.min(cy, bx[3])); if ((qx - cx) * (qx - cx) + (qy - cy) * (qy - cy) < (r + 8) * (r + 8)) return false; }
         return true; };
-      // the slot it has, while that still fits (a resize moves it along with the window; it doesn't hop about);
-      // mid-drag a window that isn't moving keeps its name where it is, or lets it fade if covered, and finds a new
-      // place once the drag is over (names hopping about as a window sweeps past read as flicker)
-      const cur = w.lab && w.lab.text === t ? w.lab.slot : -1;
-      let slot = cur >= 0 && ok(cands[cur], 1) ? cur : -1;
-      // (centred below or above, else slid along that edge, keeping clear of the craters; upright beside it only if none
-      // of those will do; over a crater only as a last resort)
-      if (slot < 0 && !(live && !w.moved)) for (const [i, tier] of [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [5, 0], [0, 1], [1, 1], [2, 1], [3, 1], [4, 1], [5, 1], [0, 2], [1, 2], [6, 0], [7, 0], [6, 1], [7, 1], [0, 3], [1, 3], [6, 3], [7, 3]]) if (ok(cands[i], tier)) { slot = i; break; }
+      const cur = lab ? lab.slot : -1;
+      let slot = -1;
+      if (live) {
+        // mid-drag a name keeps its place while nothing hard is in its way: a crater or the terminator passing under it
+        // doesn't move it (over the night it takes its cartouche). Only the dragged window's name moves, when it must,
+        // to a place with room to spare (gliding there); another window's name, covered, waits faded for the drop
+        if (cur >= 0 && hard(cands[cur])) slot = cur;
+        else if (w.moved) { for (const [i, tier] of NAME_ORDER) if (ok(cands[i], tier, 10)) { slot = i; break; }
+          if (slot < 0) for (const [i] of NAME_ORDER) if (hard(cands[i], 10)) { slot = i; break; } }
+      } else {
+        // at rest: the place it has while that still fits (a resize moves it along with the window); else the first that
+        // does: centred below or above, else slid along that edge, keeping clear of the craters; upright beside it only
+        // if none of those will do; over a crater only as a last resort
+        slot = cur >= 0 && ok(cands[cur], 1) ? cur : -1;
+        if (slot < 0) for (const [i, tier] of NAME_ORDER) if (ok(cands[i], tier)) { slot = i; break; }
+      }
       if (slot >= 0) { want = { slot, off: cands[slot].off, vert: cands[slot].vert }; taken.push(labBox(w, want, lw)); }
     }
     setName(w, t, want);
-    // a plateau with no name (no room for one round it, or its window mostly on another display) isn't drawn at all
-    if (!live && w.kind === 'win') { const un = !want && !(w.lab && w.lab.text === t); if (un !== !!w.unnamed) { w.unnamed = un; again = true; } }
+    // a plateau with no name isn't drawn (it sinks under its window): its window mostly on another display or off the
+    // screen (looked at mid-drag too, so it rises again as the window comes back), or, at rest, no room for a name round it
+    if (w.kind === 'win') { const un = !here ? true : live ? (w.moved && want ? false : !!w.unnamed) : !want; if (un !== !!w.unnamed) { w.unnamed = un; again = true; } }
   }
-  if (again) layoutWindows(false);
+  if (again) layoutWindows(live);
 }
+const NAME_ORDER = [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [5, 0], [0, 1], [1, 1], [2, 1], [3, 1], [4, 1], [5, 1], [0, 2], [1, 2], [6, 0], [7, 0], [6, 1], [7, 1], [0, 3], [1, 3], [6, 3], [7, 3]];
 // where a name can go round its plateau, in this order: centred below it, centred above it, and only as a last resort
 // set upright beside it (reading bottom to top, as old maps letter a long coast). off: the corner of the name's own box
 // in window points (an upright name's box is NAME_H wide, lw tall)
@@ -735,22 +865,74 @@ function nameCands(w, lw) {
 }
 // a name's whole box (local points), level or upright
 const labBox = (w, lab, lw) => { const x = w.xd / K + lab.off[0], y = w.yd / K + lab.off[1]; return lab.vert ? [x, y, x + NAME_H, y + lw] : [x, y, x + lw, y + NAME_H]; };
+// A name is one element that stays with its plateau: going to another place round it, it glides there (turning, if it
+// goes from level to upright); hidden or shown, it fades where it stands; over the night its cartouche cross-fades in
+// over the plain letters. Only another text (the window grew from a promontory to a land) cross-fades two names, in one place.
+const NAME_MOVE = 420;
+// its pose round its window (window points): where its own corner goes, and how far it's turned (an upright name reads
+// from the bottom up, turned a quarter anticlockwise about its corner)
+const slotPose = lab => ({ x: lab.off[0], y: lab.off[1] + (lab.vert ? lab.W : 0), r: lab.vert ? -90 : 0 });
+function namePose(lab, now) {
+  // (an old name giving way to a new text goes wherever the new one goes, centred on it)
+  if (lab.follow) { const p = namePose(lab.follow, now), dw = (lab.follow.lw - lab.lw) / 2, a = p.r * Math.PI / 180; return { x: p.x + dw * Math.cos(a), y: p.y + dw * Math.sin(a), r: p.r }; }
+  if (lab.frozen) return lab.frozen;
+  const to = slotPose(lab); if (!lab.from) return to;
+  const u = clamp((now - lab.t0) / NAME_MOVE, 0, 1), e = u * u * (3 - 2 * u);
+  if (u >= 1) { lab.from = null; return to; }
+  return { x: lab.from.x + (to.x - lab.from.x) * e, y: lab.from.y + (to.y - lab.from.y) * e, r: lab.from.r + (to.r - lab.from.r) * e };
+}
+const nameMoving = (lab, now) => !!lab.from && now - lab.t0 < NAME_MOVE;
+function keepSlot(w, lab) { const c = nameCands(w, lab.lw)[lab.slot]; if (c) { lab.off = c.off; lab.vert = c.vert; } }
+function newName(t) {
+  const el = document.createElement('div'); el.className = 'name moving';
+  const wrap = document.createElement('div'), cv = nameCanvas(t, false); cv.classList.remove('moving'); wrap.appendChild(cv); el.appendChild(wrap); $('names').appendChild(el);
+  return { el, wrap, text: t, lw: cv.__w, W: cv.width / K, slot: -1, off: [0, 0], vert: false, from: null, t0: 0, shown: true, night: false, cvB: null };
+}
+function setNight(lab, on, at) {
+  if (on && !lab.cvB) { const c = lab.cvB = nameCanvas(lab.text, true); c.classList.remove('moving'); c.style.opacity = 0; lab.wrap.appendChild(c); if (!at) { c.classList.add('fast'); void c.offsetWidth; } }
+  lab.night = on; if (lab.cvB) lab.cvB.style.opacity = on ? 1 : 0;
+  if (at && lab.cvB) { void lab.cvB.offsetWidth; lab.cvB.classList.add('fast'); }
+}
+function retireName(w, lab) {
+  lab.frozen = namePose(lab, performance.now()); lab.el.classList.add('fast'); lab.el.style.opacity = 0; w.dying.push(lab);
+  setTimeout(() => { for (const c of lab.el.querySelectorAll('canvas')) free(c); lab.el.remove(); w.dying = w.dying.filter(d => d !== lab); }, 420);
+}
 function setName(w, t, want) {
-  const onNight = want ? nightShare(labBox(w, want, nameWidth(t))) > .03 : false;
-  const lab = w.lab, same = lab && want && lab.text === t && lab.slot === want.slot && lab.el.__night === onNight;
-  if (!same) {
-    if (lab) { const el = lab.el; el.classList.add('fast'); el.style.opacity = 0; w.dying.push({ el, off: lab.off, vert: lab.vert }); setTimeout(() => { el.remove(); w.dying = w.dying.filter(d => d.el !== el); }, 400); w.lab = null; }
-    if (t && want) { const el = nameCanvas(t, onNight); $('names').appendChild(el); w.lab = { el, text: t, slot: want.slot, off: want.off, vert: want.vert }; placeName(w, w.lab); fadeIn(el, 'fast'); }
+  const now = performance.now();
+  let lab = w.lab, old = null;
+  if (lab && lab.text !== t) { retireName(w, lab); old = lab.shown ? lab : null; lab = w.lab = null; }
+  if (!lab) {
+    if (!t || !want) return;
+    lab = w.lab = newName(t); lab.slot = want.slot; lab.off = want.off; lab.vert = want.vert;
+    // another text: the new name comes in centred where the old one stands, and the old goes along with it as it fades
+    if (old) { const f = old.frozen, dw = (lab.lw - old.lw) / 2, a = f.r * Math.PI / 180; lab.from = { x: f.x - dw * Math.cos(a), y: f.y - dw * Math.sin(a), r: f.r }; lab.t0 = now; old.follow = lab; }
+    setNight(lab, nightShare(labBox(w, lab, lab.lw)) > .03, true);
+    placeName(w, lab, w.ldx || 0, w.ldy || 0); fadeIn(lab.el, 'fast'); kick(); return;
   }
-  if (w.lab && want) w.lab.off = want.off;
-  if (w.lab) placeName(w, w.lab);
-  for (const d of w.dying) placeName(w, d);
+  if (want) {
+    if (want.slot !== lab.slot) { lab.from = namePose(lab, now); lab.t0 = now; lab.slot = want.slot; kick(); }
+    lab.off = want.off; lab.vert = want.vert;
+    if (!lab.shown) { lab.shown = true; lab.el.style.opacity = 1; }
+    // its cartouche: in once a fair part of it lies over the night, out only once it's clear of it (never flickering
+    // as it crosses the terminator)
+    const ns = nightShare(labBox(w, lab, lab.lw)), night = lab.night ? ns > .02 : ns > .12;
+    if (night !== lab.night) setNight(lab, night);
+  } else if (lab.shown) { lab.shown = false; lab.el.style.opacity = 0; }
+  placeName(w, lab, w.ldx || 0, w.ldy || 0);
 }
 function placeName(w, lab, dx = 0, dy = 0) {
-  const xd = w.xd + Math.round(lab.off[0] * K) + dx, yd = w.yd + Math.round(lab.off[1] * K) + dy;
-  if (!lab.vert) { place(lab.el, xd, yd); return; }
-  // upright: turned a quarter anticlockwise about its corner, so it reads from the bottom up and fills its box
-  const v = `translate3d(${xd / K}px,${(yd + lab.el.width) / K}px,0) rotate(-90deg)`; if (lab.el.__tf !== v) { lab.el.__tf = v; lab.el.style.transform = v; }
+  const p = namePose(lab, performance.now()), xd = Math.round(w.xd + dx + p.x * K), yd = Math.round(w.yd + dy + p.y * K);
+  const v = `translate3d(${xd / K}px,${yd / K}px,0)` + (p.r ? ` rotate(${+p.r.toFixed(2)}deg)` : '');
+  if (lab.el.__tf !== v) { lab.el.__tf = v; lab.el.style.transform = v; }
+  // a name gliding to the far side of its plateau passes under its window (where the window covers it, it's gone)
+  if (lab.wrap) { const op = underWindow(w, lab, p).toFixed(2); if (lab.wrap.__op !== op) { lab.wrap.__op = op; lab.wrap.style.opacity = op; } }
+}
+function underWindow(w, lab, p) {
+  const a = p.r * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), xs = [], ys = [];
+  for (const [u, v] of [[0, 0], [lab.lw, 0], [0, NAME_H], [lab.lw, NAME_H]]) { xs.push(p.x + u * c - v * s); ys.push(p.y + u * s + v * c); }
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), ww = w.wd / K, hh = w.hd / K;
+  const ov = Math.max(0, Math.min(x1, ww) - Math.max(x0, 0)) * Math.max(0, Math.min(y1, hh) - Math.max(y0, 0)), ar = (x1 - x0) * (y1 - y0) || 1;
+  return clamp(1 - 1.6 * ov / ar, 0, 1);
 }
 
 /* ---------- the cartouche (SELENOGRAPHIA, the key Moon) and the scale of miles: in the largest free space on the main display ---------- */
@@ -902,7 +1084,7 @@ function drawScale(x) {
 function obstacles() {
   const out = [], side = plateSide || 1;
   for (const w of wins) if (shows(w)) { const g = w.kind === 'card' ? { padL: 8, padR: 8, padT: 8, padB: 8 } : geomW(w, side); out.push([w.xd / K - g.padL - 4, w.yd / K - g.padT - 4, (w.xd + w.wd) / K + g.padR + 4, (w.yd + w.hd) / K + g.padB + 4]); }
-  for (const w of wins) if (w.lab) out.push(labBox(w, w.lab, w.lab.el.__w));
+  for (const w of wins) if (w.lab && w.lab.shown) out.push(labBox(w, w.lab, w.lab.lw));
   const rc = regionBox(); if (rc) out.push(rc);
   return out;
 }
@@ -1081,7 +1263,7 @@ let deskKey = '';
 const handle = m => {
   if (m.t === 'pause') { const v = !!m.v; if (v === paused) return; paused = v; Span.paused(paused);
     if (paused) { pausedAt = Date.now(); clearInterval(tick); clearTimeout(meteorTimer); }
-    else if (started) { if (dirty) { dirty = false; rebuild(); } catchUp(pausedAt); startTimers(); scheduleMeteor(); lightCheck(); }
+    else if (started) { if (dirty) { dirty = false; rebuild(); } catchUp(pausedAt); startTimers(); scheduleMeteor(); lightCheck(); kick(); }
     return; }
   if (m.t === 'desk') { const k = [m.x, m.y, m.w, m.h, m.uw, m.uh, JSON.stringify(m.fr || [])].join('|'); if (k === deskKey) return; deskKey = k;
     Span.desk(m); if (started) rebuildSoon(); else measure(); return; }
