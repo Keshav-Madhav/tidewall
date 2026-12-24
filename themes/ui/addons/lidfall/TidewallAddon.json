@@ -1,0 +1,228 @@
+{
+  "id": "lidfall",
+  "name": "Lidfall",
+  "tagline": "Your desktop follows the lid as it closes.",
+  "bundleId": "app.lidfall",
+  "requires": {
+    "macOS": "14.0",
+    "arch": [
+      "arm64"
+    ],
+    "hardware": [
+      "lidAngle"
+    ]
+  },
+  "homepage": "https://github.com/Keshav-Madhav/lidfall",
+  "size": 460000,
+  "license": "GPL-3.0",
+  "tint": [
+    "#7d97ff",
+    "#0b1024"
+  ],
+  "preview": "Preview.jpg",
+  "icon": "Icon.png",
+  "disclosure": "Asks for Screen Recording, to see your desktop while the lid closes. The picture never leaves this Mac and is gone when the screen clears.",
+  "features": [
+    {
+      "title": "Follows the lid",
+      "text": "Every degree of the hinge moves the picture, both ways."
+    },
+    {
+      "title": "Clears when still",
+      "text": "Hold the lid at any angle and your desktop comes back."
+    },
+    {
+      "title": "Nothing at rest",
+      "text": "No timer and no capture until the lid moves."
+    }
+  ],
+  "power": {
+    "key": "enabled",
+    "default": true,
+    "help": "Off: nothing runs and nothing is captured."
+  },
+  "menu": [
+    "enabled",
+    "effect",
+    "clearWhenStill"
+  ],
+  "actions": [
+    {
+      "action": "try",
+      "label": "Try It",
+      "help": "Plays the effect once on the built-in display. Esc stops it."
+    }
+  ],
+  "sections": [
+    {
+      "title": "Effect",
+      "items": [
+        {
+          "key": "effect",
+          "type": "choice",
+          "label": "Effect",
+          "help": "Dusk needs no permission. The others bend a picture of your desktop, so they need Screen Recording.",
+          "default": "Ghost",
+          "options": [
+            "Ghost",
+            "Hinge",
+            "Card",
+            "Roll",
+            "Fold",
+            "Drain",
+            "Dusk"
+          ]
+        },
+        {
+          "key": "strength",
+          "type": "slider",
+          "label": "Strength",
+          "help": "How far the effect goes at each angle.",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "default": 0.5,
+          "format": {
+            "mid": 0.5,
+            "near": 0.03,
+            "midText": "Normal",
+            "less": "Gentler",
+            "more": "Stronger",
+            "number": false
+          },
+          "dependsOn": {
+            "key": "effect",
+            "not": "Dusk"
+          }
+        }
+      ]
+    },
+    {
+      "title": "Timing",
+      "items": [
+        {
+          "key": "startAngle",
+          "type": "slider",
+          "label": "Starts below",
+          "help": "The lid angle where it begins. It also waits for the lid to drop 3° from where it rested, so a nudge does nothing.",
+          "min": 40,
+          "max": 140,
+          "step": 1,
+          "default": 90,
+          "format": {
+            "unit": "°"
+          }
+        },
+        {
+          "key": "clearWhenStill",
+          "type": "toggle",
+          "label": "Clear when still",
+          "help": "Hold the lid still at any angle and your desktop comes back.",
+          "default": true
+        },
+        {
+          "key": "stillDelay",
+          "type": "slider",
+          "label": "After",
+          "help": "How long the lid holds still before your desktop comes back.",
+          "min": 1,
+          "max": 5,
+          "step": 0.5,
+          "default": 2,
+          "format": {
+            "decimals": 1,
+            "unit": " s"
+          },
+          "dependsOn": "clearWhenStill"
+        }
+      ]
+    },
+    {
+      "title": "Look",
+      "items": [
+        {
+          "key": "softness",
+          "type": "slider",
+          "label": "Softness",
+          "help": "How soft your desktop goes as the lid comes down.",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "default": 0.65,
+          "format": {
+            "times": 100,
+            "unit": "%"
+          },
+          "dependsOn": {
+            "key": "effect",
+            "not": "Dusk"
+          }
+        },
+        {
+          "key": "shadow",
+          "type": "slider",
+          "label": "Shadow",
+          "help": "How dark it gets toward the edges as the lid comes down.",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "default": 0.65,
+          "format": {
+            "times": 100,
+            "unit": "%"
+          }
+        }
+      ]
+    },
+    {
+      "title": "More",
+      "items": [
+        {
+          "key": "capture",
+          "type": "choice",
+          "label": "Desktop",
+          "help": "Live: your desktop keeps moving while you fold, a playing video too. Still frame: one picture as the fold starts, lighter on your Mac.",
+          "default": "Live",
+          "options": [
+            {
+              "value": "Live",
+              "label": "Live"
+            },
+            {
+              "value": "Still",
+              "label": "Still frame (lighter)"
+            }
+          ],
+          "dependsOn": {
+            "key": "effect",
+            "not": "Dusk"
+          }
+        },
+        {
+          "key": "smoothness",
+          "type": "choice",
+          "label": "Smoothness",
+          "help": "Match display: as smooth as your display on power, 60 Hz on battery.",
+          "default": "Display",
+          "options": [
+            {
+              "value": "Display",
+              "label": "Match display"
+            },
+            {
+              "value": "60",
+              "label": "60 Hz"
+            }
+          ]
+        },
+        {
+          "key": "autoUpdate",
+          "type": "toggle",
+          "label": "Check for updates automatically",
+          "help": "Looks for a new version on GitHub at launch and every 6 hours, and installs it while you’re away. Off: only when you ask.",
+          "default": true
+        }
+      ]
+    }
+  ]
+}

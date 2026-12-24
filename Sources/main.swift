@@ -67,6 +67,15 @@ private func runPrintCommands() {
     print("---- issue URL ----\n" + ProblemReport.issueURL().absoluteString)
     exit(0)
   }
+  #if TIDEWALL_DEV
+  if args.contains("--print-addons") {          // the catalogue on this Mac: what it has, and what it lists (--pretend-hardware none)
+    print("hardware: [\(Addons.hardware.joined(separator: ", "))]")
+    for e in Catalogue.entries {
+      print("\(e.id): \(Addons.hasHardware(e.manifest) ? "listed" : "not listed"), \(Addons.fits(e.manifest) ? "fits" : "doesn't fit")")
+    }
+    exit(0)
+  }
+  #endif
   if args.contains("--login-item-status") { print(LoginItem.status); exit(0) }
   if args.contains("--remove-login-item") { print(LoginItem.set(false) ?? "off"); exit(0) }
   if args.contains("--install-login-item") {

@@ -31,13 +31,23 @@ enum Catalogue {
     feed: URL(string: "https://github.com/Keshav-Madhav/afterglow/releases/latest/download/update.json")!,
     signedAs: "afterglow-update-v1", publicKey: afterglowPublicKey)
 
+  /// Lidfall's release key's public half (its Sources/Update.swift, Update.publicKey).
+  static let lidfallPublicKey = "20VY56bm9n49YSbaFKLc+du4La+bx6LNLZM7OlDd8kI="
+
+  /// Lidfall: the desktop follows a MacBook's lid. Its manifest asks for the lid sensor (`requires.hardware`), so a Mac
+  /// without one never lists it (Addons.hardware).
+  static let lidfall = CatalogueEntry(
+    id: "lidfall", bundleIds: ["app.lidfall"],
+    feed: URL(string: "https://github.com/Keshav-Madhav/lidfall/releases/latest/download/update.json")!,
+    signedAs: "lidfall-update-v1", publicKey: lidfallPublicKey)
+
   /// Every add-on Tidewall knows. (A development build's --addon-test swaps in a pretend add-on, and only that one, so a
   /// test never talks to a real add-on on this Mac.)
   static var entries: [CatalogueEntry] {
     #if TIDEWALL_DEV
     if let test = AddonTest.entry { return [test] }
     #endif
-    return [afterglow]
+    return [afterglow, lidfall]
   }
 
   static func entry(_ id: String) -> CatalogueEntry? { entries.first { $0.id == id } }

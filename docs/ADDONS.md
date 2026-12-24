@@ -3,7 +3,7 @@
 An add-on is a separate macOS app that also works as part of Tidewall. It runs on its own, with its own menu-bar icon,
 settings and updates. When Tidewall is installed too, Tidewall finds it, starts it, shows its settings on the add-on's
 own page in Tidewall's Settings window, and (if you like) folds its menu-bar controls into Tidewall's menu. Afterglow is
-the first add-on. Tidewall never needs code written for a particular add-on: everything it shows comes from the
+the first add-on; Lidfall (the desktop follows a MacBook's lid) the second. Tidewall never needs code written for a particular add-on: everything it shows comes from the
 add-on's manifest, its catalogue entry and the messages below.
 
 The add-on page and every Tidewall feature for add-ons are Mac only.
@@ -22,6 +22,10 @@ installed yet. Each entry:
 | `publicKey` | `g+uEypoLKXNDWPkPU2MCXSPiDhfESRIHzcbn70FzKnQ=` | the Ed25519 key (base64) its feed is signed with |
 | copies | `themes/ui/addons/afterglow/` | its `TidewallAddon.json`, its `preview` image and its `icon`, laid out as in its bundle's Resources, as of when this Tidewall was built: what the page shows before it's installed |
 
+Lidfall's entry: `id` `lidfall`, `bundleIds` `["app.lidfall"]`, `feed`
+`https://github.com/Keshav-Madhav/lidfall/releases/latest/download/update.json`, `signedAs` `lidfall-update-v1`,
+`publicKey` `20VY56bm9n49YSbaFKLc+du4La+bx6LNLZM7OlDd8kI=`, copies in `themes/ui/addons/lidfall/`.
+
 The catalogue's copy of a manifest is the add-on's own, plus what only the catalogue needs: `disclosure` and `icon`
 (§2). Refresh it whenever the add-on releases a new manifest or look (copy the manifest, keep those two keys, copy its
 preview and icon).
@@ -39,6 +43,11 @@ itself (§2) and ignores the catalogue's copy.
 
 - `power` is its own on/off: the switch in its card's title row (as on System Settings' Bluetooth page), and in its
   header in Tidewall's menu.
+- `requires`: `macOS` (the oldest it runs on), `arch` (`["arm64"]`, `["x86_64"]`; left out: any) and `hardware`
+  (optional): what the Mac must have, from a list Tidewall knows. Today one word, `"lidAngle"`: a MacBook's lid angle
+  sensor, found by an IORegistry match on HID usage page 0x20, usage 0x8A (nothing is opened). A Mac without the
+  hardware never lists the add-on at all (`Addons.hardware`, the page's `adFits`): not in the catalogue, not in the
+  menu, not offered for Get. A Mac that's too old, or the wrong processor, still lists it, saying what it needs.
 - `preview` (optional): an image file's name (`Preview.jpg`), in its Resources beside the manifest: the picture on its
   page before it's installed (a quiet placeholder while there's none). `icon` (optional): an image file's name
   (`Icon.png`, 256 px, drawn as a macOS app icon), beside it too: its icon before it's installed (installed, the app's
@@ -179,7 +188,8 @@ Tidewall) behaves exactly as if this document didn't exist.
   one: a development Tidewall with `--addon-test` has only that add-on in its catalogue (its manifest has an action,
   and a built-in, a repeated and a malformed one that must not show). `./tidewall --menu-shot PNG [--menu-mode
   tidewall|both|stopped|none] [--menu-sub TITLE] [--menu-notices] [--appearance dark]` pictures the menu-bar menu with
-  a pretend Afterglow (the catalogue's: its actions included).
+  a pretend Afterglow (the catalogue's: its actions included). `./tidewall --print-addons [--pretend-hardware none]`
+  prints the hardware this Mac has and which catalogue add-ons it lists (none: as a Mac without a lid sensor sees it).
 
 ## 6. The add-on's side, in short
 
