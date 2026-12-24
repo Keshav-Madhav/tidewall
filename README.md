@@ -5,7 +5,9 @@
 <p align="center">A live wallpaper for macOS and Windows that flows around your windows.<br>
 Move a window and the world grows, parts and settles around it.</p>
 
-https://github.com/user-attachments/assets/c33c186e-0f5f-4735-90ab-21153e9e83ce
+https://github.com/user-attachments/assets/f6ccf0fb-da02-44cb-9f5b-7c91836b6344
+
+<p align="center"><sub>Music: <a href="https://freemusicarchive.org/music/Broke_For_Free/Slam_Funk/Broke_For_Free_-_Slam_Funk_-_05_Hella/">"Hella" by Broke For Free</a>, licensed under <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>. Edited for length. The cover in the Afterglow scene is Broke For Free's Slam Funk.</sub></p>
 
 <p align="center"><a href="https://github.com/Keshav-Madhav/tidewall/releases/latest"><b>Download Tidewall</b></a> · free for macOS 14+ and Windows 10 & 11 · <a href="https://tidewall.keshav-madhav.com/">Website</a> · <a href="https://youtu.be/b_LKcSKWK3M">Trailer on YouTube</a></p>
 
