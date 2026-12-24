@@ -64,6 +64,8 @@
 
   #film { width: min(980px, 100%); margin-inline: auto; padding: 14px; }
   #film h2 { font-size: clamp(22px, 2.2vw, 28px); margin: 0; }
+  #film .credit { margin: 10px 4px 0; }   /* the music's credit (CC BY 3.0), under the film */
+  #film .credit a:hover { color: var(--accent); }
   video { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; background: #e7dcc2; }
 
   #walls { width: min(1180px, 100%); margin-inline: auto; padding-right: 0; overflow: hidden; }
