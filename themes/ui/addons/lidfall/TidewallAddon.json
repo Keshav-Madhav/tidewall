@@ -1,7 +1,7 @@
 {
   "id": "lidfall",
   "name": "Lidfall",
-  "tagline": "Your desktop follows the lid as it closes.",
+  "tagline": "A desktop that follows your MacBook’s lid as it closes.",
   "bundleId": "app.lidfall",
   "requires": {
     "macOS": "14.0",
@@ -21,18 +21,18 @@
   ],
   "preview": "Preview.jpg",
   "icon": "Icon.png",
-  "disclosure": "Asks for Screen Recording, to see your desktop while the lid closes. The picture never leaves this Mac and is gone when the screen clears.",
+  "disclosure": "Lidfall asks once for Screen Recording, which every effect but Dusk uses to bend a picture of your desktop. The picture is never saved or sent.",
   "features": [
     {
       "title": "Follows the lid",
       "text": "Every degree of the hinge moves the picture, both ways."
     },
     {
-      "title": "Clears when still",
-      "text": "Hold the lid at any angle and your desktop comes back."
+      "title": "Clears when the lid stops",
+      "text": "Hold the lid still at any angle and your desktop comes back."
     },
     {
-      "title": "Nothing at rest",
+      "title": "Nothing runs at rest",
       "text": "No timer and no capture until the lid moves."
     }
   ],
@@ -49,24 +49,24 @@
   "actions": [
     {
       "action": "try",
-      "label": "Try It",
+      "label": "Preview Effect",
       "help": "Plays the effect once on the built-in display. Esc stops it."
     }
   ],
   "sections": [
     {
-      "title": "Effect",
+      "title": "Look",
       "items": [
         {
           "key": "effect",
           "type": "choice",
           "label": "Effect",
-          "help": "Dusk needs no permission. The others bend a picture of your desktop, so they need Screen Recording.",
-          "default": "Ghost",
+          "help": "How your desktop moves as the lid closes. All but Dusk need Screen Recording.",
+          "default": "Card",
           "options": [
+            "Card",
             "Ghost",
             "Hinge",
-            "Card",
             "Roll",
             "Fold",
             "Drain",
@@ -94,56 +94,11 @@
             "key": "effect",
             "not": "Dusk"
           }
-        }
-      ]
-    },
-    {
-      "title": "Timing",
-      "items": [
-        {
-          "key": "startAngle",
-          "type": "slider",
-          "label": "Starts below",
-          "help": "The lid angle where it begins. It also waits for the lid to drop 3° from where it rested, so a nudge does nothing.",
-          "min": 40,
-          "max": 140,
-          "step": 1,
-          "default": 90,
-          "format": {
-            "unit": "°"
-          }
         },
-        {
-          "key": "clearWhenStill",
-          "type": "toggle",
-          "label": "Clear when still",
-          "help": "Hold the lid still at any angle and your desktop comes back.",
-          "default": true
-        },
-        {
-          "key": "stillDelay",
-          "type": "slider",
-          "label": "After",
-          "help": "How long the lid holds still before your desktop comes back.",
-          "min": 1,
-          "max": 5,
-          "step": 0.5,
-          "default": 2,
-          "format": {
-            "decimals": 1,
-            "unit": " s"
-          },
-          "dependsOn": "clearWhenStill"
-        }
-      ]
-    },
-    {
-      "title": "Look",
-      "items": [
         {
           "key": "softness",
           "type": "slider",
-          "label": "Softness",
+          "label": "Blur",
           "help": "How soft your desktop goes as the lid comes down.",
           "min": 0,
           "max": 1,
@@ -162,7 +117,7 @@
           "key": "shadow",
           "type": "slider",
           "label": "Shadow",
-          "help": "How dark it gets toward the edges as the lid comes down.",
+          "help": "How dark the edges of your desktop get.",
           "min": 0,
           "max": 1,
           "step": 0.01,
@@ -175,13 +130,53 @@
       ]
     },
     {
-      "title": "More",
+      "title": "Timing",
+      "items": [
+        {
+          "key": "startAngle",
+          "type": "slider",
+          "label": "Starts below",
+          "help": "The lid angle where the effect begins.",
+          "min": 40,
+          "max": 140,
+          "step": 1,
+          "default": 90,
+          "format": {
+            "unit": "°"
+          }
+        },
+        {
+          "key": "clearWhenStill",
+          "type": "toggle",
+          "label": "Clear when the lid stops",
+          "help": "Hold the lid still at any angle and your desktop comes back.",
+          "default": true
+        },
+        {
+          "key": "stillDelay",
+          "type": "slider",
+          "label": "Clear after",
+          "help": "How long the lid stays still before your desktop comes back.",
+          "min": 1,
+          "max": 5,
+          "step": 0.5,
+          "default": 2,
+          "format": {
+            "decimals": 1,
+            "unit": " s"
+          },
+          "dependsOn": "clearWhenStill"
+        }
+      ]
+    },
+    {
+      "title": "Performance",
       "items": [
         {
           "key": "capture",
           "type": "choice",
           "label": "Desktop",
-          "help": "Live: your desktop keeps moving while you fold, a playing video too. Still frame: one picture as the fold starts, lighter on your Mac.",
+          "help": "Live: windows and videos keep moving as the lid closes. Still frame: one picture, taken as the lid starts to close, which uses less power.",
           "default": "Live",
           "options": [
             {
@@ -190,7 +185,7 @@
             },
             {
               "value": "Still",
-              "label": "Still frame (lighter)"
+              "label": "Still frame"
             }
           ],
           "dependsOn": {
@@ -202,19 +197,24 @@
           "key": "smoothness",
           "type": "choice",
           "label": "Smoothness",
-          "help": "Match display: as smooth as your display on power, 60 Hz on battery.",
+          "help": "Automatic: as smooth as your display when plugged in, 60 Hz on battery.",
           "default": "Display",
           "options": [
             {
               "value": "Display",
-              "label": "Match display"
+              "label": "Automatic"
             },
             {
               "value": "60",
               "label": "60 Hz"
             }
           ]
-        },
+        }
+      ]
+    },
+    {
+      "title": "More",
+      "items": [
         {
           "key": "autoUpdate",
           "type": "toggle",
