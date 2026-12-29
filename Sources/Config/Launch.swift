@@ -34,8 +34,13 @@ let benchMode = false
 #endif
 
 /// --behind (dev): every test window sits behind the real wallpaper and the app never comes forward, so the regression
-/// suite runs while you work. The pages still render: bench turns WebKit's occlusion detection off.
-let benchBehind = (benchMode && args.contains("--behind")) || TestIsolation.on
+/// suite runs while you work. The pages still render: bench turns WebKit's occlusion detection off. (--ui-only --behind
+/// too: the app window alone, unseen, as when a check looks at an add-on's page.)
+#if TIDEWALL_DEV
+let benchBehind = ((benchMode || args.contains("--ui-only")) && args.contains("--behind")) || TestIsolation.on
+#else
+let benchBehind = false
+#endif
 
 /// One level below the desktop's own: under whichever wallpaper is showing, Tidewall's or the system's.
 let behindLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)

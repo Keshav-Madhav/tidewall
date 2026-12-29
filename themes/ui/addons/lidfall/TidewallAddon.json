@@ -20,6 +20,18 @@
     "#0b1024"
   ],
   "preview": "Preview.jpg",
+  "livePreview": {
+    "width": 520,
+    "height": 392,
+    "label": "Lidfall's live preview: a MacBook whose lid closes as its screen plays the effect.",
+    "hint": "Drag the lid to close it, or drag around it to turn the MacBook. Double-click turns it back.",
+    "caption": "effect",
+    "controls": [
+      "strength",
+      "softness",
+      "shadow"
+    ]
+  },
   "icon": "Icon.png",
   "disclosure": "Lidfall asks once for Screen Recording, which every effect but Dusk uses to bend a picture of your desktop. The picture is never saved or sent.",
   "features": [
@@ -64,13 +76,41 @@
           "help": "How your desktop moves as the lid closes. All but Dusk need Screen Recording.",
           "default": "Card",
           "options": [
-            "Card",
-            "Ghost",
-            "Hinge",
-            "Roll",
-            "Fold",
-            "Drain",
-            "Dusk"
+            {
+              "value": "Card",
+              "label": "Card",
+              "help": "Your desktop tips back from the hinge like a card. Uses Screen Recording."
+            },
+            {
+              "value": "Ghost",
+              "label": "Ghost",
+              "help": "Your desktop shrinks away, pale and see-through. Uses Screen Recording."
+            },
+            {
+              "value": "Hinge",
+              "label": "Hinge",
+              "help": "Your desktop swells toward you from the hinge as the dark closes in. Uses Screen Recording."
+            },
+            {
+              "value": "Roll",
+              "label": "Roll",
+              "help": "Your desktop rolls up like a poster, from the top down, leaving the dark behind it. Uses Screen Recording."
+            },
+            {
+              "value": "Fold",
+              "label": "Fold",
+              "help": "Your desktop creases into panels, like a map. Uses Screen Recording."
+            },
+            {
+              "value": "Drain",
+              "label": "Drain",
+              "help": "Your desktop drains away from the top down, like water. Uses Screen Recording."
+            },
+            {
+              "value": "Dusk",
+              "label": "Dusk",
+              "help": "Night falls from the top, with a soft light along the bottom. No permission needed."
+            }
           ]
         },
         {

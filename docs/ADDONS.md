@@ -2,7 +2,7 @@
 
 An add-on is a separate macOS app that also works as part of Tidewall. It runs on its own, with its own menu-bar icon,
 settings and updates. When Tidewall is installed too, Tidewall finds it, starts it, shows its settings on the add-on's
-own page in Tidewall's Settings window, and (if you like) folds its menu-bar controls into Tidewall's menu. Afterglow is
+own page in Tidewall's Settings window (with a live picture it draws itself, if it likes), and (if you like) folds its menu-bar controls into Tidewall's menu. Afterglow is
 the first add-on; Lidfall (the desktop follows a MacBook's lid) the second. Tidewall never needs code written for a particular add-on: everything it shows comes from the
 add-on's manifest, its catalogue entry and the messages below.
 
@@ -56,7 +56,8 @@ itself (§2) and ignores the catalogue's copy.
   from GitHub, checks its signature, puts it in Applications and opens it."): what it will ask for and what it looks up
   (Afterglow: your Mac's sound, Apple and lrclib.net).
 - A choice's `options` are plain values, or `{ "value", "label" }` pairs when what's stored isn't what's shown (Afterglow's
-  Light: "Music" reads "Beat"). Slider words (`midText`, `less`, `more`) standing alone are shown capitalised.
+  Light: "Music" reads "Beat"), optionally with a `help` line saying what that option does (shown beside a live preview
+  whose caption is that choice, §7). Slider words (`midText`, `less`, `more`) standing alone are shown capitalised.
 - `menu` names the controls Tidewall's menu shows for it. Only toggles (checkmarks) and choices (submenus, the current
   option beside the name) can be there; anything else in the list is left out. Tidewall's menu puts labels in title case.
 - `actions` (optional): what else the add-on does when asked, `[{ "action": "fullscreen", "label": "Full Screen",
@@ -65,6 +66,14 @@ itself (§2) and ignores the catalogue's copy.
   sends the action (§3). `action` is a plain word (letters, digits, `-`) and can't be one of the contract's own (`open`,
   `checkUpdate`, `quit`) or Tidewall's (`get`, `start`, `uninstall`, `homepage`); at most four are shown, and a repeated
   or malformed one is left out. Tidewall sends no action a manifest doesn't name.
+- `livePreview` (optional): `{ "width": 520, "height": 392, "label": "…", "hint": "…", "caption": "effect",
+  "controls": ["strength", …] }`, a live, interactive picture the add-on draws itself, shown under its card while it
+  runs (§7). Points, from 160 by 120 up to 720 by 540; `label` is what VoiceOver says for it, `hint` (optional) how to
+  use it, shown beside it; `caption` (optional) the key of the setting it shows, as its control beside it (a choice's
+  menu: Lidfall's Effect), with the chosen option's `help` when a choice's option is `{ "value", "label", "help" }`;
+  `controls` (optional) up to four more keys (sliders or toggles) as compact controls beside it (Lidfall's Strength,
+  Blur and Shadow). Those settings aren't listed again in its settings below. The add-on's `actions` sit beside it
+  too, with their `help`, rather than in its card's row of buttons.
 - A `displays` value is a list of display UUID strings (`CGDisplayCreateUUIDFromDisplayID`, `CFUUIDCreateString`), the
   displays it's switched **off** on: never display ids (they change when a display is plugged in again).
 
@@ -82,6 +91,7 @@ are almost always inactive). `userInfo` holds property-list values only.
 | `app.tidewall.addon.state` | add-on | `{ "id": String, "pid": Int, "version": String, "values": { key: value }, "menuHidden": Bool }` |
 | `app.tidewall.addon.request` | add-on | `{ "id": String, "request": "openPanel" }` |
 | `app.tidewall.show` | add-on | `{ "page": "addons", "id"?: String }` |
+| `app.tidewall.addon.preview` | Tidewall | `{ "id": String, "socket": String }` or `{ "id": String, "stop": true }` (§7) |
 
 - **hello**: Tidewall posts it at launch, when its add-on settings change, every 60 s while it runs, when it sees an
   add-on's process start, and at once in answer to the first state from an add-on process it hasn't heard from (a new
@@ -194,5 +204,49 @@ Tidewall) behaves exactly as if this document didn't exist.
 ## 6. The add-on's side, in short
 
 Ship the manifest; answer hello with state; apply set; do the actions; hide the icon while governed and come back if
-Tidewall goes; post state on every change; sign releases in the format its catalogue entry says. Keep working exactly
-as before when Tidewall isn't there.
+Tidewall goes; post state on every change; sign releases in the format its catalogue entry says; with `livePreview`,
+draw its frames when asked (§7). Keep working exactly as before when Tidewall isn't there.
+
+## 7. Live preview (optional)
+
+An add-on whose manifest has `livePreview` gets a live picture on its card in Tidewall's Settings, drawn by the add-on
+itself: whatever its own window shows (Lidfall: its 3D MacBook closing its lid with the chosen effect on its screen, which
+you can drag and turn). Tidewall draws nothing of it and knows nothing about it.
+
+- **The slot.** On the add-on's page, while it runs and answers, the page leaves an empty slot of that size under its
+  card, with a panel beside it holding its caption, controls, hint and actions (`themes/ui/index.html`, `adHero`), and tells the host where it is
+  and how much of the page round it can be seen, whenever that changes (`addonLive`). The add-on draws the whole
+  rectangle, its own background included (pixels it leaves clear show the page). The host (`Sources/Addons/AddonLive.swift`) keeps a native view
+  over the slot, cut to the visible page, and shows the add-on's frames in it.
+- **Starting.** Tidewall makes a Unix stream socket in a folder only this user can open, and POSIX shared memory for the
+  frames, and posts `app.tidewall.addon.preview` `{ id, socket }`. The add-on connects (Tidewall takes only a process of
+  the same user) and the socket then carries a line of JSON each way per message:
+
+  | From | Message |
+  |---|---|
+  | Tidewall | `{ "t": "start", "width", "height", "scale", "dark", "shm", "stride", "slots" }`, once, as the add-on connects |
+  | Tidewall | `{ "t": "visible", "on": Bool }`: draw only while true (the slot scrolled out of sight, the window covered or minimised: false) |
+  | Tidewall | `{ "t": "dark", "on": Bool }`: the page's appearance changed |
+  | Tidewall | `{ "t": "pointer", "kind": "down" \| "drag" \| "up" \| "move" \| "exit", "x", "y", "clicks" }`: points from the slot's top left |
+  | Tidewall | `{ "t": "magnify", "by": Number }`: a pinch |
+  | Tidewall | `{ "t": "released", "slot": Int }`: done with that frame |
+  | add-on | `{ "t": "hello", "version": String }` |
+  | add-on | `{ "t": "mapped" }`: it has the memory (Tidewall then unlinks its name) |
+  | add-on | `{ "t": "frame", "slot": Int }`: a new frame is in that slot |
+  | add-on | `{ "t": "cursor", "name": "arrow" \| "openHand" \| "closedHand" \| "pointingHand" \| "crosshair" \| "turn" }`: the pointer's shape over it |
+
+- **Frames.** The shared memory (`shm`, a POSIX shared memory name: `shm_open` it read-write without creating) holds
+  `slots` frames of `width × scale` by `height × scale` pixels, BGRA, 8 bits, premultiplied alpha, sRGB, `stride` bytes
+  a row (a multiple of 256), the first 16384 bytes in and each after the last. A slot is the add-on's to draw into until
+  it sends `frame`, and Tidewall's until it sends `released`; Tidewall copies a frame out as soon as it comes. Pixels
+  outside the add-on's own shape are left clear (Lidfall's rounded corners): the card shows through.
+- **The pointer.** Presses, drags and moves over the slot go to the add-on (scrolling goes on to the page); it answers
+  with the cursor's shape. A double-click is a `down` with `clicks: 2`.
+- **What it costs.** Nothing while no add-on page with a live preview is showing: leaving the page, closing the window
+  or a minute with it out of sight ends it (the socket closes and `{ id, stop: true }` is posted; the add-on ends its
+  drawing process), and so does the add-on quitting. While the slot can't be seen, `visible` is false and the add-on
+  draws nothing. Each add-on's first frame is kept (Caches/addon-live) and shown the moment its page opens next time,
+  until its first new frame comes.
+- **Tests.** `tools/addon-test.sh` §5: the pretend add-on draws a test pattern into the slot, and the host passes it a
+  press and a drag. `./tidewall --ui-only --behind --page addon:<id> --addon-live` (a development build) shows a real
+  add-on's page with its live preview, behind your wallpaper.

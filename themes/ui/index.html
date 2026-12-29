@@ -320,6 +320,23 @@
   .btn.ad-get { width: 168px; }                                        /* Get, its progress and Try Again: one width */
   .btn.ad-get.sm { width: 148px; height: 28px; }
   .ad-head .ad-sw { align-self: center; }
+  /* an add-on's live preview (its manifest's livePreview), under its card: an empty slot of its size, which the add-on draws
+     into natively (it draws its own card), and beside it a panel: what it shows (its caption), how to use it, its actions */
+  .ad-hero { display: flex; gap: 22px; align-items: stretch; max-width: 740px; margin: 0 0 22px; flex-wrap: wrap; }
+  .ad-live { flex: none; border-radius: 14px; }
+  .ad-hero-tx { flex: 1; min-width: 180px; display: flex; flex-direction: column; padding: 16px 16px 14px; background: var(--card);
+    border-radius: 12px; box-shadow: var(--shadow); }
+  .ad-hero-k { font-size: 11.5px; font-weight: 600; color: var(--muted); }
+  .ad-hero-v { font-size: 16px; font-weight: 650; margin: 3px 0 0; }
+  .ad-hero-d { margin: 7px 0 0; font-size: 12px; line-height: 1.4; color: var(--muted); }
+  .ad-hero-h { margin: 12px 0 0; padding-top: 12px; border-top: .5px solid var(--line); font-size: 11.5px; line-height: 1.45; color: var(--muted); }
+  .ad-hero-acts { margin-top: auto; padding-top: 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+  .ad-hero-acts span { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+  .ad-hero select { margin: 4px 0 0; width: 100%; }
+  .ad-mini { margin-top: 11px; } .ad-mini.dim { opacity: .42; pointer-events: none; }
+  .ad-mini .kv { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; font-weight: 500; }
+  .ad-mini .rv { width: auto; }
+  .ad-hero .rng { width: 100%; margin-top: 2px; }
   .ad-head.noted { border-bottom: 0; padding-bottom: 6px; }
   .ad-note { padding: 0 16px 14px 98px; font-size: 12px; color: var(--muted); border-bottom: .5px solid var(--line); }
   .ad-prev { position: relative; margin: 14px 16px; aspect-ratio: 16 / 10; border-radius: 10px; overflow: hidden; background: var(--chip);
@@ -545,7 +562,8 @@ function go(p) {
   $('#main').scrollTop = 0;
   if (p === 'themes') { loadPreview(); askDesk(); } else unloadPreview(); if (p === 'displays') drawDesk();
   if (p === 'whatsnew') { drawNotes(); setTimeout(markNotesSeen, 1200); }
-  if (ad || p === 'addons') drawAddons(); }
+  if (ad || p === 'addons') drawAddons();
+  adLiveSoon(400); }
 /* the sidebar's entry for the page shown (an add-on that isn't installed has no entry: its page is the catalogue's) */
 function markNav() { const a0 = curAd && AD[curAd], navP = curAd && !(a0 && a0.version) ? 'addons' : page;
   $$('nav a').forEach(a => { const on = a.dataset.p === navP; a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); }
@@ -971,7 +989,14 @@ function markNotesSeen() { if (S.newNotes) { S.newNotes = false; S.notesSeen = S
                                                                    // item in its menu section and a button beside Open
                                                                    // (a plain-word name, not open, checkUpdate or quit,
                                                                    // nor one of Tidewall's own below; at most four)
-     "sections": [{ "title": "Cover", "items": [item, …] }, …]
+     "sections": [{ "title": "Cover", "items": [item, …] }, …],
+     "livePreview": { "width": 520, "height": 392, "label": "…",   // optional: a live picture it draws itself, under its
+       "hint": "…", "caption": "effect",                           // card while it runs (points; 160…720 by 120…540);
+       "controls": ["strength", …] }                               // label is what VoiceOver says, hint how to use it,
+                                                                   // caption the setting it shows (its control and its
+                                                                   // option's help beside it), controls up to four
+                                                                   // sliders or toggles beside it too; those aren't
+                                                                   // listed again below (docs/ADDONS.md §7)
    }
    item: { "key", "type", "label", "help", "default", "dependsOn" }, and by type:
      toggle    true / false
@@ -990,8 +1015,9 @@ function markNotesSeen() { if (S.newNotes) { S.newNotes = false; S.notesSeen = S
    hold). While it doesn't, the row is greyed out.
 
    To the host: { t: 'addonSet', id, key, value } (one of the add-on's keys, or tidewall.start / tidewall.menuBar, which
-   are Tidewall's own) and { t: 'addonAction', id, action } (get, start, open, checkUpdate, uninstall, homepage, or one of
-   its manifest's actions). */
+   are Tidewall's own), { t: 'addonAction', id, action } (get, start, open, checkUpdate, uninstall, homepage, or one of
+   its manifest's actions) and { t: 'addonLive', id, rect, clip, dark } (where its live preview's slot is and how much
+   of the page round it shows, in points from the window's top left; id null: no slot showing). */
 const AD = {}, adList = $('#adList'), adCat = $('#adCat'), adNav = $('#adNav');
 const adItems = m => [m.power, ...(m.sections || []).flatMap(s => s.items)].filter(Boolean);
 const adItem = (a, k) => adItems(a.manifest).find(x => x.key === k) || {};
@@ -1081,6 +1107,7 @@ function adCard(a, st) {
   const head = run ? (old ? '' : power) : a.busy === 'start' ? `<button class="btn primary" aria-disabled="true" id="${id}-start">Starting…</button>`
     : `<button class="btn primary" data-act="start" id="${id}-start">Start ${name}</button>`;
   const status = run ? 'Running' : 'Not running';
+  const lp = live ? adLiveSize(m) : null, acts = adActs(m).map(x => `<button class="btn" data-act="${esc(x.action)}"${x.help ? ` title="${esc(x.help)}"` : ''}>${esc(x.label)}</button>`).join('');
   return `<div class="group">
     <div class="ad-head">${adIcon(a)}<div class="tx"><h2>${name}</h2><p>${esc(m.tagline || '')}</p>
       <div class="ad-meta"><span class="dot${run ? '' : ' off'}"></span>${status} · Version ${esc(a.version)}</div></div>${head}</div>
@@ -1090,20 +1117,75 @@ function adCard(a, st) {
     <div class="rowx">${adTx(id + '-mb', 'Menu bar', `Tidewall only: ${m.name}’s icon hides, and Tidewall’s menu gets its ${menu || 'controls'}. Both icons: each app keeps its own.`)}
       <div class="ctl"><div class="col"><div class="seg${old ? ' off' : ''}" role="group" id="${id}-mb" data-ak="tidewall.menuBar" aria-labelledby="${id}-mb-t" aria-describedby="${id}-mb-d${old ? ` ${id}-mb-n` : ''}">${[['tidewall', 'Tidewall only'], ['both', 'Both icons']].map(([v, l]) =>
         `<button data-v="${v}" class="${mb === v ? 'on' : ''}" aria-pressed="${mb === v}"${old ? ' disabled' : ''}>${l}</button>`).join('')}</div>${old ? `<div class="ad-mbnote" id="${id}-mb-n">Update ${name} to choose this.</div>` : ''}</div></div></div>
-    <div class="ad-acts">${live ? `<button class="btn" data-act="open">Open ${name}</button>` + adActs(m).map(x =>
-      `<button class="btn" data-act="${esc(x.action)}"${x.help ? ` title="${esc(x.help)}"` : ''}>${esc(x.label)}</button>`).join('') : ''}<button class="btn" data-act="checkUpdate"${run && a.talk !== 'waiting' ? (old ? ` title="Opens ${name}’s download page"` : '') : ` disabled title="${name} checks for its own updates while it’s running"`}>Check for updates</button>${
+    <div class="ad-acts">${live ? `<button class="btn" data-act="open">Open ${name}</button>` + (lp ? '' : acts) : ''}<button class="btn" data-act="checkUpdate"${run && a.talk !== 'waiting' ? (old ? ` title="Opens ${name}’s download page"` : '') : ` disabled title="${name} checks for its own updates while it’s running"`}>Check for updates</button>${
       a.busy === 'uninstall' ? '<button class="btn end" aria-disabled="true">Uninstalling…</button>' : '<button class="btn end" data-act="uninstall">Uninstall…</button>'}</div>
-  </div>`;
+  </div>${lp ? adHero(a, lp) : ''}`;
 }
+/* its live preview (docs/ADDONS.md §7): the size its manifest asks for, if it's one that fits its card */
+function adLiveSize(m) {
+  const l = m && m.livePreview; if (!l || typeof l !== 'object') return null;
+  const w = Math.round(+l.width), h = Math.round(+l.height);
+  const str = (x, n) => typeof x === 'string' ? x.slice(0, n) : '';
+  const controls = (Array.isArray(l.controls) ? l.controls : []).filter(k => typeof k === 'string').slice(0, 4);
+  return w >= 160 && w <= 720 && h >= 120 && h <= 540 ? { w, h, label: str(l.label, 300), hint: str(l.hint, 200), caption: str(l.caption, 60), controls } : null;
+}
+/* the live preview, under its card: the slot, and beside it a panel as tall as it with what it shows now (the setting its
+   manifest names as the caption: its label, the current value's, and that option's help if it has one), how to use it
+   (its hint) and, at the foot, the add-on's own actions (Preview Effect) with their help */
+function adHero(a, lp) {
+  const m = a.manifest, it = lp.caption ? adItem(a, lp.caption) : null, v = it && it.key ? adGet(a, it.key) : undefined, off = !adLive(a);
+  const opt = it && it.type === 'choice' ? adOpts(it).find(o => o.value === v) : null;
+  // the caption: the setting it shows, as its control (a choice's menu), and what the option chosen does
+  const cap = it && it.key ? `<div class="ad-hero-k" id="ad-${esc(m.id)}-hk">${esc(it.label || '')}</div>${it.type === 'choice'
+      ? `<select data-ak="${esc(it.key)}" aria-labelledby="ad-${esc(m.id)}-hk">${adOpts(it).map((o, j) => `<option value="${j}"${o.value === v ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`
+      : `<div class="ad-hero-v">${esc(adFmt(it, v))}</div>`}${opt && typeof opt.help === 'string' ? `<p class="ad-hero-d">${esc(opt.help)}</p>` : ''}` : '';
+  const acts = adActs(m).map((x, i) => `<button class="btn${i ? '' : ' primary'}" data-act="${esc(x.action)}">${esc(x.label)}</button>${x.help ? `<span>${esc(x.help)}</span>` : ''}`).join('');
+  return `<div class="ad-hero" data-ad="${esc(m.id)}"><div class="ad-live" data-live="${esc(m.id)}" role="img" aria-label="${esc([lp.label || `${m.name}’s live preview`, lp.hint].filter(Boolean).join(' '))}" style="width:${lp.w}px;height:${lp.h}px"></div>
+    <div class="ad-hero-tx">${cap}${lp.controls.map(k => adMini(a, adItem(a, k), off)).join('')}
+      ${lp.hint && !lp.controls.length ? `<p class="ad-hero-h">${esc(lp.hint)}</p>` : ''}${acts ? `<div class="ad-hero-acts">${acts}</div>` : ''}</div></div>`;
+}
+/* (with controls beside it, the hint is said by the preview itself, as the add-on's own window does: on the pointer's way
+   in; here it's what VoiceOver hears with the label) */
+/* a setting beside the live preview, compact: its name and value on one line, a slider under them (or a switch) */
+function adMini(a, it, off) {
+  if (!it || !it.key || !['slider', 'toggle'].includes(it.type)) return '';
+  const id = `ad-${a.manifest.id}-m-${it.key}`, v = adGet(a, it.key), dim = off || !adHolds(a, it.dependsOn);
+  if (it.type === 'toggle') return `<div class="ad-mini${dim ? ' dim' : ''}"><div class="kv"><span id="${id}-t">${esc(it.label)}</span>${adSwitch(id, it.key, !!v, dim, `aria-labelledby="${id}-t"`)}</div></div>`;
+  const n = clamp(+v, it.min, it.max);
+  return `<div class="ad-mini${dim ? ' dim' : ''}"><div class="kv"><span id="${id}-t">${esc(it.label)}</span><span class="rv" aria-hidden="true">${esc(adFmt(it, n))}</span></div>
+    <input type="range" class="rng" data-ak="${esc(it.key)}" min="${it.min}" max="${it.max}" step="${it.step || 'any'}" value="${n}" style="--p:${((n - it.min) / (it.max - it.min) * 100).toFixed(1)}%"
+      aria-labelledby="${id}-t" aria-valuetext="${esc(adFmt(it, n))}"${dim ? ' disabled' : ''}></div>`;
+}
+/* where its slot is, and how much of the page can be seen round it, told to the host whenever that changes (it scrolls,
+   the window resizes, the page changes): the host keeps the add-on's own view over the slot. No slot showing: id null */
+let adLiveSent = '', adLiveRaf = 0, adLiveUntil = 0;
+function adLiveReport() {
+  const el = page && curAd ? document.querySelector('#addon.on .ad-live') : null, m = $('#main').getBoundingClientRect();
+  const r = el && el.getBoundingClientRect();
+  const msg = r && r.width ? { t: 'addonLive', id: el.dataset.live, rect: [r.left, r.top, r.width, r.height], clip: [m.left, m.top, m.width, m.height],
+    dark: matchMedia('(prefers-color-scheme: dark)').matches } : { t: 'addonLive', id: null };
+  const k = JSON.stringify(msg); if (k !== adLiveSent) { adLiveSent = k; send(msg); }
+}
+/* on the next frame; for a while (`ms`), every frame (the page's fade in moves it) */
+function adLiveSoon(ms) {
+  if (ms) adLiveUntil = Math.max(adLiveUntil, performance.now() + ms);
+  if (adLiveRaf) return;
+  adLiveRaf = requestAnimationFrame(function tick() { adLiveReport(); adLiveRaf = performance.now() < adLiveUntil ? requestAnimationFrame(tick) : 0; });
+}
+$('#main').addEventListener('scroll', () => adLiveSoon(), { passive: true });
+addEventListener('resize', () => adLiveSoon());
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => adLiveSoon());
 /* installed: all its settings, in its own groups (greyed while it isn't running, or doesn't answer: nothing to apply them to) */
 function adSettings(a, st) {
   const m = a.manifest, name = esc(m.name), live = adLive(a);
+  // (the settings beside its live preview, when it shows one, aren't listed again here)
+  const lp = live ? adLiveSize(m) : null, beside = new Set(lp ? [lp.caption, ...lp.controls].filter(Boolean) : []);
   const say = live ? `The same settings as in ${name}’s own panel: a change shows in both.`
     : st !== 'running' ? `<span class="dot off"></span>${name} isn’t running. Start it to change these.`
     : a.talk === 'waiting' ? `<span class="dot off"></span>Waiting for ${name}…` : `<span class="dot off"></span>Update ${name} to change these here.`;
   // (an older version never said what its settings are: defaults shown greyed would only mislead)
   return `<div class="ad-sh"><h3>${name} settings</h3><span>${say}</span></div>` + (st === 'running' && a.talk === 'no' ? '' :
-    (m.sections || []).map(s => { const rows = s.items.map(it => adRow(a, it, !live)).join('');
+    (m.sections || []).map(s => { const rows = s.items.filter(it => !beside.has(it.key)).map(it => adRow(a, it, !live)).join('');
       // (a group whose first row is called what the group is: the row says it, the title isn't printed again)
       const same = s.items[0] && s.items[0].type !== 'displays' && String(s.items[0].label || '').toLowerCase() === String(s.title || '').toLowerCase();
       return rows ? `${same ? '' : `<div class="group-t">${esc(s.title)}</div>`}<div class="group">${rows}</div>` : ''; }).join(''));
@@ -1195,6 +1277,7 @@ function drawAddons() {
   const st = adState(a);
   setHTML(adList, `<div data-ad="${esc(a.manifest.id)}">${st === 'running' || st === 'stopped' ? adCard(a, st) + adSettings(a, st)
     : `<a href="#" class="ad-back" data-back><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg>Add-ons</a>` + adGetCard(a, st)}</div>`);
+  adLiveSoon();
 }
 function adSet(a, key, value) {
   if (key === 'tidewall.start') a.start = value; else if (key === 'tidewall.menuBar') a.menuBar = value; else (a.values = a.values || {})[key] = value;

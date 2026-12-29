@@ -218,7 +218,8 @@ extension App {
   }
 
   /// --uisteps FILE: a scripted walk through the app window. Each step: at (s), ui (JavaScript run in the window), shot
-  /// (the window saved as <shot>.png), pages (JavaScript asked of every page, logged as "PAGE <id> <label> <answer>").
+  /// (the window saved as <shot>.png), liveShot (an add-on's live preview as it shows now, saved as that PNG, logged as
+  /// "LIVESHOT <size> center=<rgb> …"), pages (JavaScript asked of every page, logged as "PAGE <id> <label> <answer>").
   private func walkTheWindow(_ path: String) {
     guard let d = FileManager.default.contents(atPath: path),
           let steps = (try? JSONSerialization.jsonObject(with: d)) as? [[String: Any]] else { return }
@@ -236,6 +237,7 @@ extension App {
             if img?.writePNG(to: shot + ".png") == true { log("SHOT \(shot)") }
           }
         }
+        if let path = step["liveShot"] as? String { log("LIVESHOT \(app.appWindow.live.shot(path))") }
         if let js = step["pages"] as? String {
           app.ask(js) { id, answer, _ in log("PAGE \(id) \(step["label"] as? String ?? "") \(answer ?? "?")") }
         }

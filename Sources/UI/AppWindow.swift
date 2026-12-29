@@ -59,6 +59,8 @@ final class AppWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNav
   var pendingPage: String?
   let previewLines = LineLimiter()   // what the preview's page logs (AppWindow+Bridge)
   private var usageTimer: Timer?
+  /// An add-on's live preview on its page (Addons/AddonLive.swift).
+  let live = AddonLive()
 
   init(app: App) { self.app = app }
 
@@ -105,8 +107,16 @@ final class AppWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNav
     wv.load(URLRequest(url: Self.pageURL))
     window = w
     web = wv
+    live.addons = app?.addons
+    NotificationCenter.default.addObserver(self, selector: #selector(seen), name: NSWindow.didChangeOcclusionStateNotification, object: w)
     _ = app?.usage.sample()
     startUsageTimer()
+  }
+
+  /// The window can be seen, or not (covered, minimised, on another Space): an add-on's live preview draws only while it can.
+  @objc private func seen() {
+    guard let w = window else { return }
+    live.window(seen: benchBehind || (w.occlusionState.contains(.visible) && !w.isMiniaturized))   // (tests drive it behind the wallpaper)
   }
 
   /// A web process of its own: the preview can never stall the wallpapers, and it ends with the window.
@@ -163,6 +173,8 @@ final class AppWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNav
   func windowWillClose(_ n: Notification) {
     usageTimer?.invalidate()
     usageTimer = nil
+    live.stop()
+    NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: window)
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       web?.configuration.userContentController.removeAllScriptMessageHandlers()
@@ -176,6 +188,7 @@ final class AppWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNav
 
   func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
     log("[ui] web process ended; reloading")
+    live.stop()
     w.load(URLRequest(url: Self.pageURL))
   }
 }

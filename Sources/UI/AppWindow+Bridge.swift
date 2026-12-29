@@ -145,6 +145,12 @@ extension AppWindow {
       }
     case "log":
       log("[ui] \(o["s"] as? String ?? "")")
+    case "addonLive":
+      liveWant(o)
+    #if TIDEWALL_DEV
+    case "addonLiveTest":   // (tools/addon-test.sh) the pointer over the live preview, as if
+      live.testPointer(o["kind"] as? String ?? "move", CGPoint(x: o["x"] as? Double ?? 0, y: o["y"] as? Double ?? 0), clicks: o["clicks"] as? Int ?? 1)
+    #endif
     case "quit":
       NSApp.terminate(nil)
     default:
@@ -152,6 +158,17 @@ extension AppWindow {
       pushState()
       app.statusMenu?.rebuild()
     }
+  }
+
+  /// Where an add-on's live preview slot is now, on its page (none: it isn't showing). Sent as the page scrolls: it changes
+  /// only the native view over the slot (AddonLive), nothing else.
+  private func liveWant(_ o: [String: Any]) {
+    guard let web else { return }
+    guard let id = o["id"] as? String, let r = o["rect"] as? [Double], r.count == 4, let c = o["clip"] as? [Double], c.count == 4 else {
+      return live.update(nil, web: web)
+    }
+    live.update(.init(id: id, rect: CGRect(x: r[0], y: r[1], width: r[2], height: r[3]), clip: CGRect(x: c[0], y: c[1], width: c[2], height: c[3]),
+                      dark: o["dark"] as? Bool ?? true), web: web)
   }
 
   /// The page has loaded: everything it shows, and the page it was opened on.

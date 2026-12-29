@@ -81,11 +81,17 @@ if [ $quick = 0 ]; then
   if [ -n "$PY" ]; then "$PY" tools/visual-check.py "$out" $upd --walls "$WORLD" --displays 3 || bad=$((bad + 1))
   else echo "⚠ no Python with Pillow: pictures not checked (pip3 install pillow)"; fi
 
+  # (TIDEWALL_REGRESS_SKIP_SMOOTH=1: for a release whose diff since the last one touches no wall or render code, when
+  # this Mac can't measure smoothness fairly: on battery, Low Power Mode, or busy. Said in the summary; nothing else skips)
+  if [ "${TIDEWALL_REGRESS_SKIP_SMOOTH:-}" = 1 ]; then
+    echo "== smoothness: skipped (TIDEWALL_REGRESS_SKIP_SMOOTH=1: no wall or render code changed since the last release)"
+  else
   echo "== smoothness (every wall through a window move and its settle, against tools/smooth-baseline.json)"
   tools/smooth.sh "$out/smooth"; sm=$?
   if [ $sm -eq 2 ] || [ $sm -eq 3 ]; then bad=$((bad + 1)); echo "✗ smoothness wasn't measured plugged in: plug in, Low Power Mode off, and run again"
   elif [ $sm -eq 4 ]; then bad=$((bad + 1)); echo "✗ smoothness wasn't measured: the Mac was too busy (other apps); quit them and run again"
   elif [ $sm -ne 0 ]; then bad=$((bad + 1)); fi
+  fi
 
   echo "== stress (the Settings window, 95 s)"
   MallocScribble=1 MallocGuardEdges=1 timeout 140 ./tidewall --bench --behind --themes "$TH" --layout auto --fakescreens stacked \

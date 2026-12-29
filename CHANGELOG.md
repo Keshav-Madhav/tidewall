@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.9.1]
+
+### Add-ons (Mac)
+- Live previews on an add-on's page. An add-on can now show a live, interactive picture on its page in Settings,
+  drawn by the add-on itself, so it looks exactly as it does in its own window. Lidfall 1.0.1 shows its 3D MacBook
+  there, playing your effect, with the effect menu, its strength, blur and shadow and Preview Effect beside it, as in
+  Lidfall's own window: drag the lid to close it, or drag around it to turn the MacBook. It runs only while the page
+  is open and in sight: scroll it away, cover the window or leave the page and it stops drawing, and it ends when you
+  leave.
+- The add-on contract (docs/ADDONS.md) has a new section on live previews, for future add-ons.
+
 ## [1.9.0]
 
 ### Add-ons (Mac)

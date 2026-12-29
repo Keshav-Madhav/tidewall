@@ -14,6 +14,9 @@
 #   4. it updates itself in place, as an add-on's own updater does (Afterglow 1.1.0 → 1.2.0 while Tidewall ran): the
 #      running copy's manifest has no action; it quits, a newer copy is renamed into the same path and opened, and
 #      within seconds the menu and the page offer the new copy's action
+#   5. its live preview (§7): its page leaves a slot of its manifest's size; Tidewall asks it to draw, it connects and
+#      draws a test pattern that shows in the slot; a press and a drag reach it and what it draws then shows; scrolled out
+#      of sight it's told so; leaving the page ends it, and coming back starts it again
 # Usage: tools/addon-test.sh   (KEEP=1 keeps the work folder). It adds a Tidewall icon to the menu bar for a few seconds.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -182,5 +185,41 @@ check "…on the page too"                          "$T/run4.log" 'PAGE-OLD \[\[
 check "the new copy started (the same path)"      "$LOG" "^LAUNCHED pid=[0-9]+ version=2.1"
 check "within seconds the menu has its action"    "$T/run4.log" "addon-test: menu \(tidewall, version 2.1\) items: .*\| Open Test Add-on \| Full Screen \| Test Add-on Settings…"
 check "…and the page"                             "$T/run4.log" 'PAGE-NEW \[\["2.1",true,\["Full screen"\]\]\]'
+
+echo "== 5. its live preview (§7)"
+"$LSREG" -u "$UPD" 2>/dev/null; rm -rf "$T/inplace"
+# (its manifest with a live preview: its size, what VoiceOver says, how to use it, and the setting it shows)
+python3 -c 'import json, sys; m = json.load(sys.stdin); m["livePreview"] = {"width": 320, "height": 200, "label": "The pretend add-on'"'"'s test pattern.", "hint": "Press it to change its colour.", "caption": "motion"}; print(json.dumps(m))' < "$MANIFEST" > "$T/manifest-live.json"
+make_app "$APP" 2.0 "$T/manifest-live.json" || exit 1
+"$LSREG" -f "$APP"
+: > "$LOG"
+cat > "$T/steps5.json" <<'J'
+[{"at": 6, "ui": "go('addon:testaddon'); 'PAGE-LIVE ' + JSON.stringify(adLiveSize(AD.testaddon.manifest))"},
+ {"at": 8.5, "ui": "'PAGE-SLOT ' + JSON.stringify([...document.querySelectorAll('.ad-live')].map(e => [e.dataset.live, Math.round(e.getBoundingClientRect().width), Math.round(e.getBoundingClientRect().height), e.getAttribute('aria-label')])) + ' HERO ' + JSON.stringify([...document.querySelectorAll('.ad-hero-k, .ad-hero select, .ad-hero-tx p, .ad-hero-acts .btn')].map(e => e.matches('select') ? e.selectedOptions[0].textContent : e.textContent)) + ' ACTS ' + [...document.querySelectorAll('#adList .ad-acts .btn')].map(b => b.textContent).join('|')"},
+ {"at": 9, "liveShot": "SHOT5a"},
+ {"at": 9.5, "ui": "send({t:'addonLiveTest',kind:'down',x:40,y:30,clicks:1}); send({t:'addonLiveTest',kind:'drag',x:60,y:35,clicks:1}); send({t:'addonLiveTest',kind:'up',x:60,y:35,clicks:1}); 'PAGE-POINTER sent'"},
+ {"at": 10.5, "liveShot": "SHOT5b"},
+ {"at": 11, "ui": "$('#addon').style.paddingBottom = '3000px'; $('#main').scrollTop = 4000; 'PAGE-SCROLLED'"},
+ {"at": 12, "ui": "$('#addon').style.paddingBottom = ''; $('#main').scrollTop = 0; go('addons'); 'PAGE-LEFT'"},
+ {"at": 14, "ui": "go('addon:testaddon'); 'PAGE-BACK'"},
+ {"at": 17, "liveShot": "SHOT5c"},
+ {"at": 17.5, "ui": "go('settings'); 'PAGE-SETTINGS'"}]
+J
+sed -i '' "s#SHOT5a#$T/live-a.png#; s#SHOT5b#$T/live-b.png#; s#SHOT5c#$T/live-c.png#" "$T/steps5.json"
+./tidewall --bench --behind --theme gallery --nowin --addon-test "$T/manifest-live.json" --secs 19.5 --uisteps "$T/steps5.json" > "$T/run5.log" 2>&1
+check "the page reads its livePreview"            "$T/run5.log" 'PAGE-LIVE \{"w":320,"h":200,"label":"The pretend add-on'"'"'s test pattern.","hint":"Press it to change its colour.","caption":"motion","controls":\[\]\}'
+check "…and leaves a slot that size, labelled"     "$T/run5.log" 'PAGE-SLOT \[\["testaddon",320,200,"The pretend add-on'"'"'s test pattern. Press it to change its colour."\]\]'
+check "…beside it: its caption, hint and action"   "$T/run5.log" 'HERO \["Motion","(Music|Still)","Press it to change its colour.","Full screen"\] ACTS Open Test Add-on\|Check for updates'
+check "Tidewall asks it to draw (a socket)"       "$LOG" "^LIVE asked"
+check "…it connects and gets the frames' memory"  "$LOG" "^LIVE start 320x200@[12] dark=(true|false) slots=3"
+check "its frame is shown in the slot"            "$T/run5.log" "LIVESHOT (640x400|320x200) center=ffffff corner=2cb3a8"
+check "a press and a drag over it reach it"       "$LOG" "^LIVE pointer down 40 30 1"
+check "…the drag too"                             "$LOG" "^LIVE pointer drag 60 35 1"
+check "what it drew after the press is shown"     "$T/run5.log" "LIVESHOT (640x400|320x200) center=ffffff corner=d02cc8"
+check "scrolled out of sight: told so"            "$LOG" "^LIVE visible false"
+check "leaving the page ends it"                  "$LOG" "^LIVE (stop|closed)"
+check "…and shows again"                          "$T/run5.log" "LIVESHOT .* center=ffffff"
+[ "$(grep -c '^LIVE asked' "$LOG")" -ge 2 ] && echo "  ok   asked twice (once each time its page opened)" \
+  || { echo "  FAIL asked $(grep -c '^LIVE asked' "$LOG") times, not twice"; FAILS=$((FAILS + 1)); }
 
 if [ $FAILS = 0 ]; then echo "add-on contract: all passed"; else echo "add-on contract: $FAILS failed (KEEP=1 keeps the logs)"; exit 1; fi

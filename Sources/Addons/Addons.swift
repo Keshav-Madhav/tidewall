@@ -302,6 +302,19 @@ final class Addons: NSObject {
     DistributedNotificationCenter.default().postNotificationName(.init(name), object: nil, userInfo: info, deliverImmediately: true)
   }
 
+  static let previewName = "app.tidewall.addon.preview"
+  /// Its live preview (AddonLive, §7): draw for this socket, or (nil) stop. (A development build's --ui-only window, quiet
+  /// otherwise, asks real add-ons for it with --addon-live: a way to look at one's preview in a test window.)
+  func postPreview(_ id: String, socket: String?) {
+    #if TIDEWALL_DEV
+    guard !quiet || args.contains("--addon-live") else { return }
+    #else
+    guard !quiet else { return }
+    #endif
+    let info: [String: Any] = socket.map { ["id": id, "socket": $0] } ?? ["id": id, "stop": true]
+    DistributedNotificationCenter.default().postNotificationName(.init(Self.previewName), object: nil, userInfo: info, deliverImmediately: true)
+  }
+
   /// Every running add-on answers with its state.
   func hello() {
     post(Self.helloName, ["pid": Int(getpid()), "menuBar": Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0.menuBar) })])
