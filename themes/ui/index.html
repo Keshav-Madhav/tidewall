@@ -953,7 +953,9 @@ function markNotesSeen() { if (S.newNotes) { S.newNotes = false; S.notesSeen = S
    ui/addons/<id>/, laid out as in its Resources), so this page draws any add-on without knowing it:
    {
      "id": "afterglow", "name": "Afterglow", "tagline": "…", "bundleId": "app.afterglow",
-     "requires": { "macOS": "15.0", "arch": ["arm64"] },          // arch "arm64" / "x86_64"; left out: any
+     "requires": { "macOS": "15.0", "arch": ["arm64"] },          // arch "arm64" / "x86_64"; left out: any. Also
+                                                                   // "hardware": ["lidAngle"]: a Mac without it never
+                                                                   // lists the add-on (state.mac.hardware says what it has)
      "homepage": "https://…", "size": 1900000,                     // size: bytes, the download
      "license": "GPL-3.0",                                         // any licence reads "Free · open source"
      "tint": ["#c8321a", "#0e0908"],                               // the icon placeholder's colours
@@ -1014,7 +1016,8 @@ function adFmt(it, v) {                                                // a slid
 const ARCH = { arm64: 'Apple silicon', x86_64: 'Intel' };
 const adOS = v => 'macOS ' + String(v).replace(/\.0$/, '');
 function adFits(m) { const r = m.requires || {}, mac = S.mac || {};
-  return (!r.macOS || !mac.os || cmpVer(mac.os, r.macOS) >= 0) && (!r.arch || !mac.arch || r.arch.includes(mac.arch)); }
+  return (!r.macOS || !mac.os || cmpVer(mac.os, r.macOS) >= 0) && (!r.arch || !mac.arch || r.arch.includes(mac.arch))
+    && (!r.hardware || !mac.hardware || r.hardware.every(h => mac.hardware.includes(h))); }
 const adState = a => a.version ? (a.running ? 'running' : 'stopped') : adFits(a.manifest) ? 'absent' : 'unsupported';
 const adLive = a => a.running && a.talk === 'yes';                     // running and answering: its settings can change
 const adSize = b => b >= 1e6 ? +(b / 1e6).toFixed(b < 1e7 ? 1 : 0) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
@@ -1113,7 +1116,9 @@ function adGetBtn(a, label, big) {
   const p = a.progress, pct = p == null ? 0 : Math.round(p * 100);
   return `<button class="${cls} prog" id="${id}" aria-disabled="true" style="--p:${pct}%">${p == null ? 'Connecting…' : p >= .99 ? 'Installing…' : `Downloading ${pct}%`}</button>`;
 }
-const adNeeds = r => adAnd([r.macOS && adOS(r.macOS) + ' or later', r.arch && r.arch.length === 1 && 'a Mac with ' + (ARCH[r.arch[0]] || r.arch[0])].filter(Boolean));
+const HW = { lidAngle: 'a MacBook lid sensor' };
+const adNeeds = r => adAnd([r.macOS && adOS(r.macOS) + ' or later', r.arch && r.arch.length === 1 && 'a Mac with ' + (ARCH[r.arch[0]] || r.arch[0]),
+  ...(r.hardware || []).map(h => HW[h] || h)].filter(Boolean));
 /* not installed: what it does and what it needs; Get, and what Get does (said before it's pressed); its preview; or (this
    Mac can't run it) why not */
 const PIC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="M4 17.5l5-4.5 4 3.5 3-2.5 4 3.5"/></svg>';

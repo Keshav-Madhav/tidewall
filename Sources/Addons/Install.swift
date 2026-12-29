@@ -35,7 +35,7 @@ extension Addons {
       return fail(a, "This download of \(a.name) didn’t pass Tidewall’s safety check, so nothing was installed. Try again later.",
                   "feed signature doesn't verify (\(a.entry.signedAs))")
     }
-    let os = Self.mac["os"] ?? "0"
+    let os = Self.mac["os"] as? String ?? "0"
     guard !Updater.newer(release.minOS, than: os) else { return fail(a, "\(a.name) \(release.version) needs macOS \(release.minOS) or later.", "minOS") }
     guard release.url.scheme == "https" || testFeed(release.url) else { return fail(a, "Its download address isn’t secure, so nothing was installed.", "not https: \(release.url)") }
     download(a, release)

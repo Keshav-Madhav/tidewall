@@ -142,7 +142,8 @@ final class Addons: NSObject {
     quiet = false
     #endif
     super.init()
-    list = Catalogue.entries.map(Addon.init)
+    // an add-on that needs hardware this Mac doesn't have (Lidfall on a Mac with no lid) isn't offered at all
+    list = Catalogue.entries.filter { Self.hasHardware($0.manifest) }.map(Addon.init)
   }
 
   func addon(_ id: String) -> Addon? { list.first { $0.id == id } }
@@ -475,21 +476,48 @@ final class Addons: NSObject {
     }
   }
 
-  /// This Mac, for "can it run here": its macOS version and processor.
-  static var mac: [String: String] {
+  /// This Mac, for "can it run here": its macOS version, its processor, and the hardware an add-on may ask for.
+  static var mac: [String: Any] {
     let v = ProcessInfo.processInfo.operatingSystemVersion
     var arm: Int32 = 0
     var size = MemoryLayout<Int32>.size
     let isArm = sysctlbyname("hw.optional.arm64", &arm, &size, nil, 0) == 0 && arm == 1
-    return ["os": "\(v.majorVersion).\(v.minorVersion)\(v.patchVersion > 0 ? ".\(v.patchVersion)" : "")", "arch": isArm ? "arm64" : "x86_64"]
+    return ["os": "\(v.majorVersion).\(v.minorVersion)\(v.patchVersion > 0 ? ".\(v.patchVersion)" : "")", "arch": isArm ? "arm64" : "x86_64",
+            "hardware": hardware]
+  }
+
+  /// The hardware a manifest's `requires.hardware` can name, that this Mac has. "lidAngle": a MacBook's lid angle
+  /// sensor (HID usage page 0x20, usage 0x8A), found by an IORegistry match alone: nothing is opened or read.
+  static let hardware: [String] = {
+    #if TIDEWALL_DEV
+    if let p = argValue("--pretend-hardware") { return p == "none" ? [] : p.split(separator: ",").map(String.init) }   // (a Mac without them)
+    #endif
+    var has: [String] = []
+    if let m = IOServiceMatching("IOHIDDevice") as NSMutableDictionary? {
+      m["PrimaryUsagePage"] = 0x20
+      m["PrimaryUsage"] = 0x8A
+      var it: io_iterator_t = 0
+      if IOServiceGetMatchingServices(kIOMainPortDefault, m, &it) == KERN_SUCCESS {
+        let s = IOIteratorNext(it)
+        if s != 0 { has.append("lidAngle"); IOObjectRelease(s) }
+        IOObjectRelease(it)
+      }
+    }
+    return has
+  }()
+
+  /// Whether this Mac has the hardware an add-on asks for (none asked: yes).
+  static func hasHardware(_ manifest: [String: Any]) -> Bool {
+    let need = (manifest["requires"] as? [String: Any])?["hardware"] as? [String] ?? []
+    return need.allSatisfy(hardware.contains)
   }
 
   /// Whether this Mac meets an add-on's `requires`.
   static func fits(_ manifest: [String: Any]) -> Bool {
     let r = manifest["requires"] as? [String: Any] ?? [:], mac = Self.mac
-    if let os = r["macOS"] as? String, Updater.newer(os, than: mac["os"] ?? "0") { return false }
-    if let arch = r["arch"] as? [String], !arch.contains(mac["arch"] ?? "") { return false }
-    return true
+    if let os = r["macOS"] as? String, Updater.newer(os, than: mac["os"] as? String ?? "0") { return false }
+    if let arch = r["arch"] as? [String], !arch.contains(mac["arch"] as? String ?? "") { return false }
+    return hasHardware(manifest)
   }
 
   /// The app's own icon: a data: URL for the page, and a 16 pt image for the menu.

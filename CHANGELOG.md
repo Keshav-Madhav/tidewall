@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.9.0]
+
+### Add-ons (Mac)
+- A second add-on: Lidfall, the desktop that follows your MacBook's lid. Start to close the lid and your desktop goes
+  with it, in one of seven effects: it tips back like a card, creases like a map, drains away like water and more.
+  Hold the lid still at any angle and your desktop comes back. Get it from the Add-ons page (macOS 14 or later, Apple
+  silicon): its page in Settings has every one of its settings, and Tidewall's menu has its switch, its effect, Clear
+  when the lid stops and Preview Effect.
+- Lidfall is listed only on a Mac with a lid angle sensor, so a desktop Mac, or a MacBook whose lid can't report its
+  angle, never sees it. Add-ons can now name the hardware they need, and Tidewall checks for it without opening
+  anything.
+
 ## [1.8.4]
 
 ### Moon Surface

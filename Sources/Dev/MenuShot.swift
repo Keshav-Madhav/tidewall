@@ -6,6 +6,8 @@ import Cocoa
 /// the real menu-bar menu, built with a pretend add-on (Afterglow, from the catalogue), popped up for a moment, its own
 /// window captured (never the screen), and gone again within a second. --menu-sub pops up one of its submenus instead
 /// ("Wall", "Options", "Lyrics Style"…). Nothing is posted, started or saved.
+/// --menu-addon ID pretends that add-on instead of the catalogue's first; --menu-text prints the menu as text (titles,
+/// check marks, badges, submenus indented) and shows nothing at all: for reviewing a section from a terminal.
 enum MenuShot {
   private static var keep: StatusMenu?
   private static var backdrop: NSWindow?
@@ -13,7 +15,8 @@ enum MenuShot {
   static func run(_ app: App, to path: String) {
     if let a = argValue("--appearance") { NSApp.appearance = NSAppearance(named: a == "light" ? .aqua : .darkAqua) }
     let mode = argValue("--menu-mode") ?? "tidewall"
-    if let a = app.addons.list.first {
+    let pick = argValue("--menu-addon").flatMap { id in app.addons.list.first { $0.id == id } } ?? app.addons.list.first
+    if let a = pick {
       if mode != "none" {
         // the real app's icon, if it's installed here (only read)
         a.url = a.entry.bundleIds.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first
@@ -21,7 +24,8 @@ enum MenuShot {
         a.pretendRunning = mode != "stopped"
         a.pretendMenuBar = mode == "both" ? "both" : "tidewall"
         a.linked = mode != "stopped"
-        a.values = ["enabled": true, "lyrics": true, "lyricsStyle": "Shuffle", "motion": "Flow", "showCover": true]
+        a.values = a.id == "afterglow" ? ["enabled": true, "lyrics": true, "lyricsStyle": "Shuffle", "motion": "Flow", "showCover": true]
+          : [String: Any](uniqueKeysWithValues: a.menuItems.compactMap { it in (it["key"] as? String).map { ($0, it["default"] ?? NSNull()) } })
       } else {
         a.url = nil
       }
@@ -31,6 +35,23 @@ enum MenuShot {
     menu.pretendNotices = args.contains("--menu-notices")
     menu.rebuild()
     guard var shown = menu.menu else { exit(1) }
+    if args.contains("--menu-text") {
+      func dump(_ m: NSMenu, _ depth: Int) {
+        for i in m.items {
+          let pad = String(repeating: "    ", count: depth)
+          if i.isSeparatorItem { print(pad + "────────"); continue }
+          if i.isSectionHeader { print(pad + "[\(i.title)]"); continue }
+          let mark = i.state == .on ? "✓ " : "  "
+          let title = i.view.map { _ in "\(i.title)   (a switch row: name, switch on the right)" } ?? i.title
+          let extra = [i.badge.map { "badge: \($0.stringValue ?? "")" }, i.isEnabled ? nil : "dimmed", i.image != nil ? "icon" : nil,
+                       i.keyEquivalent.isEmpty ? nil : "⌘\(i.keyEquivalent)"].compactMap { $0 }
+          print(pad + mark + title + (extra.isEmpty ? "" : "   {" + extra.joined(separator: ", ") + "}"))
+          if let sub = i.submenu { dump(sub, depth + 1) }
+        }
+      }
+      dump(shown, 0)
+      exit(0)
+    }
     if let title = argValue("--menu-sub") {
       guard let sub = shown.items.first(where: { $0.title.components(separatedBy: "\t").first == title })?.submenu else {
         print("no submenu called \(title)")
